@@ -3,14 +3,17 @@ package service
 import (
 	"fmt"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+// LOCAL-ADAPT: 进程内唯一序号,避免 -count>1 同进程重复运行时 key 累计串数
+var channelAffinityTestSeq atomic.Int64
 
 func buildChannelAffinityStatsContextForTest(ruleName, usingGroup, keyFP string) *gin.Context {
 	rec := httptest.NewRecorder()
@@ -26,9 +29,11 @@ func buildChannelAffinityStatsContextForTest(ruleName, usingGroup, keyFP string)
 }
 
 func TestObserveChannelAffinityUsageCacheByRelayFormat_ClaudeMode(t *testing.T) {
-	ruleName := fmt.Sprintf("rule_%d", time.Now().UnixNano())
+	// LOCAL-ADAPT: Windows 时钟分辨率粗,连续 time.Now().UnixNano() 会重复导致全局 stats 串 key;
+	// t.Name() 天然唯一且确定性
+	ruleName := fmt.Sprintf("rule_%s_%d", t.Name(), channelAffinityTestSeq.Add(1))
 	usingGroup := "default"
-	keyFP := fmt.Sprintf("fp_%d", time.Now().UnixNano())
+	keyFP := fmt.Sprintf("fp_%s_%d", t.Name(), channelAffinityTestSeq.Add(1))
 	ctx := buildChannelAffinityStatsContextForTest(ruleName, usingGroup, keyFP)
 
 	usage := &dto.Usage{
@@ -53,9 +58,10 @@ func TestObserveChannelAffinityUsageCacheByRelayFormat_ClaudeMode(t *testing.T) 
 }
 
 func TestObserveChannelAffinityUsageCacheByRelayFormat_MixedMode(t *testing.T) {
-	ruleName := fmt.Sprintf("rule_%d", time.Now().UnixNano())
+	// LOCAL-ADAPT: 同上,避免 Windows 时钟分辨率导致的 key 碰撞
+	ruleName := fmt.Sprintf("rule_%s_%d", t.Name(), channelAffinityTestSeq.Add(1))
 	usingGroup := "default"
-	keyFP := fmt.Sprintf("fp_%d", time.Now().UnixNano())
+	keyFP := fmt.Sprintf("fp_%s_%d", t.Name(), channelAffinityTestSeq.Add(1))
 	ctx := buildChannelAffinityStatsContextForTest(ruleName, usingGroup, keyFP)
 
 	openAIUsage := &dto.Usage{
@@ -83,9 +89,10 @@ func TestObserveChannelAffinityUsageCacheByRelayFormat_MixedMode(t *testing.T) {
 }
 
 func TestObserveChannelAffinityUsageCacheByRelayFormat_UnsupportedModeKeepsEmpty(t *testing.T) {
-	ruleName := fmt.Sprintf("rule_%d", time.Now().UnixNano())
+	// LOCAL-ADAPT: 同上,避免 Windows 时钟分辨率导致的 key 碰撞
+	ruleName := fmt.Sprintf("rule_%s_%d", t.Name(), channelAffinityTestSeq.Add(1))
 	usingGroup := "default"
-	keyFP := fmt.Sprintf("fp_%d", time.Now().UnixNano())
+	keyFP := fmt.Sprintf("fp_%s_%d", t.Name(), channelAffinityTestSeq.Add(1))
 	ctx := buildChannelAffinityStatsContextForTest(ruleName, usingGroup, keyFP)
 
 	usage := &dto.Usage{

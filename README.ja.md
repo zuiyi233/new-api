@@ -241,18 +241,18 @@ docker compose logs -f new-api
 
 ```bash
 # リポジトリのルート
-cd web
-bun install --frozen-lockfile
-bun run build
-cd ..
+cd web/default
+npm ci
+npm run build
+cd ../..
 go run .
 ```
 
 別のターミナルでフロントエンド開発サーバーを起動します。
 
 ```bash
-cd web
-bun run dev -- --port 5173
+cd web/default
+npm run dev -- --port 5173
 ```
 
 [http://localhost:5173](http://localhost:5173) を開きます。API リクエストはポート 3000 のバックエンドに転送されます。開発用バックエンドをコンテナで動かす場合は [docker-compose.dev.yml](./docker-compose.dev.yml) と [makefile](./makefile) の `make dev` を参照してください。

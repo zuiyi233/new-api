@@ -2,6 +2,8 @@
 
 DO NOT send optional commentary
 
+> **LOCAL-ADAPT (rebuild 2026-10-04, base upstream `v1.0.0-rc.41`)**: 本文件以上游 rc.41 版为底,仅做本地二开适配(前端目录 `web/default`、i18n 语言集、docs 台账例外)。本地二开功能台账见 `docs/二开功能梳理/00-总览-二开功能全景与治理.md`;上游吸收/重建流程约束见 `.trellis/tasks/10-04-upstream-rebuild-baseline/prd.md`。
+
 ## Overview
 
 This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI providers (OpenAI, Claude, Gemini, Azure, AWS Bedrock, etc.) behind a unified API, with user management, billing, rate limiting, and an admin dashboard.
@@ -21,7 +23,7 @@ This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI pro
 - The Go gateway handles management APIs, upstream relay, billing, and background tasks across `router/`, `middleware/`, `controller/`, `service/`, `model/`, and `relay/`.
 - `relaykit/` is an independent Go module for protocol DTOs and conversions; transport, authentication, database access, and billing stay in the host.
 - JavaScript task plugins live in `plugins/tasks/`, run through `pkg/jsplugin/`, and integrate with host task polling and settlement.
-- `web/` is the React frontend (see `web/AGENTS.md`); `electron/` is the desktop wrapper.
+- **LOCAL-ADAPT**: 本地主力前端为 `web/default`(React 19 + Rsbuild + Base UI,见 `web/default/AGENTS.md`),Go embed 与构建链(`main.go` go:embed、Dockerfile、Makefile、CI)均指向 `web/default/dist`。上游自带前端 `web/` 仅作上游基线保留与对照参考,不参与构建与发布;禁止把上游 `web/` 的改动当作本地前端需求直接套用。`electron/` is the desktop wrapper.
 
 ## Internationalization (i18n)
 
@@ -29,12 +31,12 @@ This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI pro
 - Library: `nicksnyder/go-i18n/v2`
 - Languages: en, zh
 
-### Frontend (`web/src/i18n/`)
+### Frontend (`web/default/src/i18n/`) — LOCAL-ADAPT
 - Library: `i18next` + `react-i18next` + `i18next-browser-languagedetector`
-- Languages: en (base), zh (fallback), zh-TW, fr, ru, ja, vi
-- Translation files: `web/src/i18n/locales/{lang}.json` — flat JSON, keys are English source strings
+- Languages: en (base), zh (fallback), fr, ru, ja, vi — **zh-TW 已 intentional 删除**,locale 合并一律 local-first 跳过 zh-TW(不得从上游重新引入)
+- Translation files: `web/default/src/i18n/locales/{lang}.json` — flat JSON, keys are English source strings
 - Usage: `useTranslation()` hook, call `t('English key')` in components
-- CLI tools: `bun run i18n:sync` (from `web/`)
+- CLI tools: `bun run i18n:*` (from `web/default/`)
 
 ## Rules
 
@@ -149,22 +151,23 @@ Tasks that touch none of these (for example unrelated frontend work, authenticat
 **Documentation files:**
 
 - Do NOT add new files under `docs/` or any of its subdirectories unless the user explicitly requests it.
+  - **LOCAL-ADAPT 例外**: `docs/二开功能梳理/` 是本地二开治理台账,上游吸收/重建的审查报告按既定流程归档于此(如 `XX-*审查报告.md`),属用户明确要求的工作流产物。
 - Do NOT create or generate documentation files in this repository's plugin directories under `plugins/`, including `plugins/tasks/<plugin>/` and their subdirectories. This includes README files, changelogs, usage guides, and other documentation files, regardless of format.
 
 ### Frontend Rules
 
-- **Reuse existing UI components first (mandatory):** Before implementing or changing frontend UI, read `web/AGENTS.md` and the project `shadcn-ui` skill, search `web/src/components/` and the relevant feature for existing components, and read matching implementations and call sites. Do not start from custom markup or registry installation without checking the repository first.
+- **Reuse existing UI components first (mandatory):** Before implementing or changing frontend UI, read `web/default/AGENTS.md` and the project `shadcn-ui` skill, search `web/default/src/components/` and the relevant feature for existing components, and read matching implementations and call sites. Do not start from custom markup or registry installation without checking the repository first.
 - Prefer the project's shared business components over lower-level UI primitives when they cover the use case. Evaluate existing props, composition, and a compatible extension before introducing a replacement. Importing `Button` or `AlertDialog` does not satisfy this rule if the same behavior is already provided by a shared component such as `CopyButton` or `ConfirmDialog`.
 - New implementations of common UI behavior require a concrete capability gap: identify the existing candidates and explain why reuse, composition, or a compatible extension is unsuitable in the change summary or PR description. Different text, dimensions, colors, or feature location alone do not justify duplication. Feature components may compose shared components with business data and actions. Follow the reuse workflow and component entry points in `web/AGENTS.md`; generic library or registry guidance does not override this project-specific priority.
-- Use `bun` as the preferred package manager and script runner for the frontend (`web/`):
-  - `bun install` for dependency installation
-  - `bun run dev` for development server
-  - `bun run build` for production build
-  - `bun run i18n:*` for i18n tooling
-- Frontend UI text must support i18n with `i18next`/`react-i18next`. Use flat JSON locale files in `web/src/i18n/locales/{lang}.json`, with English source strings as keys.
+- **LOCAL-ADAPT 包管理器**: 前端(`web/default/`)以 npm 锁 `package-lock.json` 维护,构建链(Dockerfile/Makefile/CI)统一使用 npm;上游 `web/` 的 bun 工作流仅属上游前端,不适用本地前端:
+  - `npm ci` for reproducible dependency installation
+  - `npm run dev` for development server
+  - `npm run build` for production build
+  - `npm run i18n:*` for i18n tooling
+- Frontend UI text must support i18n with `i18next`/`react-i18next`. Use flat JSON locale files in `web/default/src/i18n/locales/{lang}.json`, with English source strings as keys.
 - In React components, use `useTranslation()` and call `t('English key')` for user-facing text.
-- **Number formatting and Intl locales (mandatory):** Reuse `@/lib/format` for ordinary number/compact-number display and `@/lib/currency` for monetary values; preserve each formatter's precision and unit semantics. Interface language codes such as `zhCN` / `zhTW` are NOT valid Intl locales. Any interface language passed to `Intl.*`, `toLocaleString` / `toLocaleDateString` / `toLocaleTimeString`, or a locale-aware formatting helper MUST first pass through `toIntlLocale` from `@/i18n/languages`. Do not duplicate language mappings or pass raw language codes through aliases. Follow `web/AGENTS.md` for the lint rule and regression requirements.
-- Follow `web/AGENTS.md` for detailed frontend conventions, including TypeScript, component structure, styling, accessibility, testing, and build checks.
+- **Number formatting and Intl locales (mandatory):** Reuse `@/lib/format` for ordinary number/compact-number display and `@/lib/currency` for monetary values; preserve each formatter's precision and unit semantics. Interface language codes such as `zhCN` / `zhTW` are NOT valid Intl locales. Any interface language passed to `Intl.*`, `toLocaleString` / `toLocaleDateString` / `toLocaleTimeString`, or a locale-aware formatting helper MUST first pass through `toIntlLocale` from `@/i18n/languages`. Do not duplicate language mappings or pass raw language codes through aliases. Follow `web/default/AGENTS.md` for the lint rule and regression requirements.
+- Follow `web/default/AGENTS.md` for detailed frontend conventions, including TypeScript, component structure, styling, accessibility, testing, and build checks.
 
 ### Project Governance
 

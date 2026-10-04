@@ -240,18 +240,18 @@ docker compose logs -f new-api
 
 ```bash
 # 儲存庫根目錄
-cd web
-bun install --frozen-lockfile
-bun run build
-cd ..
+cd web/default
+npm ci
+npm run build
+cd ../..
 go run .
 ```
 
 在另一個終端機啟動前端開發伺服器：
 
 ```bash
-cd web
-bun run dev -- --port 5173
+cd web/default
+npm run dev -- --port 5173
 ```
 
 存取 [http://localhost:5173](http://localhost:5173)，開發伺服器會將 API 請求代理到 3000 連接埠的後端。需要容器化開發後端時，參閱 [docker-compose.dev.yml](./docker-compose.dev.yml) 和 [makefile](./makefile) 中的 `make dev`。

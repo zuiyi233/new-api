@@ -241,18 +241,18 @@ Compilez le frontend avant de démarrer le backend, qui intègre `web/dist` :
 
 ```bash
 # Racine du dépôt
-cd web
-bun install --frozen-lockfile
-bun run build
-cd ..
+cd web/default
+npm ci
+npm run build
+cd ../..
 go run .
 ```
 
 Dans un second terminal, démarrez le serveur de développement frontend :
 
 ```bash
-cd web
-bun run dev -- --port 5173
+cd web/default
+npm run dev -- --port 5173
 ```
 
 Ouvrez [http://localhost:5173](http://localhost:5173) ; les requêtes API sont relayées vers le backend sur le port 3000. Pour un backend de développement en conteneur, consultez [docker-compose.dev.yml](./docker-compose.dev.yml) et la cible `make dev` du [makefile](./makefile).

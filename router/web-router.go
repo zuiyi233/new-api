@@ -20,7 +20,8 @@ type WebAssets struct {
 }
 
 func SetWebRouter(router *gin.Engine, assets WebAssets, pluginDispatcher gin.HandlerFunc) {
-	frontendFS := common.EmbedFolder(assets.BuildFS, "web/dist")
+	// LOCAL-ONLY: embed 根从 web/dist 改为 web/default/dist,与 main.go 的 go:embed 指令对应
+	frontendFS := common.EmbedFolder(assets.BuildFS, "web/default/dist")
 
 	router.NoRoute(
 		pluginDispatcher,

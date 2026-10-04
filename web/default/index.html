@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="google" content="notranslate" />
+
+    <!-- Primary Meta Tags -->
+    <title>喵呜AI</title>
+    <meta name="title" content="喵呜AI" />
+    <meta
+      name="description"
+      content="Unified AI API gateway and admin dashboard."
+    />
+
+    <meta name="theme-color" content="#fff" />
+    <script>
+      ;(function bootstrapBrandFromCache() {
+        try {
+          var raw = window.localStorage.getItem('status')
+          if (!raw) return
+          var status = JSON.parse(raw)
+          if (
+            status &&
+            typeof status.system_name === 'string' &&
+            status.system_name.trim()
+          ) {
+            var name = status.system_name.trim()
+            document.title = name
+            var metaTitle = document.querySelector('meta[name="title"]')
+            if (metaTitle) metaTitle.setAttribute('content', name)
+          }
+          if (status && typeof status.logo === 'string' && status.logo.trim()) {
+            var logo = status.logo.trim()
+            var icons = document.querySelectorAll(
+              'link[rel="icon"], link[rel="shortcut icon"]'
+            )
+            if (icons.length === 0) {
+              var fallback = document.createElement('link')
+              fallback.rel = 'icon'
+              fallback.type = 'image/png'
+              fallback.href = logo
+              document.head.appendChild(fallback)
+            } else {
+              for (var i = 0; i < icons.length; i++) {
+                icons[i].setAttribute('href', logo)
+              }
+            }
+          }
+        } catch {
+          // ignore cache parse errors
+        }
+      })()
+    </script>
+    <!--umami-->
+    <!--Google Analytics-->
+  </head>
+
+  <body>
+    <div id="root" translate="no" class="notranslate"></div>
+  </body>
+</html>

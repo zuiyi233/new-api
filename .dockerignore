@@ -10,3 +10,9 @@ docs
 /web/node_modules
 /web/dist
 !THIRD-PARTY-LICENSES.md
+# LOCAL-ONLY: 本地前端 web/default 的依赖与产物不进镜像上下文(宿主机 Windows 产物会污染 npm ci)
+web/default/node_modules
+web/default/dist
+web/classic
+.trellis
+.agents

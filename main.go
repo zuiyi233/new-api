@@ -41,10 +41,11 @@ import (
 	_ "net/http/pprof"
 )
 
-//go:embed web/dist
+// LOCAL-ONLY: 前端主力为本地资产 web/default,构建输出到 web/default/dist(旧基线同构)
+//go:embed web/default/dist
 var buildFS embed.FS
 
-//go:embed web/dist/index.html
+//go:embed web/default/dist/index.html
 var indexPage []byte
 
 func main() {

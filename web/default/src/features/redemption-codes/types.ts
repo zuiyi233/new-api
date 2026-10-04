@@ -1,0 +1,129 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { z } from 'zod'
+
+// ============================================================================
+// Redemption Schema & Types
+// ============================================================================
+
+export const redemptionSchema = z.object({
+  id: z.number(),
+  user_id: z.number(),
+  name: z.string(),
+  key: z.string(),
+  status: z.number(), // 1: enabled, 2: disabled, 3: used
+  quota: z.number(),
+  created_time: z.number(),
+  redeemed_time: z.number(),
+  expired_time: z.number(), // 0 for never expires
+  used_user_id: z.number(),
+  benefit_type: z.string().optional(),
+  concurrency_mode: z.string().optional(),
+  concurrency_value: z.number().optional(),
+  benefit_expires_at: z.number().optional(),
+  product_key: z.string().optional(),
+  product_plan_key: z.string().optional(),
+  product_entitlements_json: z.string().optional(),
+})
+
+export type Redemption = z.infer<typeof redemptionSchema>
+
+// ============================================================================
+// API Request/Response Types
+// ============================================================================
+
+export interface ApiResponse<T = unknown> {
+  success: boolean
+  message?: string
+  data?: T
+}
+
+export interface GetRedemptionsParams {
+  p?: number
+  page_size?: number
+  keyword?: string
+  status?: string
+  availability?: string
+  batch_no?: string
+  campaign_name?: string
+  channel?: string
+  source_platform?: string
+  external_order_no?: string
+  created_by?: string
+  created_from?: number
+  created_to?: number
+}
+
+export interface GetRedemptionsResponse {
+  success: boolean
+  message?: string
+  data?: {
+    items: Redemption[]
+    total: number
+    page: number
+    page_size: number
+  }
+}
+
+export type SearchRedemptionsParams = GetRedemptionsParams
+
+export interface RedemptionFormData {
+  id?: number
+  name: string
+  quota: number
+  expired_time: number
+  count?: number // Only for create
+  status?: number // Only for status update
+  benefit_type?: string
+  concurrency_mode?: string
+  concurrency_value?: number
+  benefit_expires_at?: number
+  product_key?: string
+  product_plan_key?: string
+  product_entitlements_json?: string
+}
+
+export interface RedemptionBatchSummary {
+  batch_no: string
+  campaign_name?: string
+  channel?: string
+  source_platform?: string
+  external_order_no?: string
+  total_count: number
+  used_count: number
+  enabled_count: number
+  disabled_count: number
+  expired_count: number
+  available_count?: number
+  exhausted_count?: number
+  latest_created_at?: number
+  created_at?: number
+}
+
+// ============================================================================
+// Dialog Types
+// ============================================================================
+
+export type RedemptionsDialogType =
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'view'
+  | 'import'
+  | 'batchSummary'

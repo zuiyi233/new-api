@@ -250,24 +250,24 @@ Pin an image version from [Releases](https://github.com/QuantumNous/new-api/rele
 
 ## Development and extensions
 
-The backend uses Go and Gin. The web console uses React 19, TypeScript, Rsbuild, TanStack, and Tailwind CSS 4. Use Bun for frontend dependencies and scripts; see [go.mod](./go.mod) for the Go language baseline and [Dockerfile](./Dockerfile) for the container build toolchain.
+The backend uses Go and Gin. The web console uses React 19, TypeScript, Rsbuild, TanStack, and Tailwind CSS 4. Use npm for frontend dependencies and scripts (LOCAL-ONLY: web/default is maintained with package-lock.json); see [go.mod](./go.mod) for the Go language baseline and [Dockerfile](./Dockerfile) for the container build toolchain.
 
-Build the frontend before starting the backend, which embeds `web/dist`:
+Build the frontend before starting the backend, which embeds `web/default/dist` (LOCAL-ONLY):
 
 ```bash
 # Repository root
-cd web
-bun install --frozen-lockfile
-bun run build
-cd ..
+cd web/default
+npm ci
+npm run build
+cd ../..
 go run .
 ```
 
 In a second terminal, start the frontend development server:
 
 ```bash
-cd web
-bun run dev -- --port 5173
+cd web/default
+npm run dev -- --port 5173
 ```
 
 Open [http://localhost:5173](http://localhost:5173); the development server proxies API requests to the backend on port 3000. For a containerized development backend, see [docker-compose.dev.yml](./docker-compose.dev.yml) and the `make dev` target in [makefile](./makefile).

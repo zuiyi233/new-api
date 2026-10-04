@@ -46,9 +46,9 @@ jobs:
           CI: ""
           NODE_OPTIONS: "--max-old-space-size=4096"
         run: |
-          cd web
-          bun install --frozen-lockfile
-          DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$(git describe --tags) bun run build
+          cd web/default # LOCAL-ONLY: 前端为 web/default
+          npm ci # LOCAL-ONLY: web/default 用 npm 锁
+          DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$(git describe --tags) npm run build # LOCAL-ONLY
           cd ..
 
       # - name: Build Go binary (macos/Linux)

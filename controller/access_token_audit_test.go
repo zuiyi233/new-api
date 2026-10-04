@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -832,8 +834,17 @@ func newAuditTestDatabase(t *testing.T, kind, dsn string) (*gorm.DB, string) {
 	t.Helper()
 	if kind == "sqlite" {
 		path := t.TempDir() + "/audit.db"
-		db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
+		// LOCAL-ADAPT: busy_timeout 缓解 Windows 下并发写导致的 SQLITE_BUSY flaky
+		db, err := gorm.Open(sqlite.Open("file:"+filepath.ToSlash(path)+"?_pragma=busy_timeout(10000)"), &gorm.Config{})
 		require.NoError(t, err)
+		// LOCAL-ADAPT: 文件型 SQLite 连接必须在 TempDir 清理前关闭,
+		// 否则 Windows 下 RemoveAll 因文件被占用而失败(Linux unlink 语义不同)
+		t.Cleanup(func() {
+			connection, err := db.DB()
+			if err == nil {
+				_ = connection.Close()
+			}
+		})
 		return db, path
 	}
 	require.NotEmpty(t, dsn)
@@ -1074,9 +1085,23 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 						require.NoError(t, db.Create(&releasedAuditUser{Username: "released-owner", Password: "placeholder", AccessToken: &legacy, AffCode: "released-aff", Quota: 1234}).Error)
 						require.NoError(t, db.Create(&releasedAuditLog{UserId: 1, Type: model.LogTypeLogin, Content: "historical login", CreatedAt: 100, RequestId: "legacy-request"}).Error)
 					}
+					// LOCAL-ADAPT: InitDB/InitLogDB 会按 SQLitePath 打开新的文件型连接池,
+					// Windows 下必须在 TempDir 清理前全部关闭,否则 RemoveAll 失败
+					var openedPools []*sql.DB
+					t.Cleanup(func() {
+						for _, pool := range openedPools {
+							_ = pool.Close()
+						}
+					})
 					for range 2 {
 						require.NoError(t, model.InitDB())
 						require.NoError(t, model.InitLogDB())
+						if pool, err := model.DB.DB(); err == nil {
+							openedPools = append(openedPools, pool)
+						}
+						if pool, err := model.LOG_DB.DB(); err == nil {
+							openedPools = append(openedPools, pool)
+						}
 					}
 					if !upgrade {
 						require.NoError(t, db.Create(&model.User{Username: "fresh-owner", Password: "placeholder", AffCode: "fresh-aff"}).Error)

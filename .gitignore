@@ -44,3 +44,32 @@ relaykit/relayconvert/chat_responses_live_local_test.go
 service/openaicompat/chat_responses_live_local_test.go
 go.work
 go.work.sum
+
+# ===== LOCAL-ONLY (rebuild 2026-10-04, 自旧基线 backup/pre-rebuild-20261004 移植) =====
+*.exe~
+chat_logs/
+chat_*.jsonl
+model/chat_*.jsonl
+web/default/dist
+web/classic/dist
+LOCAL_CREDENTIALS.md
+plans
+.ace-tool/
+.trellis/
+.agents/
+.tmp*
+.codex-tmp/
+__pycache__/
+*.pyc
+tmp-*
+.local-run/
+tmp/air/
+备份/
+
+# local build/deploy artifacts
+build-artifacts/
+new-api-local-deploy-*.tar
+new-api-local-deploy-*.tar.gz
+new-api-local-deploy-*.sha256
+new-api-local-latest-*.txt
+new-api-src-*.tar.gz

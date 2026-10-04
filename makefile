@@ -1,4 +1,5 @@
-WEB_DIR = ./web
+# LOCAL-ONLY: 前端目录为本地资产 web/default
+WEB_DIR = ./web/default
 API_DIR = .
 DEV_WEB_PORT ?= 5173
 DEV_COMPOSE_FILE = docker-compose.dev.yml
@@ -13,9 +14,9 @@ DEV_SQLITE_PATH ?= one-api.db
 all: build-all-web start-api
 
 build-web:
-	@echo "Building web frontend..."
-	@cd $(WEB_DIR) && bun install --frozen-lockfile
-	@cd $(WEB_DIR) && DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$$(cat ../VERSION) bun run build
+	@echo "Building web/default frontend (npm, LOCAL-ONLY)..."
+	@cd $(WEB_DIR) && npm ci
+	@cd $(WEB_DIR) && DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$$(cat ../VERSION) npm run build
 
 build-all-web: build-web
 
@@ -34,12 +35,12 @@ dev-api-rebuild:
 dev-web:
 	@echo "Starting web frontend dev server..."
 	@echo "Web frontend: http://localhost:$(DEV_WEB_PORT)"
-	@cd $(WEB_DIR) && bun install
-	@cd $(WEB_DIR) && bun run dev -- --host 0.0.0.0 --port $(DEV_WEB_PORT)
+	@cd $(WEB_DIR) && npm install
+	@cd $(WEB_DIR) && npm run dev -- --host 0.0.0.0 --port $(DEV_WEB_PORT)
 
 dev: dev-api dev-web
 
-# The main package embeds the ignored web/dist output and is covered after build-web.
+# The main package embeds the ignored web/default/dist output (LOCAL-ONLY) and is covered after build-web.
 test:
 	@echo "Testing root Go module..."
 	@root_module=$$(GOWORK=off go list -m); \
