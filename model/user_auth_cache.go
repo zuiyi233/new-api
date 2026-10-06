@@ -96,7 +96,7 @@ return 1`
 }
 
 func getUserAuthVersionFloor(userId int) (int64, error) {
-	if !common.RedisEnabled {
+	if !common.RedisEnabled || common.RDB == nil {
 		return 0, nil
 	}
 	values, err := common.RDB.MGet(context.Background(), getUserAuthFenceKey(userId), getUserAuthVersionKey(userId)).Result()
@@ -124,7 +124,7 @@ func getUserAuthVersionFloor(userId int) (int64, error) {
 // hash must have expired; a committed update is promoted separately to a
 // permanent monotonic version floor.
 func SetUserAuthVersionFence(userId int, authVersion int64) error {
-	if !common.RedisEnabled {
+	if !common.RedisEnabled || common.RDB == nil {
 		return nil
 	}
 	if userId <= 0 || authVersion <= 0 {
@@ -148,7 +148,7 @@ return 1`
 // reject an arbitrarily delayed cache fill after a committed security change.
 // It also removes this transaction's now-obsolete pending fence.
 func publishCommittedUserAuthVersion(userId int, authVersion int64) error {
-	if !common.RedisEnabled {
+	if !common.RedisEnabled || common.RDB == nil {
 		return nil
 	}
 	if userId <= 0 || authVersion <= 0 {
@@ -235,7 +235,7 @@ func InitializeUserAuthVersions() error {
 }
 
 func updateUserCacheFieldAtVersion(userId int, field string, value any, authVersion int64) error {
-	if !common.RedisEnabled {
+	if !common.RedisEnabled || common.RDB == nil {
 		return nil
 	}
 	if userId <= 0 || authVersion <= 0 {

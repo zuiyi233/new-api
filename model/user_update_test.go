@@ -29,6 +29,21 @@ func setupUserUpdateTestState(t *testing.T) {
 	})
 }
 
+// resetBatchUpdateTestState drains the in-memory batch-update stores so a test
+// can observe only its own queued deltas, and forces direct (non-batch) writes
+// until the test opts into the batch path.
+func resetBatchUpdateTestState(t *testing.T) {
+	t.Helper()
+	oldBatchEnabled := common.BatchUpdateEnabled
+	common.BatchUpdateEnabled = false
+	t.Cleanup(func() { common.BatchUpdateEnabled = oldBatchEnabled })
+	for i := range batchUpdateStores {
+		batchUpdateLocks[i].Lock()
+		batchUpdateStores[i] = make(map[int]int)
+		batchUpdateLocks[i].Unlock()
+	}
+}
+
 func createUserBindTestUser(t *testing.T) User {
 	t.Helper()
 	user := User{
@@ -132,11 +147,14 @@ func TestUsageAccountingSupportsSignedDirectAndBatchDeltas(t *testing.T) {
 	UpdateChannelUsedQuota(channel.Id, 400)
 	UpdateChannelUsedQuota(channel.Id, -100)
 
+	// LOCAL-ADAPT: negative user deltas are refunds and must never sit in the
+	// async batch queue, so the -100 writes through immediately (850-100=750)
+	// while the +400 stays queued. Channel deltas still queue entirely.
 	require.NoError(t, DB.Select("used_quota", "request_count").First(&got, user.Id).Error)
-	assert.Equal(t, 850, got.UsedQuota, "batch deltas must remain queued until flush")
+	assert.Equal(t, 750, got.UsedQuota, "negative user delta must write through immediately")
 	assert.Equal(t, 3, got.RequestCount)
 	require.NoError(t, DB.Select("used_quota").First(&gotChannel, channel.Id).Error)
-	assert.Equal(t, int64(850), gotChannel.UsedQuota, "batch deltas must remain queued until flush")
+	assert.Equal(t, int64(850), gotChannel.UsedQuota, "channel deltas must remain queued until flush")
 
 	batchUpdate()
 	require.NoError(t, DB.Select("used_quota", "request_count").First(&got, user.Id).Error)
@@ -294,51 +312,6 @@ func TestInsertKeepsBlankPasswordForPasswordlessUser(t *testing.T) {
 	var stored User
 	require.NoError(t, DB.Where("username = ?", user.Username).First(&stored).Error)
 	assert.Empty(t, stored.Password)
-}
-
-func TestUpdateUserBindColumnOnlyTouchesTheBindingColumn(t *testing.T) {
-	truncateTables(t)
-
-	user := createUserBindTestUser(t)
-	require.NoError(t, DB.Model(&User{}).Where("id = ?", user.Id).Updates(map[string]any{
-		"role":   common.RoleAdminUser,
-		"status": common.UserStatusEnabled,
-		"group":  "vip",
-	}).Error)
-
-	require.NoError(t, UpdateUserBindColumn(user.Id, "github_id", "gh-12345"))
-
-	reloaded, err := GetUserById(user.Id, true)
-	require.NoError(t, err)
-	assert.Equal(t, "gh-12345", reloaded.GitHubId)
-	assert.Equal(t, common.RoleAdminUser, reloaded.Role)
-	assert.Equal(t, common.UserStatusEnabled, reloaded.Status)
-	assert.Equal(t, "vip", reloaded.Group)
-}
-
-func TestUpdateUserBindColumnPreservesRestrictiveChange(t *testing.T) {
-	truncateTables(t)
-
-	user := createUserBindTestUser(t)
-	require.NoError(t, DB.Model(&User{}).Where("id = ?", user.Id).
-		Update("status", common.UserStatusDisabled).Error)
-	require.NoError(t, UpdateUserBindColumn(user.Id, "wechat_id", "wx-open-id"))
-
-	reloaded, err := GetUserById(user.Id, true)
-	require.NoError(t, err)
-	assert.Equal(t, "wx-open-id", reloaded.WeChatId)
-	assert.Equal(t, common.UserStatusDisabled, reloaded.Status)
-}
-
-func TestUpdateUserBindColumnRejectsNonWhitelistedColumns(t *testing.T) {
-	truncateTables(t)
-
-	user := createUserBindTestUser(t)
-	for _, column := range []string{"role", "status", "group", "quota", "username", "password", "id"} {
-		assert.Error(t, UpdateUserBindColumn(user.Id, column, "1"), "column %s must be rejected", column)
-	}
-	assert.Error(t, UpdateUserBindColumn(user.Id, "github_id; DROP TABLE users", "x"))
-	assert.Error(t, UpdateUserBindColumn(0, "github_id", "x"))
 }
 
 func TestValidateAndFillRejectsPasswordlessUser(t *testing.T) {

@@ -1,18 +1,28 @@
+// LOCAL-ONLY: subscription 订阅降级与权益模型（2026-09-10)
 package model
 
 import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/pkg/cachex"
+	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/samber/hot"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Subscription duration units
@@ -44,8 +54,8 @@ const (
 )
 
 var (
-	subscriptionPlanCacheOnce     sync.Once
-	subscriptionPlanInfoCacheOnce sync.Once
+	subscriptionPlanCacheOnce     *sync.Once = &sync.Once{}
+	subscriptionPlanInfoCacheOnce *sync.Once = &sync.Once{}
 
 	subscriptionPlanCache     *cachex.HybridCache[SubscriptionPlan]
 	subscriptionPlanInfoCache *cachex.HybridCache[SubscriptionPlanInfo]
@@ -153,17 +163,23 @@ type SubscriptionPlan struct {
 	PriceAmount float64 `json:"price_amount" gorm:"type:decimal(10,6);not null;default:0"`
 	Currency    string  `json:"currency" gorm:"type:varchar(8);not null;default:'USD'"`
 
+	// Wallet quota bonus amount in money units. Converted to quota via common.QuotaPerUnit when granted.
+	GiftQuotaAmount float64 `json:"gift_quota_amount" gorm:"type:decimal(10,6);not null;default:0"`
+
 	DurationUnit  string `json:"duration_unit" gorm:"type:varchar(16);not null;default:'month'"`
 	DurationValue int    `json:"duration_value" gorm:"type:int;not null;default:1"`
 	CustomSeconds int64  `json:"custom_seconds" gorm:"type:bigint;not null;default:0"`
 
 	Enabled   bool `json:"enabled" gorm:"default:true"`
 	SortOrder int  `json:"sort_order" gorm:"type:int;default:0"`
-
+	// Nil means legacy rows; treat as enabled for backward compatibility.
 	AllowBalancePay *bool `json:"allow_balance_pay"`
 
 	// Allow falling back to wallet balance after subscription quota is exhausted (empty = true)
 	AllowWalletOverflow *bool `json:"allow_wallet_overflow"`
+
+	// Downgrade user group on expiry (empty = revert to the group held before purchase)
+	DowngradeGroup string `json:"downgrade_group" gorm:"type:varchar(64);default:''"`
 
 	StripePriceId         string `json:"stripe_price_id" gorm:"type:varchar(128);default:''"`
 	CreemProductId        string `json:"creem_product_id" gorm:"type:varchar(128);default:''"`
@@ -175,8 +191,10 @@ type SubscriptionPlan struct {
 	// Upgrade user group after purchase (empty = no change)
 	UpgradeGroup string `json:"upgrade_group" gorm:"type:varchar(64);default:''"`
 
-	// Downgrade user group on expiry (empty = revert to the group held before purchase)
-	DowngradeGroup string `json:"downgrade_group" gorm:"type:varchar(64);default:''"`
+	// Optional product entitlement grant. Empty product_key means this plan only affects NewAPI subscription/quota.
+	ProductKey              string `json:"product_key" gorm:"type:varchar(64);default:'';index"`
+	ProductPlanKey          string `json:"product_plan_key" gorm:"type:varchar(64);default:'';index"`
+	ProductEntitlementsJSON string `json:"product_entitlements_json" gorm:"type:text"`
 
 	// Total quota (amount in quota units, 0 = unlimited)
 	TotalAmount int64 `json:"total_amount" gorm:"type:bigint;not null;default:0"`
@@ -190,6 +208,10 @@ type SubscriptionPlan struct {
 }
 
 func (p *SubscriptionPlan) BeforeCreate(tx *gorm.DB) error {
+	p.NormalizeDefaults()
+	if err := p.NormalizeProductEntitlementGrant(); err != nil {
+		return err
+	}
 	now := common.GetTimestamp()
 	p.CreatedAt = now
 	p.UpdatedAt = now
@@ -197,17 +219,60 @@ func (p *SubscriptionPlan) BeforeCreate(tx *gorm.DB) error {
 }
 
 func (p *SubscriptionPlan) BeforeUpdate(tx *gorm.DB) error {
+	p.NormalizeDefaults()
+	if err := p.NormalizeProductEntitlementGrant(); err != nil {
+		return err
+	}
 	p.UpdatedAt = common.GetTimestamp()
 	return nil
 }
 
 func (p *SubscriptionPlan) NormalizeDefaults() {
+	if p == nil {
+		return
+	}
 	if p.AllowBalancePay == nil {
 		p.AllowBalancePay = common.GetPointer(true)
 	}
 	if p.AllowWalletOverflow == nil {
 		p.AllowWalletOverflow = common.GetPointer(true)
 	}
+}
+
+func (p *SubscriptionPlan) NormalizeProductEntitlementGrant() error {
+	if p == nil {
+		return nil
+	}
+	p.ProductKey = strings.TrimSpace(p.ProductKey)
+	if p.ProductKey == "" {
+		p.ProductPlanKey = strings.TrimSpace(p.ProductPlanKey)
+		p.ProductEntitlementsJSON = strings.TrimSpace(p.ProductEntitlementsJSON)
+		return nil
+	}
+	planKey, entitlementsJSON, err := NormalizeProductEntitlementFields(p.ProductKey, p.ProductPlanKey, p.ProductEntitlementsJSON)
+	if err != nil {
+		return err
+	}
+	p.ProductPlanKey = planKey
+	p.ProductEntitlementsJSON = entitlementsJSON
+	return nil
+}
+
+// SupportsNewAPIQuotaPool reports whether this plan should participate in
+// new-api's subscription quota billing path.
+//
+// Legacy plans without a product binding keep the historical `0 = unlimited`
+// behavior. Product-bound plans with `total_amount <= 0` are treated as
+// entitlement-only plans: they grant product access and optional wallet bonus,
+// but they do not act as an unlimited subscription quota pool.
+func (p *SubscriptionPlan) SupportsNewAPIQuotaPool() bool {
+	if p == nil {
+		return false
+	}
+	if p.TotalAmount > 0 {
+		return true
+	}
+	return strings.TrimSpace(p.ProductKey) == ""
 }
 
 // Subscription order (payment -> webhook -> create UserSubscription)
@@ -278,6 +343,24 @@ type UserSubscription struct {
 
 	CreatedAt int64 `json:"created_at" gorm:"bigint"`
 	UpdatedAt int64 `json:"updated_at" gorm:"bigint"`
+}
+
+type MiaowuEntitlementWebhookPayload struct {
+	Event string                       `json:"event"`
+	Data  MiaowuEntitlementWebhookData `json:"data"`
+}
+
+type MiaowuEntitlementWebhookData struct {
+	NewAPISub    string              `json:"newapi_sub"`
+	Sub          string              `json:"sub"`
+	Email        string              `json:"email,omitempty"`
+	ProductKey   string              `json:"product_key"`
+	PlanKey      string              `json:"plan_key"`
+	Status       string              `json:"status"`
+	ExpiresAt    int64               `json:"expires_at"`
+	SourceType   string              `json:"source_type"`
+	SourceID     string              `json:"source_id"`
+	Entitlements ProductEntitlements `json:"entitlements"`
 }
 
 func (s *UserSubscription) BeforeCreate(tx *gorm.DB) error {
@@ -431,7 +514,7 @@ func getUserGroupByIdTx(tx *gorm.DB, userId int) (string, error) {
 		tx = DB
 	}
 	var group string
-	if err := lockForUpdate(tx).Model(&User{}).Where("id = ?", userId).Select(commonGroupCol).Find(&group).Error; err != nil {
+	if err := tx.Model(&User{}).Where("id = ?", userId).Select(commonGroupCol).Find(&group).Error; err != nil {
 		return "", err
 	}
 	return group, nil
@@ -451,16 +534,6 @@ func downgradeUserGroupForSubscriptionTx(tx *gorm.DB, sub *UserSubscription, now
 	if err != nil {
 		return "", err
 	}
-	// If another active upgraded subscription exists, keep the current group.
-	var activeSub UserSubscription
-	activeQuery := tx.Where("user_id = ? AND status = ? AND end_time > ? AND id <> ? AND upgrade_group <> ''",
-		sub.UserId, "active", now, sub.Id).
-		Order("end_time desc, id desc").
-		Limit(1).
-		Find(&activeSub)
-	if activeQuery.Error == nil && activeQuery.RowsAffected > 0 {
-		return "", nil
-	}
 	// Determine the downgrade target: an explicit downgrade group takes precedence,
 	// otherwise revert to the group held before purchase (legacy behavior).
 	target := downgradeGroup
@@ -469,9 +542,22 @@ func downgradeUserGroupForSubscriptionTx(tx *gorm.DB, sub *UserSubscription, now
 		if currentGroup != upgradeGroup {
 			return "", nil
 		}
-		target = strings.TrimSpace(sub.PrevUserGroup)
+		prevGroup := strings.TrimSpace(sub.PrevUserGroup)
+		if prevGroup == "" || prevGroup == currentGroup {
+			return "", nil
+		}
+		target = prevGroup
 	}
 	if target == "" || target == currentGroup {
+		return "", nil
+	}
+	var activeSub UserSubscription
+	activeQuery := tx.Where("user_id = ? AND status = ? AND end_time > ? AND id <> ? AND (upgrade_group <> '' OR downgrade_group <> '')",
+		sub.UserId, "active", now, sub.Id).
+		Order("end_time desc, id desc").
+		Limit(1).
+		Find(&activeSub)
+	if activeQuery.Error == nil && activeQuery.RowsAffected > 0 {
 		return "", nil
 	}
 	if err := tx.Model(&User{}).Where("id = ?", sub.UserId).
@@ -479,6 +565,76 @@ func downgradeUserGroupForSubscriptionTx(tx *gorm.DB, sub *UserSubscription, now
 		return "", err
 	}
 	return target, nil
+}
+
+// resolveExpiredSubscriptionDowngradeTarget resolves the downgrade target from
+// the full set of due subscriptions for a user. An explicit downgrade_group
+// (latest end_time, then largest id) takes precedence; otherwise the prev ->
+// upgrade chain is walked back to the unique base group, and the base group is
+// only used when the user currently sits on the unique terminal group. An empty
+// return means no downgrade should happen.
+func resolveExpiredSubscriptionDowngradeTarget(subs []UserSubscription, currentGroup string) string {
+	type explicitTarget struct {
+		group   string
+		endTime int64
+		id      int
+	}
+	var latestExplicit explicitTarget
+	for _, sub := range subs {
+		target := strings.TrimSpace(sub.DowngradeGroup)
+		if target == "" {
+			continue
+		}
+		if latestExplicit.group == "" || sub.EndTime > latestExplicit.endTime || (sub.EndTime == latestExplicit.endTime && sub.Id > latestExplicit.id) {
+			latestExplicit = explicitTarget{group: target, endTime: sub.EndTime, id: sub.Id}
+		}
+	}
+	if latestExplicit.group != "" {
+		return latestExplicit.group
+	}
+
+	prevToUpgrade := make(map[string]string)
+	prevGroups := make(map[string]struct{})
+	upgradeGroups := make(map[string]struct{})
+	for _, sub := range subs {
+		prev := strings.TrimSpace(sub.PrevUserGroup)
+		upgrade := strings.TrimSpace(sub.UpgradeGroup)
+		if prev == "" || upgrade == "" {
+			continue
+		}
+		if existing, ok := prevToUpgrade[prev]; ok && existing != upgrade {
+			return ""
+		}
+		prevToUpgrade[prev] = upgrade
+		prevGroups[prev] = struct{}{}
+		upgradeGroups[upgrade] = struct{}{}
+	}
+	if len(prevToUpgrade) == 0 {
+		return ""
+	}
+
+	baseGroup := ""
+	for prev := range prevGroups {
+		if _, ok := upgradeGroups[prev]; !ok {
+			if baseGroup != "" {
+				return ""
+			}
+			baseGroup = prev
+		}
+	}
+	terminalGroup := ""
+	for upgrade := range upgradeGroups {
+		if _, ok := prevGroups[upgrade]; !ok {
+			if terminalGroup != "" {
+				return ""
+			}
+			terminalGroup = upgrade
+		}
+	}
+	if baseGroup == "" || terminalGroup == "" || currentGroup != terminalGroup {
+		return ""
+	}
+	return baseGroup
 }
 
 func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *SubscriptionPlan, source string) (*UserSubscription, error) {
@@ -554,13 +710,254 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 	if err := tx.Create(sub).Error; err != nil {
 		return nil, err
 	}
+	if giftQuota, err := CalculateSubscriptionGiftQuota(plan); err != nil {
+		return nil, err
+	} else if giftQuota > 0 {
+		if err := addSubscriptionGiftQuotaTx(tx, userId, giftQuota); err != nil {
+			return nil, err
+		}
+	}
+	if strings.TrimSpace(plan.ProductKey) != "" {
+		if err := GrantUserProductEntitlementTx(tx, &UserProductEntitlement{
+			UserId:           userId,
+			ProductKey:       plan.ProductKey,
+			PlanKey:          plan.ProductPlanKey,
+			Status:           common.UserProductEntitlementStatusEnabled,
+			SourceType:       common.EntitlementSourceTypeSubscription,
+			SourceId:         sub.Id,
+			ExpiresAt:        sub.EndTime,
+			EntitlementsJSON: plan.ProductEntitlementsJSON,
+			Notes:            fmt.Sprintf("subscription:%d plan:%d source:%s", sub.Id, plan.Id, source),
+		}); err != nil {
+			return nil, err
+		}
+	}
 	return sub, nil
 }
 
-func refreshSubscriptionUserGroupCache(userId int, operation string) {
-	if err := RefreshUserGroupCache(userId); err != nil {
-		common.SysError(fmt.Sprintf("failed to refresh user group cache after %s for user %d: %v", operation, userId, err))
+func RefreshUserProductEntitlementFromActiveSubscriptionsTx(tx *gorm.DB, userId int, productKey string, now int64) error {
+	if tx == nil {
+		return errors.New("tx is nil")
 	}
+	if userId <= 0 {
+		return errors.New("invalid user id")
+	}
+	productKey = strings.TrimSpace(productKey)
+	if productKey == "" {
+		productKey = common.ProductKeyNovel
+	}
+
+	var subs []UserSubscription
+	if err := tx.Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
+		Order("end_time desc, id desc").
+		Find(&subs).Error; err != nil {
+		return err
+	}
+
+	var selectedSub *UserSubscription
+	var selectedPlan *SubscriptionPlan
+	for _, candidate := range subs {
+		sub := candidate
+		plan, err := getSubscriptionPlanByIdTx(tx, sub.PlanId)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(plan.ProductKey) != productKey {
+			continue
+		}
+		if selectedPlan == nil || productPlanRank[NormalizeProductPlanKey(productKey, plan.ProductPlanKey)] >= productPlanRank[NormalizeProductPlanKey(productKey, selectedPlan.ProductPlanKey)] {
+			selectedSub = &sub
+			selectedPlan = plan
+		}
+	}
+
+	if selectedSub != nil && selectedPlan != nil {
+		return upsertSubscriptionProductEntitlementTx(tx, &UserProductEntitlement{
+			UserId:           userId,
+			ProductKey:       selectedPlan.ProductKey,
+			PlanKey:          selectedPlan.ProductPlanKey,
+			Status:           common.UserProductEntitlementStatusEnabled,
+			SourceType:       common.EntitlementSourceTypeSubscription,
+			SourceId:         selectedSub.Id,
+			ExpiresAt:        selectedSub.EndTime,
+			EntitlementsJSON: selectedPlan.ProductEntitlementsJSON,
+			Notes:            fmt.Sprintf("subscription:%d plan:%d refresh", selectedSub.Id, selectedPlan.Id),
+		})
+	}
+
+	var current UserProductEntitlement
+	err := tx.Where("user_id = ? AND product_key = ?", userId, productKey).First(&current).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if current.SourceType != common.EntitlementSourceTypeSubscription {
+		return nil
+	}
+	current.Status = common.UserProductEntitlementStatusDisabled
+	current.ExpiresAt = now
+	current.UpdatedAt = common.GetTimestamp()
+	current.Notes = strings.TrimSpace(current.Notes + " subscription inactive")
+	return tx.Model(&current).Select("status", "expires_at", "notes", "updated_at").Updates(&current).Error
+}
+
+func upsertSubscriptionProductEntitlementTx(tx *gorm.DB, entitlement *UserProductEntitlement) error {
+	if tx == nil || entitlement == nil {
+		return errors.New("invalid subscription entitlement")
+	}
+	planKey, entitlementsJSON, err := NormalizeProductEntitlementFields(entitlement.ProductKey, entitlement.PlanKey, entitlement.EntitlementsJSON)
+	if err != nil {
+		return err
+	}
+	now := common.GetTimestamp()
+	entitlement.PlanKey = planKey
+	entitlement.EntitlementsJSON = entitlementsJSON
+	if entitlement.GrantedAt == 0 {
+		entitlement.GrantedAt = now
+	}
+	if entitlement.Status == 0 {
+		entitlement.Status = common.UserProductEntitlementStatusEnabled
+	}
+	entitlement.UpdatedAt = now
+
+	var existing UserProductEntitlement
+	err = tx.Where("user_id = ? AND product_key = ?", entitlement.UserId, entitlement.ProductKey).First(&existing).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return tx.Create(entitlement).Error
+	}
+	if err != nil {
+		return err
+	}
+	existing.Status = entitlement.Status
+	existing.SourceType = entitlement.SourceType
+	existing.SourceId = entitlement.SourceId
+	existing.GrantedAt = entitlement.GrantedAt
+	existing.ExpiresAt = entitlement.ExpiresAt
+	existing.PlanKey = entitlement.PlanKey
+	existing.EntitlementsJSON = entitlement.EntitlementsJSON
+	existing.Notes = entitlement.Notes
+	existing.UpdatedAt = entitlement.UpdatedAt
+	return tx.Model(&existing).Select("status", "source_type", "source_id", "granted_at", "expires_at", "plan_key", "entitlements_json", "notes", "updated_at").Updates(&existing).Error
+}
+
+func DispatchMiaowuEntitlementWebhookForUser(userId int, event string) {
+	if userId <= 0 {
+		return
+	}
+	webhookURL := strings.TrimSpace(common.GetEnvOrDefaultString("MIAOWU_ENTITLEMENT_WEBHOOK_URL", ""))
+	if webhookURL == "" {
+		webhookURL = strings.TrimSpace(common.GetEnvOrDefaultString("NEWAPI_ENTITLEMENT_WEBHOOK_URL", ""))
+	}
+	if webhookURL == "" {
+		return
+	}
+	if event == "" {
+		event = "subscription.updated"
+	}
+	go func() {
+		if err := SendMiaowuEntitlementWebhook(userId, event, webhookURL); err != nil {
+			common.SysLog(fmt.Sprintf("failed to send Miaowu entitlement webhook for user %d: %s", userId, err.Error()))
+		}
+	}()
+}
+
+func SendMiaowuEntitlementWebhook(userId int, event string, webhookURL string) error {
+	payload, err := BuildMiaowuEntitlementWebhookPayload(userId, event)
+	if err != nil {
+		return err
+	}
+	payloadBytes, err := common.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	secret := strings.TrimSpace(common.GetEnvOrDefaultString("MIAOWU_ENTITLEMENT_WEBHOOK_SECRET", ""))
+	if secret == "" {
+		secret = strings.TrimSpace(common.GetEnvOrDefaultString("NEWAPI_ENTITLEMENT_WEBHOOK_SECRET", ""))
+	}
+	return postMiaowuEntitlementWebhook(webhookURL, secret, payloadBytes)
+}
+
+func BuildMiaowuEntitlementWebhookPayload(userId int, event string) (*MiaowuEntitlementWebhookPayload, error) {
+	if userId <= 0 {
+		return nil, errors.New("invalid user id")
+	}
+	user, err := GetUserById(userId, false)
+	if err != nil {
+		return nil, err
+	}
+	resolved, ok, err := ResolveUserProductEntitlement(userId, common.ProductKeyNovel)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		resolved = &ResolvedProductEntitlement{
+			ProductKey:   common.ProductKeyNovel,
+			PlanKey:      ProductPlanFree,
+			Status:       "inactive",
+			Entitlements: DefaultProductEntitlements(common.ProductKeyNovel, ProductPlanFree),
+		}
+	}
+	if event == "" {
+		event = "subscription.updated"
+	}
+	sub := strconv.Itoa(user.Id)
+	return &MiaowuEntitlementWebhookPayload{
+		Event: event,
+		Data: MiaowuEntitlementWebhookData{
+			NewAPISub:    sub,
+			Sub:          sub,
+			Email:        user.Email,
+			ProductKey:   resolved.ProductKey,
+			PlanKey:      resolved.PlanKey,
+			Status:       resolved.Status,
+			ExpiresAt:    resolved.ExpiresAt,
+			SourceType:   resolved.SourceType,
+			SourceID:     strconv.Itoa(resolved.SourceId),
+			Entitlements: resolved.Entitlements,
+		},
+	}, nil
+}
+
+func postMiaowuEntitlementWebhook(webhookURL string, secret string, payloadBytes []byte) error {
+	if strings.TrimSpace(webhookURL) == "" {
+		return errors.New("webhook URL is empty")
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt*attempt) * 300 * time.Millisecond)
+		}
+		req, err := http.NewRequest(http.MethodPost, webhookURL, bytes.NewReader(payloadBytes))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if secret != "" {
+			signature := signMiaowuEntitlementWebhook(secret, payloadBytes)
+			req.Header.Set("X-Miaowu-Signature", "sha256="+signature)
+			req.Header.Set("X-NewAPI-Signature", "sha256="+signature)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
+			return nil
+		}
+		lastErr = fmt.Errorf("webhook request failed with status code: %d", resp.StatusCode)
+	}
+	return lastErr
+}
+
+func signMiaowuEntitlementWebhook(secret string, payloadBytes []byte) string {
+	h := hmac.New(sha256.New, []byte(secret))
+	_, _ = h.Write(payloadBytes)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // Complete a subscription order (idempotent). Creates a UserSubscription snapshot from the plan.
@@ -571,14 +968,14 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		return errors.New("tradeNo is empty")
 	}
 	refCol := "`trade_no`"
-	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+	if common.UsingPostgreSQL {
 		refCol = `"trade_no"`
 	}
 	var logUserId int
 	var logPlanTitle string
 	var logMoney float64
 	var logPaymentMethod string
-	var upgradeGroup string
+	var giftQuota int
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var order SubscriptionOrder
 		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(&order).Error; err != nil {
@@ -593,25 +990,31 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		if order.Status != common.TopUpStatusPending {
 			return ErrSubscriptionOrderStatusInvalid
 		}
-		plan, err := GetSubscriptionPlanById(order.PlanId)
+		plan, err := getSubscriptionPlanByIdTx(tx, order.PlanId)
 		if err != nil {
 			return err
 		}
 		if !plan.Enabled {
 			// still allow completion for already purchased orders
 		}
-		// 锁定用户行：并发完成同一用户的不同订单（包括多实例部署下）时，
-		// 使 CreateUserSubscriptionFromPlanTx 的 MaxPurchasePerUser 检查按用户串行。
+		// 事务提交前的 fence+DEL（fail closed）：CreateUserSubscriptionFromPlanTx
+		// 会在本事务内写 users.group；fence 失败则拒绝整个事务，绝不"记日志后继续"。
+		if err := invalidateUserCacheForMutation(order.UserId); err != nil {
+			return err
+		}
+		// 锁定用户行：同一用户的并发购买（含不同订单/套餐）串行化，
+		// 使 CreateUserSubscriptionFromPlanTx 的 MaxPurchasePerUser 计数检查原子生效。
 		var userRow User
 		if err := lockForUpdate(tx).Select("id").Where("id = ?", order.UserId).First(&userRow).Error; err != nil {
 			return err
 		}
-		subscription, err := CreateUserSubscriptionFromPlanTx(tx, order.UserId, plan, "order")
+		_, err = CreateUserSubscriptionFromPlanTx(tx, order.UserId, plan, "order")
 		if err != nil {
 			return err
 		}
-		if subscription.PrevUserGroup != "" {
-			upgradeGroup = strings.TrimSpace(subscription.UpgradeGroup)
+		giftQuota, err = CalculateSubscriptionGiftQuota(plan)
+		if err != nil {
+			return err
 		}
 		if err := upsertSubscriptionTopUpTx(tx, &order); err != nil {
 			return err
@@ -636,12 +1039,18 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 	if err != nil {
 		return err
 	}
-	if upgradeGroup != "" && logUserId > 0 {
-		refreshSubscriptionUserGroupCache(logUserId, "subscription payment completion")
+	// 赠送授信已 commit：不做 cache delta（无 CAS 基准的增量会把过期值发布进活跃
+	// hash）。失效重建——缓存冷掉后由下一次读取从 DB 完整水合。
+	if giftQuota > 0 && logUserId > 0 {
+		InvalidateUserQuotaCacheBestEffort(logUserId)
 	}
 	if logUserId > 0 {
 		msg := fmt.Sprintf("订阅购买成功，套餐: %s，支付金额: %.2f，支付方式: %s", logPlanTitle, logMoney, logPaymentMethod)
+		if giftQuota > 0 {
+			msg = fmt.Sprintf("%s，赠送额度: %s", msg, logger.FormatQuota(giftQuota))
+		}
 		RecordLog(logUserId, LogTypeTopup, msg)
+		DispatchMiaowuEntitlementWebhookForUser(logUserId, "subscription.updated")
 	}
 	return nil
 }
@@ -687,7 +1096,7 @@ func ExpireSubscriptionOrder(tradeNo string, expectedPaymentProvider string) err
 		return errors.New("tradeNo is empty")
 	}
 	refCol := "`trade_no`"
-	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+	if common.UsingPostgreSQL {
 		refCol = `"trade_no"`
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
@@ -716,40 +1125,121 @@ func AdminBindSubscription(userId int, planId int, sourceNote string) (string, e
 	if err != nil {
 		return "", err
 	}
-	groupChanged := false
+	giftQuota := 0
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		// 与 CompleteSubscriptionOrder 一致：先锁用户行，再做购买次数检查。
+		// 事务提交前的 fence+DEL（fail closed）：CreateUserSubscriptionFromPlanTx
+		// 会在本事务内写 users.group（plan.UpgradeGroup）。
+		if err := invalidateUserCacheForMutation(userId); err != nil {
+			return err
+		}
+		// 与 CompleteSubscriptionOrder 一致：锁定用户行，串行化同一用户的并发绑定，
+		// 使 MaxPurchasePerUser 计数检查原子生效。
 		var userRow User
 		if err := lockForUpdate(tx).Select("id").Where("id = ?", userId).First(&userRow).Error; err != nil {
 			return err
 		}
-		subscription, err := CreateUserSubscriptionFromPlanTx(tx, userId, plan, "admin")
-		if err == nil {
-			groupChanged = subscription.PrevUserGroup != ""
+		if _, err := CreateUserSubscriptionFromPlanTx(tx, userId, plan, "admin"); err != nil {
+			return err
 		}
+		giftQuota, err = CalculateSubscriptionGiftQuota(plan)
 		return err
 	})
 	if err != nil {
 		return "", err
 	}
-	if groupChanged {
-		refreshSubscriptionUserGroupCache(userId, "admin subscription creation")
-		return fmt.Sprintf("用户分组将升级到 %s", plan.UpgradeGroup), nil
+	// 赠送授信已 commit：不做 cache delta（无 CAS 基准的增量会把过期值发布进活跃
+	// hash）。失效重建——缓存冷掉后由下一次读取从 DB 完整水合。
+	if giftQuota > 0 {
+		InvalidateUserQuotaCacheBestEffort(userId)
+		RecordLog(userId, LogTypeTopup, fmt.Sprintf("管理员绑定订阅赠送额度: %s，套餐: %s", logger.FormatQuota(giftQuota), plan.Title))
+	}
+	messages := make([]string, 0, 2)
+	if strings.TrimSpace(plan.UpgradeGroup) != "" {
+		messages = append(messages, fmt.Sprintf("用户分组将升级到 %s", plan.UpgradeGroup))
+	}
+	if giftQuota > 0 {
+		messages = append(messages, fmt.Sprintf("赠送额度 %s", logger.FormatQuota(giftQuota)))
+	}
+	DispatchMiaowuEntitlementWebhookForUser(userId, "subscription.updated")
+	if len(messages) > 0 {
+		return strings.Join(messages, "，"), nil
 	}
 	return "", nil
 }
 
 func calcSubscriptionBalanceQuota(priceAmount float64) (int, error) {
-	if priceAmount <= 0 {
+	if math.IsNaN(priceAmount) || math.IsInf(priceAmount, 0) {
+		return 0, errors.New("套餐价格必须是有限数")
+	}
+	if priceAmount < 0 {
+		return 0, errors.New("套餐价格不能为负数")
+	}
+	if priceAmount == 0 {
 		return 0, nil
 	}
-	if common.QuotaPerUnit <= 0 {
+	if math.IsNaN(common.QuotaPerUnit) || math.IsInf(common.QuotaPerUnit, 0) || common.QuotaPerUnit <= 0 {
 		return 0, errors.New("额度单位配置错误")
 	}
-	quota := decimal.NewFromFloat(priceAmount).
+	quotaDecimal := decimal.NewFromFloat(priceAmount).
 		Mul(decimal.NewFromFloat(common.QuotaPerUnit)).
 		Ceil()
-	return common.WalletQuotaFromDecimalStrict(quota)
+	quota, clamp := common.QuotaFromDecimalChecked(quotaDecimal)
+	if clamp != nil {
+		return 0, fmt.Errorf("订阅余额购买额度超出范围: %w", clamp)
+	}
+	return quota, nil
+}
+
+func CalculateSubscriptionGiftQuota(plan *SubscriptionPlan) (int, error) {
+	if plan == nil {
+		return 0, nil
+	}
+	if math.IsNaN(plan.GiftQuotaAmount) || math.IsInf(plan.GiftQuotaAmount, 0) {
+		return 0, errors.New("赠送额度金额必须是有限数")
+	}
+	if plan.GiftQuotaAmount < 0 {
+		return 0, errors.New("赠送额度金额不能为负数")
+	}
+	if plan.GiftQuotaAmount == 0 {
+		return 0, nil
+	}
+	if math.IsNaN(common.QuotaPerUnit) || math.IsInf(common.QuotaPerUnit, 0) || common.QuotaPerUnit <= 0 {
+		return 0, errors.New("额度单位配置错误")
+	}
+	quotaDecimal := decimal.NewFromFloat(plan.GiftQuotaAmount).
+		Mul(decimal.NewFromFloat(common.QuotaPerUnit)).
+		Truncate(0)
+	quota, clamp := common.QuotaFromDecimalChecked(quotaDecimal)
+	if clamp != nil {
+		return 0, fmt.Errorf("订阅赠送额度超出范围: %w", clamp)
+	}
+	if quota <= 0 {
+		return 0, nil
+	}
+	return quota, nil
+}
+
+// addSubscriptionGiftQuotaTx 增加订阅赠送额度（调用方已持事务）。
+// 已有边界保护（保持不动）：quota 上界校验 + WHERE quota<=MaxQuota-quota 条件更新
+// + RowsAffected 检查 + 失败由调用方回滚整个事务；cache 由调用方 commit 后统一
+// InvalidateUserQuotaCacheBestEffort。
+func addSubscriptionGiftQuotaTx(tx *gorm.DB, userId int, giftQuota int) error {
+	if tx == nil || userId <= 0 || giftQuota <= 0 {
+		return errors.New("无效的订阅赠送额度参数")
+	}
+	if giftQuota >= common.MaxQuota {
+		return errors.New("订阅赠送额度超出范围")
+	}
+	result := tx.Model(&User{}).
+		Where("id = ? AND quota <= ?", userId, common.MaxQuota-giftQuota).
+		Update("quota", gorm.Expr("quota + ?", giftQuota))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return errors.New("订阅赠送额度会超出用户额度范围或用户不存在")
+	}
+	return nil
 }
 
 // PurchaseSubscriptionWithBalance creates a subscription by deducting the user's wallet quota.
@@ -761,8 +1251,13 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 	var logPlanTitle string
 	var logMoney float64
 	var chargedQuota int
-	var upgradeGroup string
+	var giftQuota int
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		// 事务提交前的 fence+DEL（fail closed）：CreateUserSubscriptionFromPlanTx
+		// 会在本事务内写 users.group（plan.UpgradeGroup）。
+		if err := invalidateUserCacheForMutation(userId); err != nil {
+			return err
+		}
 		plan, err := getSubscriptionPlanByIdTx(tx, planId)
 		if err != nil {
 			return err
@@ -789,6 +1284,8 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 		if requiredQuota > 0 && user.Quota < requiredQuota {
 			return errors.New("余额不足")
 		}
+		// 扣减受保护：本事务内已 lockForUpdate 用户行（1276 行）+ 上方余额预检
+		// （1279-1281 行），无并发超扣风险；扣减后余额 >= 0，不会越过 int32 下界。
 		if requiredQuota > 0 {
 			if err := tx.Model(&User{}).Where("id = ?", userId).
 				Update("quota", gorm.Expr("quota - ?", requiredQuota)).Error; err != nil {
@@ -796,7 +1293,10 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 			}
 		}
 
-		subscription, err := CreateUserSubscriptionFromPlanTx(tx, userId, plan, PaymentMethodBalance)
+		if _, err := CreateUserSubscriptionFromPlanTx(tx, userId, plan, PaymentMethodBalance); err != nil {
+			return err
+		}
+		giftQuota, err = CalculateSubscriptionGiftQuota(plan)
 		if err != nil {
 			return err
 		}
@@ -822,25 +1322,23 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 		logPlanTitle = plan.Title
 		logMoney = plan.PriceAmount
 		chargedQuota = requiredQuota
-		if subscription.PrevUserGroup != "" {
-			upgradeGroup = strings.TrimSpace(subscription.UpgradeGroup)
-		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
 
-	if chargedQuota > 0 {
-		if err := cacheDecrUserQuota(userId, int64(chargedQuota)); err != nil {
-			common.SysLog("failed to decrease user quota cache after subscription balance purchase: " + err.Error())
-		}
-	}
-	if upgradeGroup != "" {
-		refreshSubscriptionUserGroupCache(userId, "subscription balance purchase")
+	// 余额扣减/赠送授信均已 commit：不做 cache delta（无 CAS 基准的增量会把过期值
+	// 发布进活跃 hash）。失效重建——缓存冷掉后由下一次读取从 DB 完整水合。
+	if chargedQuota > 0 || giftQuota > 0 {
+		InvalidateUserQuotaCacheBestEffort(userId)
 	}
 	msg := fmt.Sprintf("使用余额购买订阅成功，套餐: %s，支付金额: %.2f，扣除额度: %d", logPlanTitle, logMoney, chargedQuota)
+	if giftQuota > 0 {
+		msg = fmt.Sprintf("%s，赠送额度: %s", msg, logger.FormatQuota(giftQuota))
+	}
 	RecordLog(userId, LogTypeTopup, msg)
+	DispatchMiaowuEntitlementWebhookForUser(userId, "subscription.updated")
 	return nil
 }
 
@@ -867,13 +1365,22 @@ func HasActiveUserSubscription(userId int) (bool, error) {
 		return false, errors.New("invalid userId")
 	}
 	now := common.GetTimestamp()
-	var count int64
-	if err := DB.Model(&UserSubscription{}).
-		Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
-		Count(&count).Error; err != nil {
+	var subs []UserSubscription
+	if err := DB.Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
+		Order("end_time desc, id desc").
+		Find(&subs).Error; err != nil {
 		return false, err
 	}
-	return count > 0, nil
+	for _, sub := range subs {
+		plan, err := GetSubscriptionPlanById(sub.PlanId)
+		if err != nil {
+			return false, err
+		}
+		if plan.SupportsNewAPIQuotaPool() {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // UserActiveSubscriptionsAllowWalletOverflow returns whether wallet balance may be used
@@ -929,7 +1436,6 @@ func AdminInvalidateUserSubscription(userSubscriptionId int) (string, error) {
 		return "", errors.New("invalid userSubscriptionId")
 	}
 	now := common.GetTimestamp()
-	cacheGroup := ""
 	downgradeGroup := ""
 	var userId int
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -939,7 +1445,12 @@ func AdminInvalidateUserSubscription(userSubscriptionId int) (string, error) {
 			return err
 		}
 		userId = sub.UserId
-		if err := tx.Model(&sub).Updates(map[string]any{
+		// 事务提交前的 fence+DEL（fail closed）：downgradeUserGroupForSubscriptionTx
+		// 会在本事务内写 users.group；fence 失败则拒绝整个事务。
+		if err := invalidateUserCacheForMutation(sub.UserId); err != nil {
+			return err
+		}
+		if err := tx.Model(&sub).Updates(map[string]interface{}{
 			"status":     "cancelled",
 			"end_time":   now,
 			"updated_at": now,
@@ -950,8 +1461,10 @@ func AdminInvalidateUserSubscription(userSubscriptionId int) (string, error) {
 		if err != nil {
 			return err
 		}
+		if err := RefreshUserProductEntitlementFromActiveSubscriptionsTx(tx, sub.UserId, common.ProductKeyNovel, now); err != nil {
+			return err
+		}
 		if target != "" {
-			cacheGroup = target
 			downgradeGroup = target
 		}
 		return nil
@@ -959,8 +1472,8 @@ func AdminInvalidateUserSubscription(userSubscriptionId int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if cacheGroup != "" && userId > 0 {
-		refreshSubscriptionUserGroupCache(userId, "admin subscription update")
+	if userId > 0 {
+		DispatchMiaowuEntitlementWebhookForUser(userId, "subscription.cancelled")
 	}
 	if downgradeGroup != "" {
 		return fmt.Sprintf("用户分组将回退到 %s", downgradeGroup), nil
@@ -974,7 +1487,6 @@ func AdminDeleteUserSubscription(userSubscriptionId int) (string, error) {
 		return "", errors.New("invalid userSubscriptionId")
 	}
 	now := common.GetTimestamp()
-	cacheGroup := ""
 	downgradeGroup := ""
 	var userId int
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -984,15 +1496,22 @@ func AdminDeleteUserSubscription(userSubscriptionId int) (string, error) {
 			return err
 		}
 		userId = sub.UserId
+		// 事务提交前的 fence+DEL（fail closed）：downgradeUserGroupForSubscriptionTx
+		// 会在本事务内写 users.group；fence 失败则拒绝整个事务。
+		if err := invalidateUserCacheForMutation(sub.UserId); err != nil {
+			return err
+		}
 		target, err := downgradeUserGroupForSubscriptionTx(tx, &sub, now)
 		if err != nil {
 			return err
 		}
 		if target != "" {
-			cacheGroup = target
 			downgradeGroup = target
 		}
 		if err := tx.Where("id = ?", userSubscriptionId).Delete(&UserSubscription{}).Error; err != nil {
+			return err
+		}
+		if err := RefreshUserProductEntitlementFromActiveSubscriptionsTx(tx, sub.UserId, common.ProductKeyNovel, now); err != nil {
 			return err
 		}
 		return nil
@@ -1000,8 +1519,8 @@ func AdminDeleteUserSubscription(userSubscriptionId int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if cacheGroup != "" && userId > 0 {
-		refreshSubscriptionUserGroupCache(userId, "admin subscription deletion")
+	if userId > 0 {
+		DispatchMiaowuEntitlementWebhookForUser(userId, "subscription.deleted")
 	}
 	if downgradeGroup != "" {
 		return fmt.Sprintf("用户分组将回退到 %s", downgradeGroup), nil
@@ -1160,76 +1679,66 @@ func ExpireDueSubscriptions(limit int) (int, error) {
 		}
 	}
 	for userId := range userIds {
-		cacheGroup := ""
+		userExpiredCount := 0
 		err := DB.Transaction(func(tx *gorm.DB) error {
+			// 事务提交前的 fence+DEL（fail closed）：本事务可能写 users.group
+			// （订阅过期降级）；fence 失败则拒绝该用户的事务。
+			if err := invalidateUserCacheForMutation(userId); err != nil {
+				return err
+			}
+			var dueSubs []UserSubscription
+			if err := tx.Where("user_id = ? AND status = ? AND end_time > 0 AND end_time <= ?", userId, "active", now).
+				Order("end_time asc, id asc").
+				Find(&dueSubs).Error; err != nil {
+				return err
+			}
+			if len(dueSubs) == 0 {
+				return RefreshUserProductEntitlementFromActiveSubscriptionsTx(tx, userId, common.ProductKeyNovel, now)
+			}
 			res := tx.Model(&UserSubscription{}).
 				Where("user_id = ? AND status = ? AND end_time > 0 AND end_time <= ?", userId, "active", now).
-				Updates(map[string]any{
+				Updates(map[string]interface{}{
 					"status":     "expired",
 					"updated_at": common.GetTimestamp(),
 				})
 			if res.Error != nil {
 				return res.Error
 			}
-			expiredCount += int(res.RowsAffected)
+			userExpiredCount = int(res.RowsAffected)
 
 			// If there's an active upgraded subscription, keep current group.
 			var activeSub UserSubscription
-			activeQuery := tx.Where("user_id = ? AND status = ? AND end_time > ? AND upgrade_group <> ''",
+			activeQuery := tx.Where("user_id = ? AND status = ? AND end_time > ? AND (upgrade_group <> '' OR downgrade_group <> '')",
 				userId, "active", now).
 				Order("end_time desc, id desc").
 				Limit(1).
 				Find(&activeSub)
 			if activeQuery.Error == nil && activeQuery.RowsAffected > 0 {
-				return nil
+				return RefreshUserProductEntitlementFromActiveSubscriptionsTx(tx, userId, common.ProductKeyNovel, now)
 			}
 
-			// Find the most recently expired subscription that defines a group transition
-			// (an explicit downgrade target or an upgrade snapshot to revert).
-			var lastExpired UserSubscription
-			expiredQuery := tx.Where("user_id = ? AND status = ? AND (downgrade_group <> '' OR upgrade_group <> '')",
-				userId, "expired").
-				Order("end_time desc, id desc").
-				Limit(1).
-				Find(&lastExpired)
-			if expiredQuery.Error != nil || expiredQuery.RowsAffected == 0 {
-				return nil
-			}
+			// Resolve the downgrade target from the full set of due subscriptions:
+			// an explicit downgrade group takes precedence, otherwise the chain of
+			// prev -> upgrade transitions is walked back to the base group.
 			currentGroup, err := getUserGroupByIdTx(tx, userId)
 			if err != nil {
 				return err
 			}
-			// An explicit downgrade group takes precedence; otherwise revert to the
-			// group held before purchase (legacy behavior, only when the subscription
-			// actually elevated the user).
-			target := strings.TrimSpace(lastExpired.DowngradeGroup)
-			if target == "" {
-				upgradeGroup := strings.TrimSpace(lastExpired.UpgradeGroup)
-				prevGroup := strings.TrimSpace(lastExpired.PrevUserGroup)
-				if upgradeGroup == "" || prevGroup == "" {
-					return nil
-				}
-				if currentGroup != upgradeGroup {
-					return nil
-				}
-				target = prevGroup
-			}
+			target := resolveExpiredSubscriptionDowngradeTarget(dueSubs, currentGroup)
 			if target == "" || target == currentGroup {
-				return nil
+				return RefreshUserProductEntitlementFromActiveSubscriptionsTx(tx, userId, common.ProductKeyNovel, now)
 			}
 			if err := tx.Model(&User{}).Where("id = ?", userId).
 				Update("group", target).Error; err != nil {
 				return err
 			}
-			cacheGroup = target
-			return nil
+			return RefreshUserProductEntitlementFromActiveSubscriptionsTx(tx, userId, common.ProductKeyNovel, now)
 		})
 		if err != nil {
 			return expiredCount, err
 		}
-		if cacheGroup != "" {
-			refreshSubscriptionUserGroupCache(userId, "subscription expiration")
-		}
+		expiredCount += userExpiredCount
+		DispatchMiaowuEntitlementWebhookForUser(userId, "subscription.expired")
 	}
 	return expiredCount, nil
 }
@@ -1244,7 +1753,25 @@ type SubscriptionPreConsumeRecord struct {
 	Status             string `json:"status" gorm:"type:varchar(32);index"` // consumed/refunded
 	CreatedAt          int64  `json:"created_at" gorm:"bigint"`
 	UpdatedAt          int64  `json:"updated_at" gorm:"bigint;index"`
+	// ReceiptType is empty for the original subscription pre-consume record.
+	// Task settlement and token adjustment receipts use the same migrated table
+	// so their unique request id and the corresponding balance update commit in
+	// one transaction.
+	ReceiptType      string `json:"receipt_type,omitempty" gorm:"type:varchar(32);index"`
+	SettlementDelta  int64  `json:"settlement_delta" gorm:"type:bigint;not null;default:0"`
+	SettlementActual int64  `json:"settlement_actual" gorm:"type:bigint;not null;default:0"`
+	TokenId          int    `json:"token_id,omitempty" gorm:"index"`
 }
+
+const (
+	SubscriptionTaskSettlementReceipt       = "task_settlement"
+	TaskTokenSettlementReceipt              = "task_token"
+	RelayBillingSettlementReceipt           = "relay_settlement"
+	RelayBillingReservationRollbackReceipt  = "relay_reserve_rollback"
+	RelayBillingReservationExtensionReceipt = "relay_reserve_extension"
+	RelayBillingReservationRefundReceipt    = "relay_reserve_extension_refund"
+	RelayBillingFinalDeltaReceipt           = "relay_final_delta"
+)
 
 func (r *SubscriptionPreConsumeRecord) BeforeCreate(tx *gorm.DB) error {
 	now := common.GetTimestamp()
@@ -1336,17 +1863,22 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 			Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
 			Order("end_time asc, id asc").
 			Find(&subs).Error; err != nil {
-			return errors.New("no active subscription")
+			return ErrNoActiveSubscription
 		}
 		if len(subs) == 0 {
-			return errors.New("no active subscription")
+			return ErrNoActiveSubscription
 		}
+		eligibleSubFound := false
 		for _, candidate := range subs {
 			sub := candidate
 			plan, err := getSubscriptionPlanByIdTx(tx, sub.PlanId)
 			if err != nil {
 				return err
 			}
+			if !plan.SupportsNewAPIQuotaPool() {
+				continue
+			}
+			eligibleSubFound = true
 			if err := maybeResetUserSubscriptionWithPlanTx(tx, &sub, plan, now); err != nil {
 				return err
 			}
@@ -1390,12 +1922,342 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 			returnValue.AmountUsedAfter = sub.AmountUsed
 			return nil
 		}
-		return fmt.Errorf("subscription quota insufficient, need=%d", amount)
+		if !eligibleSubFound {
+			return ErrNoActiveSubscription
+		}
+		return fmt.Errorf("%w, need=%s", ErrSubscriptionQuotaInsufficient, logger.FormatQuota(int(amount)))
 	})
 	if err != nil {
 		return nil, err
 	}
 	return returnValue, nil
+}
+
+// SettleSubscriptionTaskWithReceipt applies the final delta for a subscription
+// billed task and records that delta against the request's pre-consume record.
+// The receipt and UserSubscription.AmountUsed update are deliberately committed
+// by the same transaction. A retry therefore either observes the committed
+// receipt and becomes a no-op, or observes neither side and can safely retry.
+//
+// New task requests use the original RequestId created by
+// PreConsumeUserSubscription. The subtask: fallback is reserved for legacy or
+// in-memory callers that have no original pre-consume row; persisted tasks must
+// fail closed when that row is missing rather than guessing whether a delta was
+// already applied.
+func SettleSubscriptionTaskWithReceipt(requestId string, userId int, userSubscriptionId int, preConsumed int64, actualQuota int64) error {
+	return settleSubscriptionWithReceipt(requestId, userId, userSubscriptionId, preConsumed, actualQuota, SubscriptionTaskSettlementReceipt)
+}
+
+// SettleSubscriptionWithReceipt applies a subscription delta for a normal
+// relay request and records the receipt in the same transaction as the
+// UserSubscription.AmountUsed update. The original pre-consume row is reused
+// by request ID, so a process restart cannot apply the delta twice.
+func SettleSubscriptionWithReceipt(requestId string, userId int, userSubscriptionId int, preConsumed int64, actualQuota int64) error {
+	return settleSubscriptionWithReceipt(requestId, userId, userSubscriptionId, preConsumed, actualQuota, RelayBillingSettlementReceipt)
+}
+
+// RollbackSubscriptionReservationDelta compensates one incremental
+// reservation with an idempotent receipt. It is deliberately separate from
+// RefundSubscriptionPreConsume: the latter refunds the whole original
+// reservation and cannot safely be replayed for a failed extension only.
+func RollbackSubscriptionReservationDelta(requestId string, userId, userSubscriptionId int, amount int64) error {
+	requestId = strings.TrimSpace(requestId)
+	if requestId == "" || len(requestId) > 64 {
+		return errors.New("subscription reservation rollback request_id is invalid")
+	}
+	if userId <= 0 || userSubscriptionId <= 0 || amount <= 0 || amount > int64(common.MaxQuota) {
+		return errors.New("subscription reservation rollback payload is invalid")
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var record SubscriptionPreConsumeRecord
+		queryErr := lockForUpdate(tx).Where("request_id = ?", requestId).First(&record).Error
+		if errors.Is(queryErr, gorm.ErrRecordNotFound) {
+			record = SubscriptionPreConsumeRecord{
+				RequestId:          requestId,
+				UserId:             userId,
+				UserSubscriptionId: userSubscriptionId,
+				PreConsumed:        amount,
+				Status:             "consumed",
+				ReceiptType:        RelayBillingReservationRollbackReceipt,
+				SettlementDelta:    -amount,
+				SettlementActual:   0,
+			}
+			result := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "request_id"}},
+				DoNothing: true,
+			}).Create(&record)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				if err := lockForUpdate(tx).Where("request_id = ?", requestId).First(&record).Error; err != nil {
+					return err
+				}
+			}
+		} else if queryErr != nil {
+			return queryErr
+		}
+
+		if record.UserId != userId || record.UserSubscriptionId != userSubscriptionId || record.PreConsumed != amount || record.ReceiptType != RelayBillingReservationRollbackReceipt {
+			return fmt.Errorf("subscription reservation rollback receipt %q conflicts with existing payload", requestId)
+		}
+		if record.Status == "settled" || record.Status == "refunded" {
+			if record.SettlementDelta != -amount || record.SettlementActual != 0 {
+				return fmt.Errorf("subscription reservation rollback receipt %q conflicts with settled payload", requestId)
+			}
+			return nil
+		}
+		if err := postConsumeUserSubscriptionDeltaTx(tx, userSubscriptionId, -amount); err != nil {
+			return err
+		}
+		record.Status = "settled"
+		record.SettlementDelta = -amount
+		record.SettlementActual = 0
+		return tx.Save(&record).Error
+	})
+}
+
+func settleSubscriptionWithReceipt(requestId string, userId int, userSubscriptionId int, preConsumed int64, actualQuota int64, receiptType string) error {
+	requestId = strings.TrimSpace(requestId)
+	if requestId == "" {
+		return errors.New("subscription task settlement request_id is empty")
+	}
+	if len(requestId) > 64 {
+		return errors.New("subscription task settlement request_id is too long")
+	}
+	if userId <= 0 || userSubscriptionId <= 0 {
+		return errors.New("invalid subscription task settlement owner")
+	}
+	if preConsumed < 0 || actualQuota < 0 {
+		return errors.New("subscription task settlement quota cannot be negative")
+	}
+	if preConsumed > int64(common.MaxQuota) || actualQuota > int64(common.MaxQuota) {
+		return errors.New("subscription task settlement quota is outside billing bounds")
+	}
+	receiptType = strings.TrimSpace(receiptType)
+	if receiptType == "" {
+		return errors.New("subscription settlement receipt type is empty")
+	}
+	delta := actualQuota - preConsumed
+	return DB.Transaction(func(tx *gorm.DB) error {
+		return settleSubscriptionWithReceiptTx(tx, requestId, userId, userSubscriptionId, preConsumed, actualQuota, delta, receiptType)
+	})
+}
+
+func settleSubscriptionWithReceiptTx(tx *gorm.DB, requestId string, userId int, userSubscriptionId int, preConsumed int64, actualQuota int64, delta int64, receiptType string) error {
+	var record SubscriptionPreConsumeRecord
+	queryErr := lockForUpdate(tx).Where("request_id = ?", requestId).First(&record).Error
+	if errors.Is(queryErr, gorm.ErrRecordNotFound) {
+		if !strings.HasPrefix(requestId, "subtask:") {
+			return fmt.Errorf("subscription pre-consume receipt missing for request_id=%s", requestId)
+		}
+		record = SubscriptionPreConsumeRecord{
+			RequestId:          requestId,
+			UserId:             userId,
+			UserSubscriptionId: userSubscriptionId,
+			PreConsumed:        preConsumed,
+			Status:             "consumed",
+			ReceiptType:        receiptType,
+		}
+		result := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "request_id"}},
+			DoNothing: true,
+		}).Create(&record)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			if err := lockForUpdate(tx).Where("request_id = ?", requestId).First(&record).Error; err != nil {
+				return err
+			}
+		}
+	} else if queryErr != nil {
+		return queryErr
+	}
+
+	if record.UserId != userId || record.UserSubscriptionId != userSubscriptionId || record.PreConsumed != preConsumed {
+		return fmt.Errorf("subscription task settlement receipt %q conflicts with existing payload", requestId)
+	}
+	if record.ReceiptType != "" && record.ReceiptType != receiptType {
+		return fmt.Errorf("subscription task settlement receipt %q has incompatible type", requestId)
+	}
+	if record.ReceiptType == receiptType && (record.Status == "settled" || record.Status == "refunded") {
+		if record.SettlementDelta != delta || record.SettlementActual != actualQuota {
+			return fmt.Errorf("subscription task settlement receipt %q conflicts with settled payload", requestId)
+		}
+		return nil
+	}
+	if record.Status == "refunded" {
+		return fmt.Errorf("subscription pre-consume receipt %q was already refunded", requestId)
+	}
+
+	record.ReceiptType = receiptType
+	record.SettlementDelta = delta
+	record.SettlementActual = actualQuota
+	if err := postConsumeUserSubscriptionDeltaTx(tx, userSubscriptionId, delta); err != nil {
+		return err
+	}
+	record.Status = "settled"
+	return tx.Save(&record).Error
+}
+
+// ApplyTaskTokenDeltaWithReceipt applies a task token delta and claims a
+// durable receipt in the same transaction. The receipt table is already part
+// of the normal migration set; using a task-token: request namespace keeps it
+// disjoint from subscription pre-consume request ids while avoiding a second
+// migration-owned ledger for this lifecycle.
+func ApplyTaskTokenDeltaWithReceipt(requestId string, userId int, tokenId int, tokenKey string, preConsumed int64, actualQuota int64, delta int) error {
+	requestId = strings.TrimSpace(requestId)
+	if requestId == "" {
+		return errors.New("task token settlement request_id is empty")
+	}
+	if len(requestId) > 64 {
+		return errors.New("task token settlement request_id is too long")
+	}
+	if userId <= 0 || tokenId <= 0 {
+		return errors.New("invalid task token settlement owner")
+	}
+	if preConsumed < 0 || actualQuota < 0 {
+		return errors.New("task token settlement quota cannot be negative")
+	}
+	if preConsumed > int64(common.MaxQuota) || actualQuota > int64(common.MaxQuota) {
+		return errors.New("task token settlement quota is outside billing bounds")
+	}
+	if int64(delta) > int64(common.MaxQuota) || int64(delta) < -int64(common.MaxQuota) {
+		return errors.New("task token settlement delta is outside quota bounds")
+	}
+	if int64(delta) != actualQuota-preConsumed {
+		return fmt.Errorf("task token settlement delta mismatch: pre=%d actual=%d delta=%d", preConsumed, actualQuota, delta)
+	}
+
+	// Redis 路径（delta != 0）：mutation 前升 fence + 删除缓存并抓取 pre-mutation
+	// 快照，DB 事务提交后由 CAS 守卫式异步 delta 同步缓存（DB 是 durable truth，
+	// delta 不得重复应用）。空 tokenKey 按 Id 解析真实 key，解析失败 fail closed。
+	var preRemain, preUsed int64
+	cacheTokenKey := tokenKey
+	cacheDelta := false
+	if delta != 0 && common.RedisEnabled {
+		snap, snapErr := loadTokenQuotaSnapshot(tokenId)
+		if snapErr != nil {
+			if cacheTokenKey == "" {
+				if isRecordNotFound(snapErr) {
+					return errors.New("task token settlement cannot resolve token key: token not found")
+				}
+				return snapErr
+			}
+			common.SysLog(fmt.Sprintf("failed to read token quota snapshot for task settlement cache sync: token_id=%d error=%v", tokenId, snapErr))
+		} else {
+			if cacheTokenKey == "" {
+				cacheTokenKey = snap.Key
+			}
+			preRemain, preUsed = int64(snap.RemainQuota), int64(snap.UsedQuota)
+			cacheDelta = true
+			if cacheErr := invalidateTokenCacheForMutation(cacheTokenKey); cacheErr != nil {
+				// fail closed：fence/DEL 失败时旧 hash 仍可被读取者信任，继续结算会
+				// 让旧额度继续通过缓存认证，违反"缓存不得放大可用额度"不变量。
+				return fmt.Errorf("failed to fence token cache before task settlement: %w", cacheErr)
+			}
+		}
+	}
+
+	applied := false
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		var record SubscriptionPreConsumeRecord
+		queryErr := lockForUpdate(tx).Where("request_id = ?", requestId).First(&record).Error
+		if errors.Is(queryErr, gorm.ErrRecordNotFound) {
+			record = SubscriptionPreConsumeRecord{
+				RequestId:        requestId,
+				UserId:           userId,
+				PreConsumed:      preConsumed,
+				Status:           "consumed",
+				ReceiptType:      TaskTokenSettlementReceipt,
+				SettlementDelta:  int64(delta),
+				SettlementActual: actualQuota,
+				TokenId:          tokenId,
+			}
+			result := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "request_id"}},
+				DoNothing: true,
+			}).Create(&record)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				if err := lockForUpdate(tx).Where("request_id = ?", requestId).First(&record).Error; err != nil {
+					return err
+				}
+			}
+		} else if queryErr != nil {
+			return queryErr
+		}
+
+		if record.UserId != userId || record.TokenId != tokenId || record.PreConsumed != preConsumed || record.ReceiptType != TaskTokenSettlementReceipt {
+			return fmt.Errorf("task token settlement receipt %q conflicts with existing payload", requestId)
+		}
+		if record.Status == "settled" || record.Status == "refunded" {
+			if record.SettlementDelta != int64(delta) || record.SettlementActual != actualQuota {
+				return fmt.Errorf("task token settlement receipt %q conflicts with settled payload", requestId)
+			}
+			return nil
+		}
+
+		if delta != 0 {
+			amount := int64(delta)
+			if amount < 0 {
+				amount = -amount
+			}
+			var result *gorm.DB
+			if delta > 0 {
+				result = tx.Model(&Token{}).
+					Where("id = ? AND user_id = ? AND (unlimited_quota = ? OR remain_quota >= ?) AND remain_quota <= ? AND used_quota <= ?", tokenId, userId, true, amount, int64(common.MaxQuota)-amount, int64(common.MaxQuota)-amount).
+					Updates(map[string]interface{}{
+						"remain_quota":  gorm.Expr("remain_quota - ?", amount),
+						"used_quota":    gorm.Expr("used_quota + ?", amount),
+						"accessed_time": common.GetTimestamp(),
+					})
+			} else {
+				result = tx.Model(&Token{}).
+					Where("id = ? AND user_id = ? AND remain_quota <= ? AND used_quota >= ?", tokenId, userId, int64(common.MaxQuota)-amount, int64(common.MinQuota)+amount).
+					Updates(map[string]interface{}{
+						"remain_quota":  gorm.Expr("remain_quota + ?", amount),
+						"used_quota":    gorm.Expr("used_quota - ?", amount),
+						"accessed_time": common.GetTimestamp(),
+					})
+			}
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				return errors.New("task token quota adjustment did not affect a token")
+			}
+			applied = true
+		}
+		record.Status = "settled"
+		record.SettlementDelta = int64(delta)
+		record.SettlementActual = actualQuota
+		return tx.Save(&record).Error
+	}); err != nil {
+		return err
+	}
+
+	if applied && cacheDelta {
+		amount := int64(delta)
+		if amount < 0 {
+			amount = -amount
+		}
+		gopool.Go(func() {
+			var cacheErr error
+			if delta > 0 {
+				_, cacheErr = cacheApplyTokenQuotaDeltaCAS(tokenId, cacheTokenKey, preRemain, preUsed, -amount)
+			} else {
+				_, cacheErr = cacheApplyTokenQuotaDeltaCAS(tokenId, cacheTokenKey, preRemain, preUsed, amount)
+			}
+			if cacheErr != nil {
+				common.SysLog("failed to update token quota cache after task settlement: " + cacheErr.Error())
+			}
+		})
+	}
+	return nil
 }
 
 // RefundSubscriptionPreConsume is idempotent and refunds pre-consumed subscription quota by requestId.
@@ -1409,14 +2271,14 @@ func RefundSubscriptionPreConsume(requestId string) error {
 			Where("request_id = ?", requestId).First(&record).Error; err != nil {
 			return err
 		}
-		if record.Status == "refunded" {
+		if record.Status == "refunded" || (record.Status == "settled" && record.ReceiptType == SubscriptionTaskSettlementReceipt) {
 			return nil
 		}
 		if record.PreConsumed <= 0 {
 			record.Status = "refunded"
 			return tx.Save(&record).Error
 		}
-		if err := PostConsumeUserSubscriptionDelta(record.UserSubscriptionId, -record.PreConsumed); err != nil {
+		if err := postConsumeUserSubscriptionDeltaTx(tx, record.UserSubscriptionId, -record.PreConsumed); err != nil {
 			return err
 		}
 		record.Status = "refunded"
@@ -1473,7 +2335,11 @@ func CleanupSubscriptionPreConsumeRecords(olderThanSeconds int64) (int64, error)
 		olderThanSeconds = 7 * 24 * 3600
 	}
 	cutoff := GetDBTimestamp() - olderThanSeconds
-	res := DB.Where("updated_at < ?", cutoff).Delete(&SubscriptionPreConsumeRecord{})
+	// Task settlement/token receipts are the durable replay boundary. Keep them
+	// even after the short-lived pre-consume cleanup window; deleting one would
+	// make a late compensation retry apply the same delta again.
+	res := DB.Where("updated_at < ? AND (receipt_type = '' OR receipt_type IS NULL)", cutoff).
+		Delete(&SubscriptionPreConsumeRecord{})
 	return res.RowsAffected, res.Error
 }
 
@@ -1515,17 +2381,45 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 		return nil
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		var sub UserSubscription
-		if err := lockForUpdate(tx).
-			Where("id = ?", userSubscriptionId).
-			First(&sub).Error; err != nil {
-			return err
-		}
-		newUsed := max(sub.AmountUsed+delta, 0)
-		if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
-			return fmt.Errorf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)
-		}
-		sub.AmountUsed = newUsed
-		return tx.Save(&sub).Error
+		return postConsumeUserSubscriptionDeltaTx(tx, userSubscriptionId, delta)
 	})
+}
+
+func postConsumeUserSubscriptionDeltaTx(tx *gorm.DB, userSubscriptionId int, delta int64) error {
+	if tx == nil {
+		return errors.New("subscription transaction is nil")
+	}
+	if userSubscriptionId <= 0 {
+		return errors.New("invalid userSubscriptionId")
+	}
+	if delta == 0 {
+		return nil
+	}
+	var sub UserSubscription
+	if err := lockForUpdate(tx).
+		Where("id = ?", userSubscriptionId).
+		First(&sub).Error; err != nil {
+		return err
+	}
+	if sub.AmountUsed < 0 {
+		return fmt.Errorf("subscription used quota is invalid: used=%d", sub.AmountUsed)
+	}
+	var newUsed int64
+	if delta > 0 {
+		if sub.AmountUsed > math.MaxInt64-delta {
+			return fmt.Errorf("subscription used quota overflows int64: used=%d delta=%d", sub.AmountUsed, delta)
+		}
+		newUsed = sub.AmountUsed + delta
+	} else if delta < -sub.AmountUsed {
+		// A refund larger than the recorded usage is clamped to zero, but the
+		// subtraction itself must happen only after the underflow check.
+		newUsed = 0
+	} else {
+		newUsed = sub.AmountUsed + delta
+	}
+	if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
+		return fmt.Errorf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)
+	}
+	sub.AmountUsed = newUsed
+	return tx.Save(&sub).Error
 }

@@ -45,6 +45,16 @@ func TestMain(m *testing.M) {
 	common.BatchUpdateEnabled = false
 	common.LogConsumeEnabled = true
 
+	// LOCAL-ADAPT: model 包的保留字列名(commonKeyCol/commonGroupCol 等)由私有
+	// initCol() 初始化,service 测试无法直接调用;经 InitLogDB() 的 LOG_SQL_DSN
+	// 为空分支触发。临时关闭 IsMasterNode 避免误跑 audit 表迁移。
+	oldMasterNode := common.IsMasterNode
+	common.IsMasterNode = false
+	if err := model.InitLogDB(); err != nil {
+		panic("failed to init log db for column names: " + err.Error())
+	}
+	common.IsMasterNode = oldMasterNode
+
 	if err := db.AutoMigrate(
 		&model.Task{},
 		&model.User{},
@@ -56,6 +66,21 @@ func TestMain(m *testing.M) {
 		&model.UserSubscription{},
 		&model.SystemTask{},
 		&model.SystemTaskLock{},
+		// LOCAL-ADAPT: restore-local receipt tables required by the fail-closed
+		// task/midjourney refund and settlement paths exercised in these tests.
+		&model.TaskUsageAdjustmentReceipt{},
+		&model.SubscriptionPreConsumeRecord{},
+		&model.WalletRefundRecord{},
+		&model.AffiliateRebateConsumeReceipt{},
+		&model.AffiliateRebatePendingTopup{},
+		&model.AffiliateRebateLedger{},
+		&model.RelayBillingSettlement{},
+		&model.RelayBillingReservationExtension{},
+		&model.SubscriptionPlan{},
+		&model.TaskBillingLogReceipt{},
+		&model.WalletQuotaAdjustmentReceipt{},
+		&model.DesktopAICharge{},
+		&model.DesktopAIGrantRevocation{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
@@ -80,6 +105,19 @@ func truncate(t *testing.T) {
 		model.DB.Exec("DELETE FROM user_subscriptions")
 		model.DB.Exec("DELETE FROM system_task_locks")
 		model.DB.Exec("DELETE FROM system_tasks")
+		// LOCAL-ADAPT: restore-local receipt tables must not leak across tests.
+		model.DB.Exec("DELETE FROM task_usage_adjustment_receipts")
+		model.DB.Exec("DELETE FROM subscription_pre_consume_records")
+		model.DB.Exec("DELETE FROM wallet_refund_records")
+		model.DB.Exec("DELETE FROM affiliate_rebate_consume_receipts")
+		model.DB.Exec("DELETE FROM affiliate_rebate_pending_topups")
+		model.DB.Exec("DELETE FROM affiliate_rebate_ledgers")
+		model.DB.Exec("DELETE FROM relay_billing_settlements")
+		model.DB.Exec("DELETE FROM relay_billing_reservation_extensions")
+		model.DB.Exec("DELETE FROM wallet_quota_adjustment_receipts")
+		model.DB.Exec("DELETE FROM desktop_ai_charges")
+		model.DB.Exec("DELETE FROM desktop_ai_grant_revocations")
+		model.DB.Exec("DELETE FROM task_billing_log_receipts")
 	})
 }
 
@@ -566,6 +604,9 @@ func getMidjourneyTask(t *testing.T, id int) model.Midjourney {
 
 func getLastLog(t *testing.T) *model.Log {
 	t.Helper()
+	// Task billing logs are written by the async log-write worker; drain
+	// pending writes before reading so the assertions are deterministic.
+	model.WaitLogWritesForTest(2 * time.Second)
 	var log model.Log
 	err := model.LOG_DB.Order("id desc").First(&log).Error
 	if err != nil {
@@ -576,6 +617,7 @@ func getLastLog(t *testing.T) *model.Log {
 
 func countLogs(t *testing.T) int64 {
 	t.Helper()
+	model.WaitLogWritesForTest(2 * time.Second)
 	var count int64
 	model.LOG_DB.Model(&model.Log{}).Count(&count)
 	return count

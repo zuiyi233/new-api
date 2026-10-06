@@ -85,7 +85,7 @@ func TestSubscriptionGroupTransitionsPreserveAuthVersionAndSessions(t *testing.T
 	assert.Equal(t, "default", cached.Group)
 }
 
-func TestSubscriptionGroupCacheRefreshFailureDoesNotChangeCommittedResult(t *testing.T) {
+func TestSubscriptionGroupCacheFenceFailureFailsClosed(t *testing.T) {
 	previousDB, previousLogDB := DB, LOG_DB
 	previousMainDatabaseType, previousLogDatabaseType := common.MainDatabaseType(), common.LogDatabaseType()
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
@@ -136,15 +136,19 @@ func TestSubscriptionGroupCacheRefreshFailureDoesNotChangeCommittedResult(t *tes
 		common.RedisEnabled, common.RDB = oldRedisEnabled, oldRDB
 	})
 
-	message, err := AdminBindSubscription(user.Id, plan.Id, "test")
-	require.NoError(t, err)
-	assert.Contains(t, message, "pro")
+	// LOCAL-ADAPT: 本地语义为 fail closed —— AdminBindSubscription 在事务内写
+	// users.group（认证敏感字段）前必须完成 fence+DEL，缓存失效失败即拒绝写库
+	// （旧 group 缓存不得继续为已变更分组授权）。因此 Redis 故障时绑定必须失败、
+	// DB 不得变更，而不是"忽略缓存故障照常提交"。
+	_, err = AdminBindSubscription(user.Id, plan.Id, "test")
+	require.Error(t, err, "group-upgrade bind must fail closed when the cache fence fails")
+	assert.Contains(t, err.Error(), "forced redis failure")
 
 	var updated User
 	require.NoError(t, DB.First(&updated, user.Id).Error)
-	assert.Equal(t, "pro", updated.Group)
+	assert.Equal(t, "default", updated.Group, "DB group must stay unchanged after failed bind")
 	assert.EqualValues(t, 1, updated.AuthVersion)
-	var subscription UserSubscription
-	require.NoError(t, DB.Where("user_id = ?", user.Id).First(&subscription).Error)
-	assert.Equal(t, "active", subscription.Status)
+	var subscriptionCount int64
+	require.NoError(t, DB.Model(&UserSubscription{}).Where("user_id = ?", user.Id).Count(&subscriptionCount).Error)
+	assert.Zero(t, subscriptionCount, "no subscription row may be created after failed bind")
 }

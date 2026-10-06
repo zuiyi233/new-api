@@ -18,6 +18,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// LOCAL-ADAPT: upstream 2035a82ae — 全量吸收上游 map[string]interface{} →
+// *model.LogOther 分域改造(AppendRelayLogAdminInfo/AppendResponseModelLogInfo/
+// attachQuotaSaturation/stream_status response_status/InjectTieredBillingInfo 全字段)。
+// 本地差异保留:GenerateMjOtherInfo 追加 appendBillingInfo(计费来源/订阅信息落 MJ 日志)。
+// 本地 egress 管理字段(依赖的 EgressResolution 工具未随重建基线恢复)暂不并入。
+
 // attachQuotaSaturationToOther nests a quota saturation marker under
 // other.admin_info.quota_saturation. Nesting under admin_info makes it
 // admin-only for free, since model.formatUserLogs strips the whole admin_info
@@ -318,6 +324,8 @@ func GenerateClaudeOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 	return info
 }
 
+// LOCAL-ADAPT: 本地保留 — MJ 日志也带计费来源/订阅信息(appendBillingInfo),
+// 上游 GenerateMjOtherInfo 不含此项。
 func GenerateMjOtherInfo(relayInfo *relaycommon.RelayInfo, priceData hosttypes.PriceData) *model.LogOther {
 	other := model.NewLogOther()
 	other.SetPublic("model_price", priceData.ModelPrice)
@@ -326,6 +334,7 @@ func GenerateMjOtherInfo(relayInfo *relaycommon.RelayInfo, priceData hosttypes.P
 		other.SetPublic("user_group_ratio", priceData.GroupRatioInfo.GroupSpecialRatio)
 	}
 	appendRequestPath(nil, relayInfo, other)
+	appendBillingInfo(relayInfo, other)
 	return other
 }
 

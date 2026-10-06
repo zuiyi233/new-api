@@ -113,6 +113,11 @@ func TestRefreshUserGroupCacheRepairsDelayedSameVersionWrite(t *testing.T) {
 		Group:       "default",
 		AuthVersion: 1,
 	}
+	// LOCAL-ADAPT: 显式非 nil ConcurrencyOverride（0），避开上游 rc.41
+	// decodeRedisHashField 对空指针占位（""）解析失败、使 cacheGetUserBase
+	// 无法读回本测试自己发布 hash 的回归。
+	concurrencyOverride := 0
+	user.ConcurrencyOverride = &concurrencyOverride
 	require.NoError(t, DB.Create(&user).Error)
 	require.NoError(t, populateUserCache(user))
 

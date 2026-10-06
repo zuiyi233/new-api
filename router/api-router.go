@@ -144,6 +144,13 @@ func SetApiRouter(router *gin.Engine) {
 				// Check-in routes
 				selfRoute.GET("/checkin", controller.GetCheckinStatus)
 				selfRoute.POST("/checkin", middleware.TurnstileCheck(), controller.DoCheckin)
+				// LOCAL-ADAPT: upstream 2035a82ae — 补签卡与抽奖路由（自 backup 迁入）。
+				selfRoute.POST("/checkin/makeup", middleware.TurnstileCheck(), controller.DoMakeupCheckin)
+				selfRoute.GET("/lottery/status", controller.GetLotteryStatus)
+				selfRoute.POST("/lottery/play/:type", middleware.TurnstileCheck(), controller.DoLotteryPlay)
+				selfRoute.GET("/lottery/history", controller.GetLotteryHistory)
+				selfRoute.POST("/redeem-code", middleware.CriticalRateLimit(), controller.RedeemCode)
+				selfRoute.GET("/self/concurrency", controller.GetSelfConcurrency)
 
 				// Custom OAuth bindings
 				selfRoute.GET("/oauth/bindings", controller.GetUserOAuthBindings)
@@ -310,12 +317,97 @@ func SetApiRouter(router *gin.Engine) {
 		{
 			redemptionRoute.GET("/", controller.GetAllRedemptions)
 			redemptionRoute.GET("/search", controller.SearchRedemptions)
+			redemptionRoute.GET("/batches", controller.GetRedemptionBatchSummaries)
 			redemptionRoute.GET("/:id", controller.GetRedemption)
 			redemptionRoute.POST("/", controller.AddRedemption)
-			redemptionRoute.POST("/batch", controller.DeleteRedemptionBatch)
+			redemptionRoute.POST("/import/preview", controller.PreviewRedemptionImport)
+			redemptionRoute.POST("/import", controller.ImportRedemption)
+			redemptionRoute.POST("/batch/delete", controller.DeleteRedemptionBatch)
+			redemptionRoute.POST("/batch/status", controller.UpdateRedemptionBatchStatus)
 			redemptionRoute.PUT("/", controller.UpdateRedemption)
 			redemptionRoute.DELETE("/invalid", controller.DeleteInvalidRedemption)
 			redemptionRoute.DELETE("/:id", controller.DeleteRedemption)
+		}
+		// LOCAL-ADAPT: upstream 2035a82ae — 码中心（注册码/订阅码/订单认领/
+		// 出版中心）路由段（自 backup 迁入）。
+		apiRouter.POST("/registration-code/validate", middleware.CriticalRateLimit(), controller.ValidateRegistrationCode)
+		registrationCodeRoute := apiRouter.Group("/registration-code")
+		registrationCodeRoute.Use(middleware.AdminAuth())
+		{
+			registrationCodeRoute.GET("/", controller.GetAllRegistrationCodes)
+			registrationCodeRoute.GET("/search", controller.SearchRegistrationCodes)
+			registrationCodeRoute.GET("/batches", controller.GetRegistrationCodeBatchSummaries)
+			registrationCodeRoute.GET("/usage", controller.GetRegistrationCodeUsages)
+			registrationCodeRoute.GET("/:id", controller.GetRegistrationCode)
+			registrationCodeRoute.POST("/", controller.AddRegistrationCode)
+			registrationCodeRoute.POST("/import/preview", controller.PreviewRegistrationCodeImport)
+			registrationCodeRoute.POST("/import", controller.ImportRegistrationCode)
+			registrationCodeRoute.POST("/batch/delete", controller.DeleteRegistrationCodeBatch)
+			registrationCodeRoute.POST("/batch/status", controller.UpdateRegistrationCodeBatchStatus)
+			registrationCodeRoute.PUT("/", controller.UpdateRegistrationCode)
+			registrationCodeRoute.DELETE("/:id", controller.DeleteRegistrationCode)
+		}
+		subscriptionCodeRoute := apiRouter.Group("/subscription-code")
+		subscriptionCodeRoute.Use(middleware.AdminAuth())
+		{
+			subscriptionCodeRoute.GET("/", controller.GetAllSubscriptionCodes)
+			subscriptionCodeRoute.GET("/search", controller.SearchSubscriptionCodes)
+			subscriptionCodeRoute.GET("/batches", controller.GetSubscriptionCodeBatchSummaries)
+			subscriptionCodeRoute.GET("/usage", controller.GetSubscriptionCodeUsages)
+			subscriptionCodeRoute.GET("/:id", controller.GetSubscriptionCode)
+			subscriptionCodeRoute.POST("/", controller.AddSubscriptionCode)
+			subscriptionCodeRoute.POST("/import/preview", controller.PreviewSubscriptionCodeImport)
+			subscriptionCodeRoute.POST("/import", controller.ImportSubscriptionCode)
+			subscriptionCodeRoute.POST("/batch/delete", controller.DeleteSubscriptionCodeBatch)
+			subscriptionCodeRoute.POST("/batch/status", controller.UpdateSubscriptionCodeBatchStatus)
+			subscriptionCodeRoute.PUT("/", controller.UpdateSubscriptionCode)
+			subscriptionCodeRoute.DELETE("/:id", controller.DeleteSubscriptionCode)
+		}
+		orderClaimRoute := apiRouter.Group("/order-claim")
+		orderClaimRoute.Use(middleware.UserAuth())
+		{
+			orderClaimRoute.GET("/self", controller.GetSelfOrderClaims)
+			orderClaimRoute.POST("/self", middleware.CriticalRateLimit(), middleware.TurnstileCheck(), controller.CreateOrderClaim)
+			// Backward compatibility for legacy clients.
+			orderClaimRoute.GET("/my", controller.GetSelfOrderClaims)
+			orderClaimRoute.POST("/claim", middleware.CriticalRateLimit(), middleware.TurnstileCheck(), controller.CreateOrderClaim)
+		}
+		orderClaimAdminRoute := apiRouter.Group("/order-claim/admin")
+		orderClaimAdminRoute.Use(middleware.AdminAuth())
+		{
+			orderClaimAdminRoute.GET("/", controller.GetAllOrderClaims)
+			// Backward compatibility for legacy clients.
+			orderClaimAdminRoute.GET("/search", controller.GetAllOrderClaims)
+			orderClaimAdminRoute.GET("/:id", controller.GetOrderClaim)
+			orderClaimAdminRoute.POST("/:id/review", controller.ReviewOrderClaim)
+		}
+		codePublicationAdminRoute := apiRouter.Group("/code-publication")
+		codePublicationAdminRoute.Use(middleware.AdminAuth())
+		{
+			codePublicationAdminRoute.GET("/", controller.GetAllCodePublications)
+			codePublicationAdminRoute.GET("/:id/detail", controller.GetCodePublicationDetail)
+			codePublicationAdminRoute.GET("/:id", controller.GetCodePublication)
+			codePublicationAdminRoute.POST("/:id/reissue", controller.ReissueCodePublication)
+			codePublicationAdminRoute.POST("/:id/revoke", controller.RevokeCodePublication)
+			codePublicationAdminRoute.POST("/:id/rollback", controller.RollbackCodePublication)
+			// Backward compatibility for legacy clients.
+			codePublicationAdminRoute.POST("/publish", controller.PublishCodePublicationCompat)
+		}
+		codeDeliveryAdminRoute := apiRouter.Group("/code-delivery")
+		codeDeliveryAdminRoute.Use(middleware.AdminAuth())
+		{
+			codeDeliveryAdminRoute.GET("/", controller.GetAllCodeDeliveries)
+			codeDeliveryAdminRoute.GET("/:id/detail", controller.GetCodeDeliveryDetail)
+			codeDeliveryAdminRoute.GET("/:id", controller.GetCodeDelivery)
+			codeDeliveryAdminRoute.POST("/:id/status", controller.UpdateCodeDeliveryStatus)
+		}
+		codeCenterRoute := apiRouter.Group("/code-center")
+		codeCenterRoute.Use(middleware.AdminAuth())
+		{
+			// Backward compatibility for legacy clients.
+			codeCenterRoute.GET("/stats", controller.GetCodeCenterStatsCompat)
+			codeCenterRoute.GET("/history", controller.GetCodeOperationHistory)
+			codeCenterRoute.POST("/history/export", controller.CreateCodeOperationHistoryExportLog)
 		}
 		handlePermissionRoute(apiRouter.Group("", middleware.DisableCache(), middleware.AdminAuth()), http.MethodGet, "/audit", authz.AuditRead, controller.GetAuditLogs)
 		apiRouter.GET("/audit/self", middleware.DisableCache(), middleware.UserAuth(), controller.GetAuditLogs)

@@ -106,6 +106,20 @@ type RelayInfo struct {
 	// aliases never participate in channel selection or upstream routing.
 	BillingModelName string
 
+	// LOCAL-ONLY: DesktopGrantJTI and DesktopOperationID are identifiers used by the
+	// versioned desktop direct-access billing ledger. They never contain grant
+	// material or prompt data.
+	DesktopGrantJTI       string
+	DesktopOperationID    string
+	DesktopDeviceID       string
+	DesktopInstallationID string
+	DesktopClientType     string
+	IsDesktopDirect       bool
+
+	// LOCAL-ONLY: RelayBillingSettlementPrepared is set once the durable normal-relay
+	// settlement has been prepared, so later stages skip duplicate preparation.
+	RelayBillingSettlementPrepared bool
+
 	RequestURLPath     string
 	RequestHeaders     map[string]string
 	ShouldIncludeUsage bool
@@ -599,6 +613,13 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 		ReasoningEffort: reasoningEffort,
 
 		RequestId:  reqId,
+		// LOCAL-ONLY: desktop direct-access billing ledger identifiers
+		IsDesktopDirect:       c.GetBool("desktop_ai_direct"),
+		DesktopGrantJTI:       c.GetString("desktop_ai_grant_jti"),
+		DesktopOperationID:    c.GetString("desktop_ai_operation_id"),
+		DesktopDeviceID:       c.GetString("desktop_ai_device_id"),
+		DesktopInstallationID: c.GetString("desktop_ai_installation_id"),
+		DesktopClientType:     c.GetString("desktop_ai_client_type"),
 		UserId:     common.GetContextKeyInt(c, constant.ContextKeyUserId),
 		UsingGroup: common.GetContextKeyString(c, constant.ContextKeyUsingGroup),
 		UserGroup:  common.GetContextKeyString(c, constant.ContextKeyUserGroup),

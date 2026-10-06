@@ -2,11 +2,14 @@ package model
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/go-redis/redis/v8"
+	"gorm.io/gorm"
 )
 
 func getTokenCacheKey(key string) string {
@@ -25,82 +28,330 @@ func tokenCacheTTLSeconds() int {
 	return ttl
 }
 
-// tokenCacheFenceSeconds must outlive a token mutation's database write plus
-// any in-flight reader's DB-read-to-cache-init gap. The fence is not deleted
-// after commit; it expires naturally so a reader holding a pre-mutation
-// snapshot cannot publish it right after the mutation cleared the cache.
-// While the fence exists readers simply serve the database without caching.
+// tokenCacheFenceSeconds 必须长于一次 token mutation 的数据库写入时间，加上任何在途
+// 读取者 "DB 读取 → cache 初始化" 的空窗，以及异步 quota delta 的派发延迟。fence 提交
+// 后不主动删除，自然过期——持有 pre-mutation 快照的读取者不能在 mutation 清空缓存后
+// 立刻把它重新发布。fence 存在期间读取者直接读 DB 且不缓存。
+//
+// 注意：10 秒的取值是保守估计（必须同时盖住异步 delta 的 gopool 派发延迟与在途水合
+// 空窗）。本项目没有真实 Redis 多实例/负载环境证据，该值标记为 UNVERIFIED——任何
+// 依赖真实墙钟的时长假设都未经实测验证；代码契约与测试不得依赖真实时间（测试使用
+// miniRedis 虚拟时钟 FastForward 推进）。
 const tokenCacheFenceSeconds = 10
 
-// invalidateTokenCacheForMutation is called before a token metadata mutation
-// writes to the database: it raises the fence and drops the cached hash so no
-// reader can act on (or re-publish) the pre-mutation state.
+// invalidateTokenCacheForMutation 在 token mutation（元数据或额度）写数据库之前调用：
+// 升起 fence 并删除缓存 hash，使任何读取者都不能基于（或重新发布）pre-mutation 状态。
+// 空 key 必须显式失败：调用方应先通过 resolveTokenKeyByID / invalidateTokenCacheByID
+// 解析真实 key，禁止空 key 静默绕过 fence（否则并发水合可能把 pre-mutation 快照发布
+// 进缓存，造成 DB 已提交的扣减被覆盖或 delta 被重复应用）。
+//
+// fail-closed 契约：执行失败时先重试一次完整 pipe（覆盖瞬时网络故障），仍失败则
+// 返回明确错误。调用方（元数据/状态/删除/额度 mutation）必须把该错误视为致命并
+// 拒绝执行 DB mutation——旧 hash 在 fence 缺失时仍可被读取者信任，继续写库会让
+// 旧状态/旧额度继续通过缓存认证，违反"缓存不得放大可用额度"不变量。
 func invalidateTokenCacheForMutation(key string) error {
-	if !common.RedisEnabled || key == "" {
+	if !common.RedisEnabled {
 		return nil
 	}
+	if key == "" {
+		return errors.New("token key is empty, cannot fence/invalidate token cache")
+	}
+	if common.RDB == nil {
+		return fmt.Errorf("redis client is not initialized (RDB is nil)")
+	}
 	ctx := context.Background()
-	err := common.RDB.Set(ctx, getTokenCacheFenceKey(key), 1, time.Duration(tokenCacheFenceSeconds)*time.Second).Err()
+	fenceAndDelete := func() error {
+		pipe := common.RDB.TxPipeline()
+		pipe.Set(ctx, getTokenCacheFenceKey(key), 1, time.Duration(tokenCacheFenceSeconds)*time.Second)
+		pipe.Del(ctx, getTokenCacheKey(key))
+		_, err := pipe.Exec(ctx)
+		return err
+	}
+	if err := fenceAndDelete(); err != nil {
+		// 一次重试：瞬时网络/连接故障在重试后通常恢复；重试仍失败必须上报，
+		// 由调用方 fail closed，绝不"记日志后继续"。
+		if retryErr := fenceAndDelete(); retryErr != nil {
+			// 错误消息只带 HMAC 摘要（即缓存键），绝不输出 token key 原文。
+			return fmt.Errorf("failed to fence/invalidate token cache for %q after retry: %w", getTokenCacheKey(key), retryErr)
+		}
+	}
+	return nil
+}
+
+// keyColumnName returns the dialect-safe column name for the reserved `key`
+// column (mirrors GetTokenKeysByIds).
+func keyColumnName() string {
+	if commonKeyCol != "" {
+		return commonKeyCol
+	}
+	if common.UsingPostgreSQL {
+		return `"key"`
+	}
+	return "`key`"
+}
+
+// resolveTokenKeyByID 按 Id 从数据库解析 token 的真实 key（Unscoped：软删行也必须能
+// 解析出 key，否则无法为已删除 token 的缓存升起 fence）。解析失败（含行不存在）返回
+// 明确错误，调用方必须 fail closed，不得用空 key 静默绕过缓存 fence。
+func resolveTokenKeyByID(id int) (string, error) {
+	if id <= 0 {
+		return "", errors.New("token id is invalid")
+	}
+	var row struct{ Key string }
+	if err := DB.Unscoped().Model(&Token{}).
+		Select(keyColumnName()).
+		Where("id = ?", id).
+		First(&row).Error; err != nil {
+		return "", err
+	}
+	return row.Key, nil
+}
+
+// invalidateTokenCacheByID 是"仅知道 id 不知道 key"场景的按 Id 失效入口：先按 Id 解析
+// 真实 key，再升起 fence 并删除缓存。解析失败返回明确错误（调用方 fail closed）。
+func invalidateTokenCacheByID(id int) error {
+	key, err := resolveTokenKeyByID(id)
 	if err != nil {
 		return err
 	}
-	return common.RDB.Del(ctx, getTokenCacheKey(key)).Err()
+	return invalidateTokenCacheForMutation(key)
 }
 
-// cacheInitToken publishes a database snapshot only when no mutation fence is
-// active and the hash is cold. An existing hash only gets its TTL refreshed:
-// its RemainQuota may already be ahead of this snapshot because atomic
-// pre-consume decrements Redis first, so a snapshot must never overwrite any
-// field of a live hash.
-// 返回值：0=被 fence 拦截，1=完成初始化，2=哈希已存在，仅刷新 TTL。
-func cacheInitToken(token Token) (int, error) {
-	if !common.RedisEnabled {
-		return 0, nil
+// tokenQuotaSnapshot 是额度 mutation 前的一次性快照读取：提供 CAS delta 所需的
+// pre-mutation 余额，以及空 key 场景下的真实 key。行不存在返回 gorm.ErrRecordNotFound。
+type tokenQuotaSnapshot struct {
+	RemainQuota int
+	UsedQuota   int
+	Key         string
+}
+
+func loadTokenQuotaSnapshot(id int) (*tokenQuotaSnapshot, error) {
+	if id <= 0 {
+		return nil, errors.New("token id is invalid")
 	}
+	var snap tokenQuotaSnapshot
+	err := DB.Model(&Token{}).
+		Select("remain_quota", "used_quota", keyColumnName()).
+		Where("id = ?", id).
+		First(&snap).Error
+	if err != nil {
+		return nil, err
+	}
+	return &snap, nil
+}
+
+// assertNoSuchToken 判定错误是否为"行不存在"（供 fail-closed 分支复用）。
+func isRecordNotFound(err error) bool {
+	return errors.Is(err, gorm.ErrRecordNotFound)
+}
+
+// tokenCacheFields 返回 token cache hash 的字段（与官方 cacheInitToken Lua 的 16 字段
+// 一致；不含 Key/DeletedAt——token 原文永不进缓存）。
+func tokenCacheFields(token Token) map[string]interface{} {
 	allowIps := ""
 	if token.AllowIps != nil {
 		allowIps = *token.AllowIps
 	}
-	const script = `
-if redis.call('EXISTS', KEYS[2]) == 1 then
-  return 0
-end
-if redis.call('EXISTS', KEYS[1]) == 1 then
-  redis.call('EXPIRE', KEYS[1], ARGV[17])
-  return 2
-end
-redis.call('HSET', KEYS[1],
-  'Id', ARGV[1], 'UserId', ARGV[2], 'Status', ARGV[3], 'Name', ARGV[4],
-  'CreatedTime', ARGV[5], 'AccessedTime', ARGV[6], 'ExpiredTime', ARGV[7],
-  'UnlimitedQuota', ARGV[8], 'ModelLimitsEnabled', ARGV[9], 'ModelLimits', ARGV[10],
-  'AllowIps', ARGV[11], 'Group', ARGV[12], 'CrossGroupRetry', ARGV[13],
-  'AutoGroups', ARGV[14], 'RemainQuota', ARGV[15], 'UsedQuota', ARGV[16])
-redis.call('EXPIRE', KEYS[1], ARGV[17])
-return 1`
-
-	return common.RDB.Eval(context.Background(), script, []string{
-		getTokenCacheKey(token.Key), getTokenCacheFenceKey(token.Key),
-	},
-		token.Id, token.UserId, token.Status, token.Name,
-		token.CreatedTime, token.AccessedTime, token.ExpiredTime,
-		strconv.FormatBool(token.UnlimitedQuota), strconv.FormatBool(token.ModelLimitsEnabled),
-		token.ModelLimits, allowIps, token.Group, strconv.FormatBool(token.CrossGroupRetry),
-		token.AutoGroups, token.RemainQuota, token.UsedQuota,
-		tokenCacheTTLSeconds(),
-	).Int()
+	return map[string]interface{}{
+		"Id":                 token.Id,
+		"UserId":             token.UserId,
+		"Status":             token.Status,
+		"Name":               token.Name,
+		"CreatedTime":        token.CreatedTime,
+		"AccessedTime":       token.AccessedTime,
+		"ExpiredTime":        token.ExpiredTime,
+		"UnlimitedQuota":     strconv.FormatBool(token.UnlimitedQuota),
+		"ModelLimitsEnabled": strconv.FormatBool(token.ModelLimitsEnabled),
+		"ModelLimits":        token.ModelLimits,
+		"AllowIps":           allowIps,
+		"Group":              token.Group,
+		"CrossGroupRetry":    strconv.FormatBool(token.CrossGroupRetry),
+		"AutoGroups":         token.AutoGroups,
+		"RemainQuota":        token.RemainQuota,
+		"UsedQuota":          token.UsedQuota,
+	}
 }
 
-// cacheGetTokenByKey 从缓存读取 token；不完整的哈希（如仅有配额字段）会被拒绝。
-func cacheGetTokenByKey(key string) (*Token, error) {
+var tokenCacheRequiredFields = [...]string{
+	"Id", "UserId", "Status", "Name", "CreatedTime", "AccessedTime", "ExpiredTime",
+	"UnlimitedQuota", "ModelLimitsEnabled", "ModelLimits", "AllowIps", "Group",
+	"CrossGroupRetry", "AutoGroups", "RemainQuota", "UsedQuota",
+}
+
+// tokenCacheQuotaValuesUsable validates the fields used by quota mutations.
+// Presence alone is insufficient: RedisHashDecode and HINCRBY must never accept
+// malformed numeric values as a live token cache.
+func tokenCacheQuotaValuesUsable(hash map[string]string, tokenID int) (int64, int64, bool) {
+	if tokenID <= 0 || hash["Id"] != strconv.Itoa(tokenID) {
+		return 0, 0, false
+	}
+	remain, err := strconv.ParseInt(hash["RemainQuota"], 10, 64)
+	if err != nil || remain < int64(common.MinQuota) || remain > int64(common.MaxQuota) {
+		return 0, 0, false
+	}
+	used, err := strconv.ParseInt(hash["UsedQuota"], 10, 64)
+	if err != nil || used < int64(common.MinQuota) || used > int64(common.MaxQuota) {
+		return 0, 0, false
+	}
+	return remain, used, true
+}
+
+func tokenCacheHashComplete(hash map[string]string, tokenID int) bool {
+	for _, field := range tokenCacheRequiredFields {
+		if _, ok := hash[field]; !ok {
+			return false
+		}
+	}
+	var token Token
+	if err := common.RedisHashDecode(hash, &token); err != nil {
+		return false
+	}
+	_, _, usable := tokenCacheQuotaValuesUsable(hash, tokenID)
+	return usable && token.Id == tokenID
+}
+
+// tokenCacheQuotaDeltaWithinBounds prevents Redis HINCRBY from producing a
+// value outside the int32 quota column boundary.
+func tokenCacheQuotaDeltaWithinBounds(remain, used, delta int64) bool {
+	return delta >= int64(common.MinQuota)-remain &&
+		delta <= int64(common.MaxQuota)-remain &&
+		delta >= used-int64(common.MaxQuota) &&
+		delta <= used-int64(common.MinQuota)
+}
+
+// cacheInitToken 只在缓存冷且无 mutation fence 时发布 DB snapshot；已存在的 hash
+// 只刷新 TTL——其 RemainQuota 可能已先于本 snapshot 被原子预扣推进，snapshot 绝不
+// 能覆盖 live hash 的任何字段。
+// 返回值：0=fence 拦截（不发布）；1=完成初始化；2=hash 已存在，仅刷新 TTL。
+// 并发冲突（WATCH）时重试一次；仍冲突返回错误（由调用方记日志，不影响本次读取）。
+func cacheInitToken(token Token) (int, error) {
+	if !common.RedisEnabled || common.RDB == nil {
+		return 0, nil
+	}
+	cacheKey := getTokenCacheKey(token.Key)
+	fenceKey := getTokenCacheFenceKey(token.Key)
+	ctx := context.Background()
+	var result int
+	attempt := func(tx *redis.Tx) error {
+		fenceExists, err := tx.Exists(ctx, fenceKey).Result()
+		if err != nil {
+			return err
+		}
+		if fenceExists == 1 {
+			result = 0
+			return nil
+		}
+		exists, err := tx.Exists(ctx, cacheKey).Result()
+		if err != nil {
+			return err
+		}
+		ttl := time.Duration(tokenCacheTTLSeconds()) * time.Second
+		if exists == 1 {
+			hash, err := tx.HGetAll(ctx, cacheKey).Result()
+			if err != nil {
+				return err
+			}
+			if !tokenCacheHashComplete(hash, token.Id) {
+				_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+					pipe.Del(ctx, cacheKey)
+					return nil
+				})
+				result = 0
+				return err
+			}
+			_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+				pipe.Expire(ctx, cacheKey, ttl)
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			result = 2
+			return nil
+		}
+		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+			pipe.HSet(ctx, cacheKey, tokenCacheFields(token))
+			pipe.Expire(ctx, cacheKey, ttl)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		result = 1
+		return nil
+	}
+	err := common.RDB.Watch(ctx, func(tx *redis.Tx) error {
+		return attempt(tx)
+	}, cacheKey, fenceKey)
+	if err == redis.TxFailedErr {
+		err = common.RDB.Watch(ctx, func(tx *redis.Tx) error {
+			return attempt(tx)
+		}, cacheKey, fenceKey)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return result, nil
+}
+
+func readTokenCacheHash(key string) (map[string]string, error) {
 	if !common.RedisEnabled {
 		return nil, fmt.Errorf("redis is not enabled")
 	}
-	var token Token
-	if err := common.RedisHGetObj(getTokenCacheKey(key), &token); err != nil {
+	if common.RDB == nil {
+		return nil, fmt.Errorf("redis client is not initialized (RDB is nil)")
+	}
+
+	cacheKey := getTokenCacheKey(key)
+	fenceKey := getTokenCacheFenceKey(key)
+	ctx := context.Background()
+	var data map[string]string
+	attempt := func() error {
+		return common.RDB.Watch(ctx, func(tx *redis.Tx) error {
+			var fenceCmd *redis.IntCmd
+			var hashCmd *redis.StringStringMapCmd
+			if _, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+				fenceCmd = pipe.Exists(ctx, fenceKey)
+				hashCmd = pipe.HGetAll(ctx, cacheKey)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if fenceCmd.Val() == 1 {
+				return fmt.Errorf("token cache is fenced")
+			}
+			data = hashCmd.Val()
+			return nil
+		}, cacheKey, fenceKey)
+	}
+
+	err := attempt()
+	if err == redis.TxFailedErr {
+		err = attempt()
+	}
+	if err != nil {
 		return nil, err
 	}
-	if token.Id <= 0 {
-		return nil, fmt.Errorf("token cache is incomplete")
+	return data, nil
+}
+
+// cacheGetTokenByKey 从缓存读取 token；残缺的 hash（缺少必备字段）不得作为有效缓存：
+// 只有 cacheInitToken 发布的全字段 snapshot 与守卫式增量才被信任。残缺 hash 触发
+// 上层走 DB 水合路径，而不是把零值/半值当有效余额。
+func cacheGetTokenByKey(key string) (*Token, error) {
+	data, err := readTokenCacheHash(key)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("token cache is empty")
+	}
+	var token Token
+	if err := common.RedisHashDecode(data, &token); err != nil {
+		return nil, err
+	}
+	if !tokenCacheHashComplete(data, token.Id) {
+		return nil, fmt.Errorf("token cache is incomplete or quota fields are invalid")
 	}
 	token.Key = key
 	return &token, nil

@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
@@ -437,15 +438,17 @@ func TestPrepareTieredBillingForSelectedGroupPaidToFreeKeepsFreeModelFalse(t *te
 	assert.Equal(t, 50_000, relayInfo.FinalPreConsumedQuota)
 }
 
-func TestPrepareTieredBillingForSelectedGroupTopUpArrearsAllowsNegativeBalance(t *testing.T) {
+// LOCAL-ADAPT: 上游同名测试 TestPrepareTieredBillingForSelectedGroupTopUpArrearsAllowsNegativeBalance
+// 断言分组切换 top-up 允许钱包欠费(负余额)——这是上游"钱包扣减无条件、余额可为负"
+// 的新能力。本地 wallet 不可扣负是 P0-B1 防溢出的硬不变量(TryReserveUserQuota/
+// SettleWalletQuotaAndAffiliate 均为 WHERE quota >= amount 条件扣减),欠费(arrears)
+// 能力列 Deferred 待专项评估,故按本地语义改写断言:余额不足以覆盖分组切换的增量
+// 预留时,请求被 403 insufficient_user_quota 拒绝(而非上游的记入欠费),且不产生
+// 任何负余额、会话预扣状态保持不变。
+func TestPrepareTieredBillingForSelectedGroupTopUpRejectedWhenWalletCannotCover(t *testing.T) {
 	truncate(t)
 
 	const userID = 701
-	// Balance covers the initial 50k pre-consume (already deducted before this
-	// test's seed) but not the 50k top-up to the more expensive retry group.
-	// The top-up must NOT abort the request: the full delta is deducted, the
-	// uncovered 30k becomes arrears (negative balance), mirroring how
-	// settlement charges a positive delta unconditionally.
 	seedUser(t, userID, 20_000)
 
 	relayInfo := &relaycommon.RelayInfo{
@@ -472,22 +475,17 @@ func TestPrepareTieredBillingForSelectedGroupTopUpArrearsAllowsNegativeBalance(t
 	}
 	relayInfo.Billing = session
 
-	require.Nil(t, PrepareTieredBillingForSelectedGroup(nil, relayInfo))
+	// 本地语义：余额(20k)不足以覆盖 50k 的增量预留 → 请求被拒绝。
+	err := PrepareTieredBillingForSelectedGroup(nil, relayInfo)
+	require.NotNil(t, err)
+	assert.Equal(t, relaytypes.ErrorCodeInsufficientUserQuota, err.GetErrorCode())
 
-	// Full reservation recorded; wallet charged the full delta into arrears.
-	assert.Equal(t, 100_000, session.GetPreConsumedQuota())
-	assert.Equal(t, 100_000, relayInfo.FinalPreConsumedQuota)
-	assert.Equal(t, 100_000, relayInfo.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
-	userQuota, err := model.GetUserQuota(userID, false)
-	require.NoError(t, err)
-	assert.Equal(t, -30_000, userQuota)
-
-	// Settlement still reconciles against the full reservation: actual 80k
-	// refunds the 20k over-reserve, landing at seed - (actual - initial) = -10k.
-	require.NoError(t, session.Settle(80_000))
-	userQuota, err = model.GetUserQuota(userID, false)
-	require.NoError(t, err)
-	assert.Equal(t, -10_000, userQuota)
+	// 拒绝是原子的：会话预扣状态与钱包余额均保持不变，不产生负余额。
+	assert.Equal(t, 50_000, session.GetPreConsumedQuota())
+	assert.Equal(t, 50_000, relayInfo.FinalPreConsumedQuota)
+	userQuota, quotaErr := model.GetUserQuota(userID, false)
+	require.NoError(t, quotaErr)
+	assert.Equal(t, 20_000, userQuota)
 }
 
 func TestBillingSessionReserveWalletTopUpDecrementsBalance(t *testing.T) {

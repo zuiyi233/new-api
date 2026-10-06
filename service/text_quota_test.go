@@ -81,7 +81,12 @@ func TestFixedPriceBillingDatabaseMatrix(t *testing.T) {
 			common.SetDatabaseTypes(dialect.name, dialect.name)
 			t.Cleanup(func() { model.DB, model.LOG_DB = oldDB, oldLogDB; common.SetDatabaseTypes(oldMainType, oldLogType) })
 			require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}))
+			// LOCAL-ADAPT: 本地 durable 计费语义下 wallet 退款以 request_id 幂等收据
+			// 为契约(Refund 空 request_id fail-closed)。refund 用例需要唯一请求 ID
+			// 与 WalletRefundRecord 收据表;非 refund 用例保持空 request_id(结算
+			// 路径因此绕过 durable 收据,维持上游矩阵测试的结算语义)。
 			require.NoError(t, logDB.AutoMigrate(&model.Log{}))
+			require.NoError(t, db.AutoMigrate(&model.WalletRefundRecord{}))
 			versionQuery := "select version()"
 			if dialect.name == common.DatabaseTypeSQLite {
 				versionQuery = "select sqlite_version()"
@@ -176,6 +181,12 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 			snapshot := &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: tc.expression, ExprHash: billingexpr.ExprHashString(tc.expression), QuotaPerUnit: common.QuotaPerUnit, GroupRatio: group, EstimatedTier: trace.MatchedTier, EstimatedBillingUnit: trace.BillingUnit, EstimatedFixedPrice: trace.FixedPrice, EstimatedQuotaAfterGroup: reservation}
 			snapshot.EstimatedImageCount = trace.ImageCount
 			info := &relaycommon.RelayInfo{UserId: user.Id, TokenId: token.Id, TokenKey: token.Key, ChannelMeta: &relaycommon.ChannelMeta{ChannelId: channel.Id}, OriginModelName: "fixed-test", UsingGroup: "default", UserGroup: "default", UserSetting: dto.UserSetting{BillingPreference: "wallet_only"}, ForcePreConsume: true, StartTime: time.Now(), IsStream: tc.stream, RelayFormat: types.RelayFormatOpenAI, PriceData: hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: group}}, TieredBillingSnapshot: snapshot, BillingRequestInput: request}
+			// LOCAL-ADAPT: 本地 durable 计费语义以 request_id 作为退款幂等凭据,
+			// refund 用例补唯一请求 ID(生产请求必然携带);非 refund 用例保持空值
+			// 以便结算走无收据直通路径。
+			if tc.refund {
+				info.RequestId = fmt.Sprintf("fixed-billing-refund-%d", index)
+			}
 			info.SetEstimatePromptTokens(tc.estimate)
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 			ctx.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
@@ -238,6 +249,8 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 					}
 					require.NoError(t, info.Billing.Settle(tc.want), "a repeated settlement must not charge again")
 					var log model.Log
+					// LOCAL-ADAPT: 本地消费日志经异步写队列持久化,断言前先等队列收敛
+					model.WaitLogWritesForTest(5 * time.Second)
 					require.NoError(t, logDB.Where("user_id = ?", user.Id).Take(&log).Error)
 					assert.Equal(t, tc.want, log.Quota)
 					assert.Equal(t, tc.stream, log.IsStream)

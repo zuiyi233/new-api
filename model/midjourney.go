@@ -173,12 +173,16 @@ func (midjourney *Midjourney) Update() error {
 	return err
 }
 
+// UpdateBillingState persists only the accounting fields of a Midjourney task.
+// It is used after a refund clears Quota so a re-poll cannot refund twice.
 func (midjourney *Midjourney) UpdateBillingState() error {
 	return DB.Model(midjourney).
 		Select("quota", "token_id", "billing_channel_id").
 		Updates(midjourney).Error
 }
 
+// GetBillingChannelId returns the channel that was actually billed. Legacy rows
+// have no billing channel recorded and fall back to the execution channel.
 func (midjourney *Midjourney) GetBillingChannelId() int {
 	if midjourney.BillingChannelId > 0 {
 		return midjourney.BillingChannelId

@@ -53,7 +53,12 @@ func TestClearTelegramBindingReleasesIdentityClaim(t *testing.T) {
 	}))
 
 	require.NoError(t, user.ClearBinding(ExternalIdentityProviderTelegram))
-	assert.Empty(t, user.TelegramId)
+	// LOCAL-ADAPT: 绑定列被置为 SQL NULL 后，glebarez/sqlite 驱动无法把 NULL 扫描回
+	// 普通 string（converting NULL to string is unsupported），GORM 会保留结构体内旧值；
+	// 此处以 DB 权威为准：重新读取的行必须为空。
+	var reloaded User
+	require.NoError(t, DB.Where("id = ?", user.Id).First(&reloaded).Error)
+	assert.Empty(t, reloaded.TelegramId)
 
 	var count int64
 	require.NoError(t, DB.Model(&ExternalIdentityClaim{}).Where("user_id = ?", user.Id).Count(&count).Error)

@@ -1,9 +1,14 @@
 package service
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/desktopgrant"
 	"github.com/QuantumNous/new-api/model"
 )
 
@@ -27,14 +32,130 @@ type FundingSource interface {
 // WalletFunding — 钱包资金来源实现
 // ---------------------------------------------------------------------------
 
-// ErrInsufficientWalletQuota 钱包原子预扣失败（余额不足），未发生任何扣减。
-// BillingSession 据此映射为 ErrorCodeInsufficientUserQuota，
-// 使 wallet_first 等计费偏好可以回退到订阅。
-var ErrInsufficientWalletQuota = errors.New("wallet quota insufficient")
-
 type WalletFunding struct {
-	userId   int
-	consumed int // 实际预扣的用户额度
+	userId    int
+	requestId string
+	consumed  int
+	durable   bool
+}
+
+// DesktopFunding binds the existing BillingSession lifecycle to the
+// desktop-grant operation ledger. Unlike WalletFunding, its reserve is
+// idempotent on user+operation_id and never trusts a local balance snapshot.
+type DesktopFunding struct {
+	userID         int
+	grantJTI       string
+	operationID    string
+	deviceID       string
+	installationID string
+	clientType     string
+	reservation    desktopgrant.QuotaReservation
+	ledger         desktopgrant.QuotaLedger
+}
+
+func NewDesktopFunding(userID int, grantJTI, operationID string, identity ...string) *DesktopFunding {
+	var deviceID, installationID, clientType string
+	if len(identity) > 0 {
+		deviceID = identity[0]
+	}
+	if len(identity) > 1 {
+		installationID = identity[1]
+	}
+	if len(identity) > 2 {
+		clientType = identity[2]
+	}
+	return &DesktopFunding{
+		userID: userID, grantJTI: grantJTI, operationID: operationID,
+		deviceID: deviceID, installationID: installationID, clientType: clientType,
+		ledger: desktopgrant.DatabaseQuotaLedger{},
+	}
+}
+
+func (d *DesktopFunding) Source() string { return BillingSourceWallet }
+
+func (d *DesktopFunding) PreConsume(amount int) error {
+	if amount <= 0 {
+		return nil
+	}
+	reservation, err := d.reserve(context.Background(), int64(amount))
+	if err != nil {
+		return err
+	}
+	// Same operation_id + same units is an idempotent success:
+	//  - status reserved → reuse the open reservation (AlreadyDone=false) so
+	//    Settle can still flip the durable receipt to settled;
+	//  - status settled  → AlreadyDone=true, no double charge.
+	// Conflicting grant/device identity still returns ErrIdempotencyConflict
+	// from the ledger.
+	d.reservation = reservation
+	return nil
+}
+
+func (d *DesktopFunding) ReserveAdditional(amount int) error {
+	if amount <= 0 || d.reservation.Units <= 0 {
+		return nil
+	}
+	target := d.reservation.Units + int64(amount)
+	reservation, err := d.reserve(context.Background(), target)
+	if err != nil {
+		return err
+	}
+	// A concurrent retry may have already extended the same operation to the
+	// requested target.  The current BillingSession still owns the operation
+	// lifecycle, so retain a settleable reservation rather than treating this
+	// as a second charge.
+	reservation.AlreadyDone = false
+	d.reservation = reservation
+	return nil
+}
+
+func (d *DesktopFunding) RollbackAdditional(amount int) error {
+	if amount <= 0 || d.reservation.Units <= 0 {
+		return nil
+	}
+	resizable, ok := d.ledger.(desktopgrant.ResizableQuotaLedger)
+	if !ok {
+		return fmt.Errorf("desktop funding ledger cannot roll back a reservation extension")
+	}
+	targetUnits := d.reservation.Units - int64(amount)
+	reservation, err := resizable.RollbackReserve(context.Background(), d.reservation, targetUnits)
+	if err != nil {
+		return err
+	}
+	d.reservation = reservation
+	return nil
+}
+
+func (d *DesktopFunding) reserve(ctx context.Context, units int64) (desktopgrant.QuotaReservation, error) {
+	if ledger, ok := d.ledger.(desktopgrant.IdentityQuotaLedger); ok && d.deviceID != "" && d.installationID != "" && d.clientType != "" {
+		return ledger.ReserveWithIdentity(ctx, strconv.Itoa(d.userID), d.grantJTI, d.operationID, d.deviceID, d.installationID, d.clientType, units)
+	}
+	return d.ledger.Reserve(ctx, strconv.Itoa(d.userID), d.grantJTI, d.operationID, units)
+}
+
+func (d *DesktopFunding) Settle(delta int) error {
+	if d.reservation.Units <= 0 {
+		return nil
+	}
+	actual := d.reservation.Units + int64(delta)
+	if actual < 0 || actual > d.reservation.Units {
+		return fmt.Errorf("desktop actual quota is outside reservation")
+	}
+	return d.ledger.Settle(context.Background(), d.reservation, actual)
+}
+
+func (d *DesktopFunding) Refund() error {
+	if d.reservation.Units <= 0 {
+		return nil
+	}
+	return d.ledger.Refund(context.Background(), d.reservation)
+}
+
+func (d *DesktopFunding) RecordConsumed(amount int) error {
+	// Relay usage paths update used_quota/request_count before SettleBilling.
+	// Repeating that update here would double-count desktop requests.  The
+	// authoritative DesktopAICharge receipt already records the settled amount.
+	return nil
 }
 
 func (w *WalletFunding) Source() string { return BillingSourceWallet }
@@ -43,15 +164,56 @@ func (w *WalletFunding) PreConsume(amount int) error {
 	if amount <= 0 {
 		return nil
 	}
+	if w.durable {
+		requestID := model.RelayBillingSettlementPreConsumeWalletReceiptID(w.requestId)
+		if requestID == "" {
+			return errors.New("wallet pre-consume request_id is empty")
+		}
+		if err := model.ApplyRelayBillingWalletDebitWithSettlementClaim(w.requestId, w.userId, amount); err != nil {
+			if errors.Is(err, model.ErrUserQuotaInsufficient) {
+				// 条件更新未命中行 = 余额不足/用户不存在，与 TryReserveUserQuota
+				// 的 (false, nil) 同义；事务已回滚（无 receipt、无扣减），归一为
+				// 哨兵错误供上层映射 403 InsufficientUserQuota。
+				return model.ErrUserQuotaInsufficient
+			}
+			// ErrRelayBillingSourceClaimLost 与其余错误原样返回（不包装）：
+			// 前者映射 403 且不得重试，后者保持系统故障语义。
+			return err
+		}
+		// Keep the in-memory session state aligned with the durable debit. The
+		// request-side rollback path uses consumed to decide whether it must
+		// issue a refund after a later setup failure.
+		w.consumed = amount
+		return nil
+	}
+	// DB-first 权威预扣：TryReserveUserQuota 以 DB 条件更新（WHERE quota >= ?）
+	// 为最终裁决，防超扣、防 cache 虚高放大余额。(false, nil) 表示 DB 权威拒绝
+	// （余额不足或用户不存在，未发生任何扣减），归一为哨兵错误供上层映射
+	// 403 InsufficientUserQuota；(false, err) 为系统故障，原样上抛。
 	reserved, err := model.TryReserveUserQuota(w.userId, amount)
 	if err != nil {
 		return err
 	}
 	if !reserved {
-		return ErrInsufficientWalletQuota
+		return model.ErrUserQuotaInsufficient
 	}
 	w.consumed = amount
 	return nil
+}
+
+func (w *WalletFunding) RecordConsumed(amount int) error {
+	return w.RecordConsumedWithEvent(amount, walletConsumeEventID(w.requestId))
+}
+
+func (w *WalletFunding) RecordConsumedWithEvent(amount int, eventId string) error {
+	if amount <= 0 {
+		return nil
+	}
+	return model.SettleAffiliateRebateOnConsumeWithEvent(eventId, w.userId, amount)
+}
+
+func (w *WalletFunding) SettleWithConsumed(delta int, actualQuota int, eventId string) error {
+	return model.SettleWalletQuotaAndAffiliate(w.userId, delta, actualQuota, eventId)
 }
 
 func (w *WalletFunding) Settle(delta int) error {
@@ -68,9 +230,24 @@ func (w *WalletFunding) Refund() error {
 	if w.consumed <= 0 {
 		return nil
 	}
-	// IncreaseUserQuota 是 quota += N 的非幂等操作，不能重试，否则会多退额度。
-	// 订阅的 RefundSubscriptionPreConsume 有 requestId 幂等保护所以可以重试。
-	return model.IncreaseUserQuota(w.userId, w.consumed, false)
+	return refundWithRetry(func() error {
+		requestID := strings.TrimSpace(w.requestId)
+		if w.durable {
+			requestID = model.RelayBillingSettlementRefundWalletReceiptID(requestID)
+		}
+		return model.IdempotentIncreaseUserQuota(requestID, w.userId, w.consumed)
+	})
+}
+
+func walletConsumeEventID(requestId string) string {
+	requestId = strings.TrimSpace(requestId)
+	if requestId == "" {
+		return ""
+	}
+	if strings.HasPrefix(requestId, "request:") {
+		return requestId
+	}
+	return "request:" + requestId
 }
 
 // ---------------------------------------------------------------------------
@@ -135,7 +312,7 @@ func refundWithRetry(fn func() error) error {
 	}
 	const maxAttempts = 3
 	var lastErr error
-	for i := range maxAttempts {
+	for i := 0; i < maxAttempts; i++ {
 		if err := fn(); err == nil {
 			return nil
 		} else {

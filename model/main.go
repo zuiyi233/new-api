@@ -322,6 +322,77 @@ func is64BitIntegerType(dbType common.DatabaseType, dataType string) bool {
 	}
 }
 
+// LOCAL-ADAPT: upstream 2035a82ae — 注册码 Usage IP 迁移辅助
+// （RegistrationCodeUsage 建表前可能已有重复 IP 的历史数据）。
+
+func legacyRegistrationCodeUsageIP(id int) string {
+	return fmt.Sprintf("__legacy_duplicate_ip_%d", id)
+}
+
+func buildLegacyRegistrationCodeUsageNotes(existingNotes string, originalIP string) string {
+	migrationNote := fmt.Sprintf("[migration] original duplicate registration IP: %s", originalIP)
+	if strings.TrimSpace(existingNotes) == "" {
+		return migrationNote
+	}
+	return existingNotes + "\n" + migrationNote
+}
+
+func sanitizeRegistrationCodeUsageDuplicateIPs() error {
+	if !DB.Migrator().HasTable(&RegistrationCodeUsage{}) {
+		return nil
+	}
+	if !DB.Migrator().HasColumn(&RegistrationCodeUsage{}, "ip") {
+		return nil
+	}
+
+	var usages []RegistrationCodeUsage
+	if err := DB.Unscoped().Order("id ASC").Find(&usages).Error; err != nil {
+		return err
+	}
+
+	seen := make(map[string]int, len(usages))
+	usedIPs := make(map[string]struct{}, len(usages))
+	for _, usage := range usages {
+		usedIPs[usage.IP] = struct{}{}
+	}
+
+	duplicateCount := 0
+	for _, usage := range usages {
+		if usage.Id == 0 {
+			continue
+		}
+		if _, ok := seen[usage.IP]; !ok {
+			seen[usage.IP] = usage.Id
+			continue
+		}
+
+		replacementIP := legacyRegistrationCodeUsageIP(usage.Id)
+		for suffix := 1; ; suffix++ {
+			if _, exists := usedIPs[replacementIP]; !exists {
+				break
+			}
+			replacementIP = fmt.Sprintf("__legacy_duplicate_ip_%d_%d", usage.Id, suffix)
+		}
+
+		if err := DB.Unscoped().
+			Model(&RegistrationCodeUsage{}).
+			Where("id = ?", usage.Id).
+			Updates(map[string]any{
+				"ip":    replacementIP,
+				"notes": buildLegacyRegistrationCodeUsageNotes(usage.Notes, usage.IP),
+			}).Error; err != nil {
+			return err
+		}
+		usedIPs[replacementIP] = struct{}{}
+		duplicateCount++
+	}
+
+	if duplicateCount > 0 {
+		common.SysLog(fmt.Sprintf("normalized %d duplicate registration code usage IP record(s) before migration", duplicateCount))
+	}
+	return nil
+}
+
 func migrateDB() error {
 	if err := migrateTokenKeyUniqueness(DB); err != nil {
 		return err
@@ -333,6 +404,10 @@ func migrateDB() error {
 	migrateSubscriptionPlanPriceAmount()
 	// Migrate model_limits column from varchar to text for existing tables
 	if err := migrateTokenModelLimitsToText(); err != nil {
+		return err
+	}
+	// LOCAL-ADAPT: upstream 2035a82ae — 注册码重复 IP 清理（迁移前归一化旧数据）。
+	if err := sanitizeRegistrationCodeUsageDuplicateIPs(); err != nil {
 		return err
 	}
 	if err := migrateOptionPrimaryKey(DB); err != nil {
@@ -364,6 +439,24 @@ func migrateDB() error {
 		&TwoFA{},
 		&TwoFABackupCode{},
 		&Checkin{},
+		&CheckinState{},
+		&CheckinMilestoneRewardRecord{},
+		&CheckinMakeupCardLedger{},
+		&LotteryRecord{},
+		&RegistrationCode{},
+		&RegistrationCodeUsage{},
+		&SubscriptionCode{},
+		&SubscriptionCodeUsage{},
+		&OrderClaim{},
+		&CodePublication{},
+		&CodeDelivery{},
+		&CodeDeliveryOperationLog{},
+		&CodeOperationLog{},
+		&UserProductEntitlement{},
+		&UserConcurrencyGrant{},
+		&AffiliateRebatePendingTopup{},
+		&AffiliateRebateLedger{},
+		&AffiliateRebateConsumeReceipt{},
 		&SubscriptionOrder{},
 		&UserSubscription{},
 		&SubscriptionPreConsumeRecord{},
@@ -506,7 +599,7 @@ type sqliteColumnDef struct {
 }
 
 func ensureSubscriptionPlanTableSQLite() error {
-	if !common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+	if !common.UsingSQLite {
 		return nil
 	}
 	tableName := "subscription_plans"
@@ -517,6 +610,7 @@ func ensureSubscriptionPlanTableSQLite() error {
 ` + "`subtitle`" + ` varchar(255) DEFAULT '',
 ` + "`price_amount`" + ` decimal(10,6) NOT NULL,
 ` + "`currency`" + ` varchar(8) NOT NULL DEFAULT 'USD',
+` + "`gift_quota_amount`" + ` decimal(10,6) NOT NULL DEFAULT 0,
 ` + "`duration_unit`" + ` varchar(16) NOT NULL DEFAULT 'month',
 ` + "`duration_value`" + ` integer NOT NULL DEFAULT 1,
 ` + "`custom_seconds`" + ` bigint NOT NULL DEFAULT 0,
@@ -524,12 +618,15 @@ func ensureSubscriptionPlanTableSQLite() error {
 ` + "`sort_order`" + ` integer DEFAULT 0,
 ` + "`allow_balance_pay`" + ` numeric DEFAULT 1,
 ` + "`allow_wallet_overflow`" + ` numeric DEFAULT 1,
+` + "`downgrade_group`" + ` varchar(64) DEFAULT '',
 ` + "`stripe_price_id`" + ` varchar(128) DEFAULT '',
 ` + "`creem_product_id`" + ` varchar(128) DEFAULT '',
 ` + "`waffo_pancake_product_id`" + ` varchar(128) DEFAULT '',
 ` + "`max_purchase_per_user`" + ` integer DEFAULT 0,
 ` + "`upgrade_group`" + ` varchar(64) DEFAULT '',
-` + "`downgrade_group`" + ` varchar(64) DEFAULT '',
+` + "`product_key`" + ` varchar(64) DEFAULT '',
+` + "`product_plan_key`" + ` varchar(64) DEFAULT '',
+` + "`product_entitlements_json`" + ` text,
 ` + "`total_amount`" + ` bigint NOT NULL DEFAULT 0,
 ` + "`quota_reset_period`" + ` varchar(16) DEFAULT 'never',
 ` + "`quota_reset_custom_seconds`" + ` bigint DEFAULT 0,
@@ -554,6 +651,7 @@ PRIMARY KEY (` + "`id`" + `)
 		{Name: "subtitle", DDL: "`subtitle` varchar(255) DEFAULT ''"},
 		{Name: "price_amount", DDL: "`price_amount` decimal(10,6) NOT NULL"},
 		{Name: "currency", DDL: "`currency` varchar(8) NOT NULL DEFAULT 'USD'"},
+		{Name: "gift_quota_amount", DDL: "`gift_quota_amount` decimal(10,6) NOT NULL DEFAULT 0"},
 		{Name: "duration_unit", DDL: "`duration_unit` varchar(16) NOT NULL DEFAULT 'month'"},
 		{Name: "duration_value", DDL: "`duration_value` integer NOT NULL DEFAULT 1"},
 		{Name: "custom_seconds", DDL: "`custom_seconds` bigint NOT NULL DEFAULT 0"},
@@ -561,12 +659,15 @@ PRIMARY KEY (` + "`id`" + `)
 		{Name: "sort_order", DDL: "`sort_order` integer DEFAULT 0"},
 		{Name: "allow_balance_pay", DDL: "`allow_balance_pay` numeric DEFAULT 1"},
 		{Name: "allow_wallet_overflow", DDL: "`allow_wallet_overflow` numeric DEFAULT 1"},
+		{Name: "downgrade_group", DDL: "`downgrade_group` varchar(64) DEFAULT ''"},
 		{Name: "stripe_price_id", DDL: "`stripe_price_id` varchar(128) DEFAULT ''"},
 		{Name: "creem_product_id", DDL: "`creem_product_id` varchar(128) DEFAULT ''"},
 		{Name: "waffo_pancake_product_id", DDL: "`waffo_pancake_product_id` varchar(128) DEFAULT ''"},
 		{Name: "max_purchase_per_user", DDL: "`max_purchase_per_user` integer DEFAULT 0"},
 		{Name: "upgrade_group", DDL: "`upgrade_group` varchar(64) DEFAULT ''"},
-		{Name: "downgrade_group", DDL: "`downgrade_group` varchar(64) DEFAULT ''"},
+		{Name: "product_key", DDL: "`product_key` varchar(64) DEFAULT ''"},
+		{Name: "product_plan_key", DDL: "`product_plan_key` varchar(64) DEFAULT ''"},
+		{Name: "product_entitlements_json", DDL: "`product_entitlements_json` text"},
 		{Name: "total_amount", DDL: "`total_amount` bigint NOT NULL DEFAULT 0"},
 		{Name: "quota_reset_period", DDL: "`quota_reset_period` varchar(16) DEFAULT 'never'"},
 		{Name: "quota_reset_custom_seconds", DDL: "`quota_reset_custom_seconds` bigint DEFAULT 0"},

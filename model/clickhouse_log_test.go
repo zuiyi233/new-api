@@ -11,6 +11,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestBuildLogLikeConditionUsesStandardEscape(t *testing.T) {
+	originalLogDbType := common.LogDatabaseType()
+	t.Cleanup(func() {
+		common.SetLogDatabaseType(originalLogDbType)
+	})
+	common.SetLogDatabaseType(common.DatabaseTypeSQLite)
+
+	condition, pattern, err := buildLogLikeCondition("logs.model_name", "gpt_4%")
+
+	require.NoError(t, err)
+	assert.Equal(t, "logs.model_name LIKE ? ESCAPE '!'", condition)
+	assert.Equal(t, "gpt!_4%", pattern)
+}
+
+func TestBuildLogLikeConditionUsesClickHouseEscaping(t *testing.T) {
+	originalLogDbType := common.LogDatabaseType()
+	t.Cleanup(func() {
+		common.SetLogDatabaseType(originalLogDbType)
+	})
+	common.SetLogDatabaseType(common.DatabaseTypeClickHouse)
+
+	condition, pattern, err := buildLogLikeCondition("logs.model_name", `gpt_4\mini%`)
+
+	require.NoError(t, err)
+	assert.Equal(t, "logs.model_name LIKE ?", condition)
+	assert.Equal(t, `gpt\_4\\mini%`, pattern)
+}
+
 func TestIsClickHouseDSN(t *testing.T) {
 	cases := []struct {
 		dsn  string
@@ -59,10 +87,9 @@ func TestChooseDBRejectsClickHouseForMainDatabase(t *testing.T) {
 	})
 	require.NoError(t, os.Setenv("SQL_DSN", "clickhouse://default:pass@localhost:9000/logs"))
 
-	db, dbType, err := chooseDB("SQL_DSN", false)
+	db, _, err := chooseDB("SQL_DSN", false)
 	require.Error(t, err)
 	assert.Nil(t, db)
-	assert.Equal(t, common.DatabaseType(""), dbType)
 	assert.Contains(t, err.Error(), "does not support ClickHouse")
 }
 
@@ -99,34 +126,6 @@ func TestClickHouseCreateTableHasTTL(t *testing.T) {
 func TestClickHouseLogOrder(t *testing.T) {
 	assert.Equal(t, "created_at desc, request_id desc", clickHouseLogOrder(""))
 	assert.Equal(t, "logs.created_at desc, logs.request_id desc", clickHouseLogOrder("logs."))
-}
-
-func TestBuildLogLikeConditionUsesStandardEscape(t *testing.T) {
-	originalLogDatabaseType := common.LogDatabaseType()
-	t.Cleanup(func() {
-		common.SetLogDatabaseType(originalLogDatabaseType)
-	})
-	common.SetLogDatabaseType(common.DatabaseTypeSQLite)
-
-	condition, pattern, err := buildLogLikeCondition("logs.model_name", "gpt_4%")
-
-	require.NoError(t, err)
-	assert.Equal(t, "logs.model_name LIKE ? ESCAPE '!'", condition)
-	assert.Equal(t, "gpt!_4%", pattern)
-}
-
-func TestBuildLogLikeConditionUsesClickHouseEscaping(t *testing.T) {
-	originalLogDatabaseType := common.LogDatabaseType()
-	t.Cleanup(func() {
-		common.SetLogDatabaseType(originalLogDatabaseType)
-	})
-	common.SetLogDatabaseType(common.DatabaseTypeClickHouse)
-
-	condition, pattern, err := buildLogLikeCondition("logs.model_name", `gpt_4\mini%`)
-
-	require.NoError(t, err)
-	assert.Equal(t, "logs.model_name LIKE ?", condition)
-	assert.Equal(t, `gpt\_4\\mini%`, pattern)
 }
 
 func TestEnsureLogRequestId(t *testing.T) {

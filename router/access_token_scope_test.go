@@ -51,6 +51,9 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/oauth/telegram/login",
 	"GET /api/oauth/telegram/bind/:flow_token",
 
+	// LOCAL-ADAPT: anonymous registration-code validation used during sign-up.
+	"POST /api/registration-code/validate",
+
 	// Browser session cookie endpoints.
 	"POST /api/user/auth/refresh",
 	"POST /api/user/auth/logout",

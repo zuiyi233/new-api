@@ -51,6 +51,7 @@ func TestMain(m *testing.M) {
 		&QuotaData{},
 		&Ability{},
 		&TopUp{},
+		&Redemption{},
 		&SubscriptionPlan{},
 		&SubscriptionOrder{},
 		&UserSubscription{},
@@ -60,6 +61,29 @@ func TestMain(m *testing.M) {
 		&SystemTask{},
 		&SystemTaskLock{},
 		&UserAccessToken{},
+		// LOCAL-ADAPT: 本地二开账务/预约/订阅扩展表(1A/1B/1C/1D 落地)。
+		&ChatLog{},
+		&WalletQuotaAdjustmentReceipt{},
+		&RelayBillingReservationExtension{},
+		&RelayBillingSettlement{},
+		&SubscriptionPreConsumeRecord{},
+		&TaskUsageAdjustmentReceipt{},
+		&TaskBillingLogReceipt{},
+		&WalletRefundRecord{},
+		&AffiliateRebateLedger{},
+		&AffiliateRebatePendingTopup{},
+		&AffiliateRebateConsumeReceipt{},
+		&SubscriptionCode{},
+		&SubscriptionCodeUsage{},
+		&UserProductEntitlement{},
+		&DesktopAIGrantRevocation{},
+		&DesktopAICharge{},
+		// LOCAL-ADAPT: 批次 2 运营域(签到/抽奖)表。
+		&Checkin{},
+		&CheckinState{},
+		&CheckinMilestoneRewardRecord{},
+		&CheckinMakeupCardLedger{},
+		&LotteryRecord{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
@@ -86,6 +110,7 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM quota_data")
 		DB.Exec("DELETE FROM abilities")
 		DB.Exec("DELETE FROM top_ups")
+		DB.Exec("DELETE FROM redemptions")
 		DB.Exec("DELETE FROM subscription_orders")
 		DB.Exec("DELETE FROM subscription_plans")
 		DB.Exec("DELETE FROM user_subscriptions")
@@ -93,6 +118,29 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM system_instances")
 		DB.Exec("DELETE FROM system_task_locks")
 		DB.Exec("DELETE FROM system_tasks")
+		// LOCAL-ADAPT: 本地二开扩展表同样需要跨测试隔离。
+		DB.Exec("DELETE FROM chat_logs")
+		DB.Exec("DELETE FROM wallet_quota_adjustment_receipts")
+		DB.Exec("DELETE FROM relay_billing_reservation_extensions")
+		DB.Exec("DELETE FROM relay_billing_settlements")
+		DB.Exec("DELETE FROM subscription_pre_consume_records")
+		DB.Exec("DELETE FROM task_usage_adjustment_receipts")
+		DB.Exec("DELETE FROM task_billing_log_receipts")
+		DB.Exec("DELETE FROM wallet_refund_records")
+		DB.Exec("DELETE FROM affiliate_rebate_ledgers")
+		DB.Exec("DELETE FROM affiliate_rebate_pending_topups")
+		DB.Exec("DELETE FROM affiliate_rebate_consume_receipts")
+		DB.Exec("DELETE FROM subscription_codes")
+		DB.Exec("DELETE FROM subscription_code_usages")
+		DB.Exec("DELETE FROM user_product_entitlements")
+		DB.Exec("DELETE FROM desktop_ai_grant_revocations")
+		DB.Exec("DELETE FROM desktop_ai_charges")
+		// LOCAL-ADAPT: 批次 2 运营域(签到/抽奖)表跨测试隔离。
+		DB.Exec("DELETE FROM checkin_makeup_card_ledgers")
+		DB.Exec("DELETE FROM checkin_milestone_reward_records")
+		DB.Exec("DELETE FROM checkin_states")
+		DB.Exec("DELETE FROM checkins")
+		DB.Exec("DELETE FROM lottery_records")
 	})
 }
 

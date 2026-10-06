@@ -18,6 +18,8 @@ const (
 	subscriptionResetTickInterval = 1 * time.Minute
 	subscriptionResetBatchSize    = 300
 	subscriptionCleanupInterval   = 30 * time.Minute
+	subscriptionResetMaxRetries   = 3
+	subscriptionResetRetryDelay   = 5 * time.Second
 )
 
 var (
@@ -57,7 +59,17 @@ func runSubscriptionQuotaResetOnce() {
 		n, err := model.ExpireDueSubscriptions(subscriptionResetBatchSize)
 		if err != nil {
 			logger.LogWarn(ctx, fmt.Sprintf("subscription expire task failed: %v", err))
-			return
+			for retry := 1; retry <= subscriptionResetMaxRetries; retry++ {
+				time.Sleep(subscriptionResetRetryDelay)
+				n, err = model.ExpireDueSubscriptions(subscriptionResetBatchSize)
+				if err == nil {
+					break
+				}
+				logger.LogWarn(ctx, fmt.Sprintf("subscription expire task retry %d/%d failed: %v", retry, subscriptionResetMaxRetries, err))
+			}
+			if err != nil {
+				return
+			}
 		}
 		if n == 0 {
 			break
@@ -71,7 +83,17 @@ func runSubscriptionQuotaResetOnce() {
 		n, err := model.ResetDueSubscriptions(subscriptionResetBatchSize)
 		if err != nil {
 			logger.LogWarn(ctx, fmt.Sprintf("subscription quota reset task failed: %v", err))
-			return
+			for retry := 1; retry <= subscriptionResetMaxRetries; retry++ {
+				time.Sleep(subscriptionResetRetryDelay)
+				n, err = model.ResetDueSubscriptions(subscriptionResetBatchSize)
+				if err == nil {
+					break
+				}
+				logger.LogWarn(ctx, fmt.Sprintf("subscription quota reset task retry %d/%d failed: %v", retry, subscriptionResetMaxRetries, err))
+			}
+			if err != nil {
+				return
+			}
 		}
 		if n == 0 {
 			break

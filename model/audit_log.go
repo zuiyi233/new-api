@@ -14,6 +14,10 @@ import (
 	"gorm.io/gorm"
 )
 
+// Audit event categories.
+// LOCAL-ADAPT: upstream 2035a82ae — 融合上游 ClickHouse 审计表支持(独立 audit_logs
+// 表不再绑定 usage logs TTL)。单库(无 LOG_SQL_DSN,LOG_DB=DB)分支经 MigrateAuditLogs
+// 的 AutoMigrate 路径同样建表(本地权威语义);CH 分库走显式 DDL。
 const (
 	AuditCategoryLogin       = "login"
 	AuditCategorySecurity    = "security"

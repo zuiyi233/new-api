@@ -188,6 +188,20 @@ func seedTaskPollingChannel(t *testing.T, id int, disableSleep bool) {
 	require.NoError(t, model.DB.Create(ch).Error)
 }
 
+// seedTaskPreConsumedUsage mirrors a task's pre-consumption in the usage
+// counters, as the real pre-consume path would. The local strict
+// usage-receipt semantics (model.ApplyTaskUsageAdjustmentOnce) refuse to
+// decrement used_quota below zero, so a refund/settlement test must first
+// record the consumed amount on the user (and the billing channel when
+// channelId > 0) before the refund can converge.
+func seedTaskPreConsumedUsage(t *testing.T, userID, channelID, quota int) {
+	t.Helper()
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", userID).Update("used_quota", quota).Error)
+	if channelID > 0 {
+		require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channelID).Update("used_quota", int64(quota)).Error)
+	}
+}
+
 func seedPollingTask(t *testing.T, channelID int, publicID string, upstreamID string) *model.Task {
 	t.Helper()
 	task := &model.Task{
@@ -319,6 +333,7 @@ func TestUpdateBatchTasksSettlesTieredUsageForTerminalStates(t *testing.T) {
 			seedUser(t, userID, initialQuota)
 			seedToken(t, tokenID, userID, "sk-batch-tiered", tokenRemain)
 			seedTaskPollingChannel(t, channelID, true)
+			seedTaskPreConsumedUsage(t, userID, channelID, preConsumedQuota)
 
 			expression := `tier("actual", u("units"))`
 			task := makeTask(userID, channelID, preConsumedQuota, tokenID, BillingSourceWallet, 0)
@@ -385,6 +400,7 @@ func TestUpdateBatchTasksRefundsFailedTieredTask(t *testing.T) {
 	seedUser(t, userID, initialQuota)
 	seedToken(t, tokenID, userID, "sk-batch-tiered-refund", tokenRemain)
 	seedTaskPollingChannel(t, channelID, true)
+	seedTaskPreConsumedUsage(t, userID, channelID, preConsumedQuota)
 
 	expression := `tier("actual", u("units"))`
 	task := makeTask(userID, channelID, preConsumedQuota, tokenID, BillingSourceWallet, 0)
@@ -442,6 +458,7 @@ func TestUpdateBatchTasksRefundsFailedTaskWithoutUsageSettlement(t *testing.T) {
 	seedUser(t, userID, initialQuota)
 	seedToken(t, tokenID, userID, "sk-batch-refund", tokenRemain)
 	seedTaskPollingChannel(t, channelID, true)
+	seedTaskPreConsumedUsage(t, userID, channelID, preConsumedQuota)
 
 	task := makeTask(userID, channelID, preConsumedQuota, tokenID, BillingSourceWallet, 0)
 	task.TaskID = "task_batch_refund"
@@ -659,6 +676,7 @@ func TestUpdateSunoTasksStalePollsRefundExactlyOnce(t *testing.T) {
 		Status:  common.ChannelStatusEnabled,
 		BaseURL: &baseURL,
 	}).Error)
+	seedTaskPreConsumedUsage(t, userID, channelID, taskQuota)
 
 	task := makeTask(userID, channelID, taskQuota, tokenID, BillingSourceWallet, 0)
 	task.TaskID = publicTaskID
@@ -739,6 +757,8 @@ func TestSweepTimedOutTasksHonorsRefundRolloutBoundary(t *testing.T) {
 		modernTaskQuota = 1_200
 	)
 	seedUser(t, userID, initialQuota)
+	// 仅 modern 超时任务走 RefundTaskQuota，其退款金额为 modernTaskQuota。
+	seedTaskPreConsumedUsage(t, userID, 0, modernTaskQuota)
 
 	legacyTask := makeTask(userID, 0, legacyTaskQuota, 0, BillingSourceWallet, 0)
 	legacyTask.TaskID = "legacy_timeout_without_refund"
@@ -919,6 +939,8 @@ func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {
 			seedUser(t, userID, initialQuota)
 			seedToken(t, tokenID, userID, "sk-poll-class", tokenRemain)
 			ch := &model.Channel{Id: channelID, Type: constant.ChannelTypeKling, Name: "poll", Key: "sk-test", Status: common.ChannelStatusEnabled}
+			require.NoError(t, model.DB.Create(ch).Error)
+			seedTaskPreConsumedUsage(t, userID, channelID, preConsumed)
 
 			if testCase.maxFailures > 0 {
 				previous := constant.TaskPollMaxFailures
@@ -1007,6 +1029,7 @@ func TestUpdateBatchTasksPollClassification(t *testing.T) {
 			seedUser(t, userID, initialQuota)
 			seedToken(t, tokenID, userID, "sk-batch-class", tokenRemain)
 			seedTaskPollingChannel(t, channelID, true)
+			seedTaskPreConsumedUsage(t, userID, channelID, preConsumed)
 
 			task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
 			task.TaskID = "task_batch_class"

@@ -37,6 +37,12 @@ const (
 
 type ErrorCode string
 
+// LOCAL-ADAPT: upstream classification codes (legacy types/error.go).
+const (
+	ErrorCodeUpstreamRateLimited        ErrorCode = "upstream_rate_limited"
+	ErrorCodeUpstreamServiceUnavailable ErrorCode = "upstream_service_unavailable"
+)
+
 const (
 	ErrorCodeInvalidRequest         ErrorCode = "invalid_request"
 	ErrorCodeSensitiveWordsDetected ErrorCode = "sensitive_words_detected"
@@ -96,6 +102,16 @@ type NewAPIError struct {
 	errorCode      ErrorCode
 	StatusCode     int
 	Metadata       json.RawMessage
+	// LOCAL-ADAPT: client-facing overrides (rebuild 2026-10-05, from legacy
+	// types/error.go). They let server-side errors present a curated message,
+	// type and code to API clients without altering the internal error chain.
+	clientMessage   string
+	clientErrorType string
+	clientErrorCode string
+	// LOCAL-ADAPT: raw upstream message captured for later sanitization
+	// comparisons (legacy types/error.go contract used by the local
+	// upstream-error sanitizer/classifier).
+	originalUpstreamMessage string
 }
 
 // Unwrap enables errors.Is / errors.As to work with NewAPIError by exposing the underlying error.
@@ -104,6 +120,22 @@ func (e *NewAPIError) Unwrap() error {
 		return nil
 	}
 	return e.Err
+}
+
+// LOCAL-ADAPT: legacy types/error.go contract — raw upstream message access
+// for sanitization comparison (see types/upstream_error_sanitizer.go).
+func (e *NewAPIError) OriginalUpstreamMessage() string {
+	if e == nil {
+		return ""
+	}
+	return e.originalUpstreamMessage
+}
+
+func (e *NewAPIError) SetOriginalUpstreamMessage(msg string) {
+	if e == nil {
+		return
+	}
+	e.originalUpstreamMessage = msg
 }
 
 func (e *NewAPIError) GetErrorCode() ErrorCode {
@@ -402,6 +434,20 @@ func ErrOptionWithHideErrMsg(replaceStr string) NewAPIErrorOptions {
 			fmt.Printf("ErrOptionWithHideErrMsg: %s, origin error: %s", replaceStr, e.Err)
 		}
 		e.Err = errors.New(replaceStr)
+	}
+}
+
+// LOCAL-ADAPT: present a curated client-facing message/type/code for this error
+// without mutating the internal error chain (from legacy types/error.go).
+func ErrOptionWithClientMessage(message string, errorType string, errorCode ErrorCode) NewAPIErrorOptions {
+	return func(e *NewAPIError) {
+		e.clientMessage = message
+		if errorType != "" {
+			e.clientErrorType = errorType
+		}
+		if errorCode != "" {
+			e.clientErrorCode = string(errorCode)
+		}
 	}
 }
 

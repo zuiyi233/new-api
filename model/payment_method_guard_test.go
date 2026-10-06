@@ -232,14 +232,17 @@ func TestRechargeEpayKeepsRedisAndDatabaseCreditInSync(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, alreadyDone)
 	assert.Equal(t, 17, getUserQuotaForPaymentGuardTest(t, user.Id))
-	cached, err := cacheGetUserBase(user.Id)
+	// LOCAL-ADAPT: 充值 commit 后本地语义为 fence+DEL（cacheIncrUserQuota 委托
+	// invalidateUserCacheForMutation），缓存被清除、由读取路径从 DB 完整水合；
+	// 因此此处经 GetUserCache 断言"缓存可见值 == DB 已提交值（17）"。
+	cached, err := GetUserCache(user.Id)
 	require.NoError(t, err)
 	assert.Equal(t, 17, cached.Quota)
 
 	alreadyDone, err = RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
 	require.NoError(t, err)
 	assert.True(t, alreadyDone)
-	cached, err = cacheGetUserBase(user.Id)
+	cached, err = GetUserCache(user.Id)
 	require.NoError(t, err)
 	assert.Equal(t, 17, cached.Quota)
 }

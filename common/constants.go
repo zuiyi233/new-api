@@ -69,6 +69,9 @@ var WeChatAuthEnabled = false
 var TelegramOAuthEnabled = false
 var TurnstileCheckEnabled = false
 var RegisterEnabled = true
+// RegistrationCodeRequired 注册是否强制要求注册码（注册码来自码中心管理端）。
+// LOCAL-ADAPT: upstream 2035a82ae — restored from backup for the registration-code gate.
+var RegistrationCodeRequired = false
 
 var EmailDomainRestrictionEnabled = false // 是否启用邮箱域名限制
 var EmailAliasRestrictionEnabled = false  // 是否启用邮箱别名限制
@@ -125,6 +128,9 @@ var TelegramBotName = ""
 var QuotaForNewUser = 0
 var QuotaForInviter = 0
 var QuotaForInvitee = 0
+// QuotaForInviterMaxCount 邀请人可奖励的邀请人数上限（0 表示不限制）。
+// LOCAL-ADAPT: upstream 2035a82ae — restored from backup for the invite quota option contract.
+var QuotaForInviterMaxCount = 0
 var ChannelDisableThreshold = 5.0
 var AutomaticDisableChannelEnabled = false
 var AutomaticEnableChannelEnabled = false
@@ -266,4 +272,63 @@ const (
 	TopUpStatusSuccess = "success"
 	TopUpStatusFailed  = "failed"
 	TopUpStatusExpired = "expired"
+)
+
+// LOCAL-ONLY: 产品权益与码中心来源类型(批次1 订阅链式到期/批次2 码中心依赖)
+const (
+	RegistrationCodeStatusEnabled  = 1 // don't use 0, 0 is the default value!
+	RegistrationCodeStatusDisabled = 2 // also don't use 0
+)
+
+const (
+	UserProductEntitlementStatusEnabled  = 1 // don't use 0, 0 is the default value!
+	UserProductEntitlementStatusDisabled = 2 // also don't use 0
+)
+
+const (
+	SubscriptionCodeStatusEnabled  = 1 // don't use 0, 0 is the default value!
+	SubscriptionCodeStatusDisabled = 2 // also don't use 0
+	SubscriptionCodeStatusUsed     = 3 // also don't use 0
+)
+
+const (
+	ProductKeyNovel                       = "novel_product"
+	EntitlementSourceTypeRegistrationCode = "registration_code"
+	EntitlementSourceTypeSubscriptionCode = "subscription_code"
+	EntitlementSourceTypeSubscription     = "subscription"
+	EntitlementSourceTypeRedemption       = "redemption"
+	// LOCAL-ADAPT: 自 backup common/constants.go 恢复（model/user_product_entitlement.go 引用）
+	EntitlementSourceTypeAdminGrant = "admin_grant"
+)
+
+// LOCAL-ONLY: 码中心(出版中心)状态常量(批次2 运营域依赖)
+const (
+	OrderClaimStatusPendingReview = "pending_review"
+	OrderClaimStatusApproved      = "approved"
+	OrderClaimStatusRejected      = "rejected"
+)
+
+const (
+	OrderClaimActionApprove = "approve"
+	OrderClaimActionReject  = "reject"
+)
+
+const (
+	OrderClaimGrantTypeSubscription     = "subscription"
+	OrderClaimGrantTypeSubscriptionCode = "subscription_code"
+	OrderClaimGrantTypeRegistrationCode = "registration_code"
+	OrderClaimGrantTypeRedemption       = "redemption"
+)
+
+const (
+	CodePublicationStatusPendingDelivery = "pending_delivery"
+	CodePublicationStatusPublished       = "published"
+	CodePublicationStatusDelivered       = "delivered"
+	CodePublicationStatusClaimed         = "claimed"
+	CodePublicationStatusUsed            = "used"
+	CodePublicationStatusRevoked         = "revoked"
+)
+
+const (
+	CodePublicationChannelOrderClaim = "order_claim"
 )

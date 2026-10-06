@@ -5,6 +5,9 @@ import (
 	"context"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -12,6 +15,8 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	commonRelay "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+
+	"gorm.io/gorm"
 )
 
 type TaskStatus string
@@ -47,6 +52,24 @@ const (
 // introduced. Those legacy tasks are failed without an automatic refund.
 const TaskRefundLegacyCutoff int64 = 1771718400 // 2026-02-22 00:00:00 UTC
 
+// LOCAL-ADAPT: Billing settle compensation statuses for async task submit path
+// (restored local-only model, required by service/task_billing_settle.go).
+// Pre-consume already held funds/token; Settle applies delta = actual - preConsumed.
+// Partial progress is recorded so retries never double-apply funding or token.
+const (
+	TaskBillingSettlePending     = "pending"      // need funding delta apply
+	TaskBillingSettleFundingDone = "funding_done" // funding applied; need token delta
+	TaskBillingSettleFinalizing  = "finalizing"   // receipts applied; need visible accounting
+	TaskBillingSettleDone        = "done"
+	TaskBillingSettleAbandoned   = "abandoned" // exceeded max attempts; needs ops
+)
+
+const (
+	TaskBillingConsumeStatePending  = "pending"
+	TaskBillingConsumeStateRecorded = "recorded"
+	TaskBillingConsumeStateUnknown  = "unknown"
+)
+
 type Task struct {
 	ID         int64                 `json:"id" gorm:"primary_key;AUTO_INCREMENT"`
 	CreatedAt  int64                 `json:"created_at" gorm:"index"`
@@ -69,6 +92,16 @@ type Task struct {
 	// 禁止返回给用户，内部可能包含key等隐私信息
 	PrivateData TaskPrivateData `json:"-" gorm:"column:private_data;type:json"`
 	Data        json.RawMessage `json:"data" gorm:"type:json"`
+	// LOCAL-ADAPT: Submit-time billing settle compensation (indexed columns;
+	// source of truth for queries). Also mirrored into PrivateData for
+	// dumps/backward compatibility.
+	BillingSettleStatus   string `json:"billing_settle_status" gorm:"type:varchar(32);index;default:''"`
+	BillingSettleNextAt   int64  `json:"billing_settle_next_at" gorm:"bigint;default:0;index"`
+	BillingSettleAttempts int    `json:"billing_settle_attempts" gorm:"default:0"`
+	BillingFundingApplied bool   `json:"billing_funding_applied" gorm:"default:false"`
+	BillingSettleLastErr  string `json:"billing_settle_last_err" gorm:"type:text"`
+	BillingPreConsumed    int    `json:"billing_pre_consumed" gorm:"default:0"`
+	BillingSettleQuota    int    `json:"billing_settle_quota" gorm:"default:0"`
 }
 
 func (t *Task) SetData(data any) {
@@ -136,6 +169,27 @@ type TaskPrivateData struct {
 	// and every retrieval surface treats the task as not found. The zero
 	// value keeps historical rows retained and retrievable.
 	ResultDiscarded bool `json:"result_discarded,omitempty"`
+	// LOCAL-ADAPT: Submit-time settle compensation (when SettleBilling fails
+	// after Insert). Mirrored with the indexed Task columns; writers set the
+	// PrivateData side and Task.SyncBillingSettleFromPrivateData propagates it.
+	BillingSettleStatus   string `json:"billing_settle_status,omitempty"`
+	BillingPreConsumed    int    `json:"billing_pre_consumed,omitempty"`
+	BillingSettleQuota    int    `json:"billing_settle_quota,omitempty"` // actual quota to settle to
+	BillingSettleAttempts int    `json:"billing_settle_attempts,omitempty"`
+	BillingSettleNextAt   int64  `json:"billing_settle_next_at,omitempty"`
+	BillingSettleLastErr  string `json:"billing_settle_last_err,omitempty"`
+	// BillingFundingApplied is true once the funding-side delta has been applied
+	// (either by initial Settle or compensation). Survives abandoned status so
+	// admin requeue does not double-apply funding.
+	BillingFundingApplied bool `json:"billing_funding_applied,omitempty"`
+	// Durable affiliate/token progress for submit-time compensation.
+	BillingConsumeEventID string `json:"billing_consume_event_id,omitempty"`
+	BillingConsumeState   string `json:"billing_consume_state,omitempty"`
+	BillingTokenApplied   bool   `json:"billing_token_applied,omitempty"`
+	// BillingLogRecorded and BillingUsageRecorded protect the observable
+	// accounting phase from duplicate work after a crash or lease expiry.
+	BillingLogRecorded   bool `json:"billing_log_recorded,omitempty"`
+	BillingUsageRecorded bool `json:"billing_usage_recorded,omitempty"`
 }
 
 type TaskExecutionSnapshot struct {
@@ -214,7 +268,17 @@ func (p TaskPrivateData) Value() (driver.Value, error) {
 		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		!p.ResponsesBackground && len(p.PluginState) == 0 && p.PollFailures == 0 &&
-		!p.ResultDiscarded {
+		!p.ResultDiscarded &&
+		// LOCAL-ADAPT: settle-subset-only mutations (e.g. MarkTaskBillingSettleOutcome
+		// writing only the submit-time compensation fields) must still persist the
+		// PrivateData JSON column; otherwise Value() short-circuits to nil and GORM
+		// silently drops the write of those settler-only fields.
+		p.BillingSettleStatus == "" && p.BillingPreConsumed == 0 &&
+		p.BillingSettleQuota == 0 && p.BillingSettleAttempts == 0 &&
+		p.BillingSettleNextAt == 0 && p.BillingSettleLastErr == "" &&
+		!p.BillingFundingApplied && p.BillingConsumeEventID == "" &&
+		p.BillingConsumeState == "" && !p.BillingTokenApplied &&
+		!p.BillingLogRecorded && !p.BillingUsageRecorded {
 		return nil, nil
 	}
 	// 同 Properties.Value:string 避免 PG simple protocol 的 bytea 编码。
@@ -490,6 +554,9 @@ func (Task *Task) Insert() error {
 // (for example "data" when the submit route discards the upstream snapshot)
 // while the in-memory task keeps its values for presentation.
 func (Task *Task) InsertWithContext(ctx context.Context, omitColumns ...string) error {
+	// LOCAL-ADAPT: keep indexed settle columns in sync when writers only set
+	// the PrivateData mirror.
+	Task.SyncBillingSettleFromPrivateData()
 	tx := DB.WithContext(ctx)
 	if len(omitColumns) > 0 {
 		tx = tx.Omit(omitColumns...)
@@ -536,9 +603,65 @@ func (t *Task) Snapshot() taskSnapshot {
 }
 
 func (Task *Task) Update() error {
+	// LOCAL-ADAPT: keep indexed settle columns in sync when writers set the
+	// PrivateData mirror.
+	Task.SyncBillingSettleFromPrivateData()
 	var err error
 	err = DB.Save(Task).Error
 	return err
+}
+
+// LOCAL-ADAPT: SyncBillingSettleFromPrivateData copies settle fields from
+// PrivateData onto indexed columns so list/count/CAS use columns. Call before
+// Save when writers set PrivateData only.
+func (t *Task) SyncBillingSettleFromPrivateData() {
+	if t == nil {
+		return
+	}
+	pd := t.PrivateData
+	// Prefer PrivateData when it carries a settle status (writers always set it there).
+	if pd.BillingSettleStatus != "" || pd.BillingSettleAttempts > 0 || pd.BillingSettleQuota > 0 ||
+		pd.BillingPreConsumed > 0 || pd.BillingFundingApplied || pd.BillingSettleLastErr != "" ||
+		pd.BillingSettleNextAt > 0 || pd.BillingLogRecorded || pd.BillingUsageRecorded {
+		t.BillingSettleStatus = pd.BillingSettleStatus
+		t.BillingSettleNextAt = pd.BillingSettleNextAt
+		t.BillingSettleAttempts = pd.BillingSettleAttempts
+		t.BillingFundingApplied = pd.BillingFundingApplied
+		t.BillingSettleLastErr = pd.BillingSettleLastErr
+		t.BillingPreConsumed = pd.BillingPreConsumed
+		t.BillingSettleQuota = pd.BillingSettleQuota
+	}
+	// Keep PrivateData mirror in sync with columns (column may be set directly).
+	t.PrivateData.BillingSettleStatus = t.BillingSettleStatus
+	t.PrivateData.BillingSettleNextAt = t.BillingSettleNextAt
+	t.PrivateData.BillingSettleAttempts = t.BillingSettleAttempts
+	t.PrivateData.BillingFundingApplied = t.BillingFundingApplied
+	t.PrivateData.BillingSettleLastErr = t.BillingSettleLastErr
+	t.PrivateData.BillingPreConsumed = t.BillingPreConsumed
+	t.PrivateData.BillingSettleQuota = t.BillingSettleQuota
+}
+
+// LOCAL-ADAPT: EffectiveBillingSettleStatus prefers indexed column, falls back
+// to PrivateData (legacy rows).
+func (t *Task) EffectiveBillingSettleStatus() string {
+	if t == nil {
+		return ""
+	}
+	if t.BillingSettleStatus != "" {
+		return t.BillingSettleStatus
+	}
+	return t.PrivateData.BillingSettleStatus
+}
+
+// LOCAL-ADAPT: EffectiveBillingFundingApplied prefers column, then PrivateData.
+func (t *Task) EffectiveBillingFundingApplied() bool {
+	if t == nil {
+		return false
+	}
+	if t.BillingFundingApplied {
+		return true
+	}
+	return t.PrivateData.BillingFundingApplied
 }
 
 func (t *Task) UpdateQuota() error {
@@ -656,4 +779,261 @@ func (t *Task) ToOpenAIVideo() *dto.OpenAIVideo {
 		}
 	}
 	return openAIVideo
+}
+
+// LOCAL-ADAPT: 以下为本地独有 task 提交期计费补偿查询/租约/用量函数
+// (restored local-only, required by service/task_billing_settle.go)。
+
+// ListTasksByBillingSettleStatusPaged lists by indexed columns with true COUNT + OFFSET/LIMIT.
+// dueOnly: only rows with billing_settle_next_at = 0 OR billing_settle_next_at <= now (claimable).
+func ListTasksByBillingSettleStatusPaged(statuses []string, createdAfter int64, offset, limit int, dueOnly bool) ([]*Task, int64, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if len(statuses) == 0 {
+		return nil, 0, nil
+	}
+	q := DB.Model(&Task{}).Where("billing_settle_status IN ?", statuses)
+	if createdAfter > 0 {
+		q = q.Where("created_at >= ?", createdAfter)
+	}
+	if dueOnly {
+		now := time.Now().Unix()
+		q = q.Where("billing_settle_next_at = 0 OR billing_settle_next_at <= ?", now)
+	}
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var tasks []*Task
+	if err := q.Order("id desc").Offset(offset).Limit(limit).Find(&tasks).Error; err != nil {
+		return nil, 0, err
+	}
+	return tasks, total, nil
+}
+
+// ListTasksNeedingBillingSettle returns tasks due for compensation, including
+// finalizing rows whose durable funding/token receipts already exist.
+func ListTasksNeedingBillingSettle(limit int, createdAfter int64) ([]*Task, error) {
+	tasks, _, err := ListTasksByBillingSettleStatusPaged(
+		[]string{TaskBillingSettlePending, TaskBillingSettleFundingDone, TaskBillingSettleFinalizing},
+		createdAfter, 0, limit, true, /* dueOnly: next_at <= now or 0 */
+	)
+	return tasks, err
+}
+
+// ListTasksBillingSettleAbandoned returns abandoned tasks (no due filter).
+func ListTasksBillingSettleAbandoned(limit int, createdAfter int64) ([]*Task, error) {
+	tasks, _, err := ListTasksByBillingSettleStatusPaged(
+		[]string{TaskBillingSettleAbandoned},
+		createdAfter, 0, limit, false,
+	)
+	return tasks, err
+}
+
+// CountTasksByBillingSettleStatus counts by indexed column (true SQL COUNT).
+func CountTasksByBillingSettleStatus(createdAfter int64, statuses ...string) (int, error) {
+	if len(statuses) == 0 {
+		return 0, nil
+	}
+	q := DB.Model(&Task{}).Where("billing_settle_status IN ?", statuses)
+	if createdAfter > 0 {
+		q = q.Where("created_at >= ?", createdAfter)
+	}
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return 0, err
+	}
+	return int(total), nil
+}
+
+// ClaimTaskBillingSettleLease atomically claims a pending/funding_done/finalizing task.
+// Returns true if this caller won the lease.
+func ClaimTaskBillingSettleLease(id int64, claimUntil int64, now int64) (bool, error) {
+	if id <= 0 {
+		return false, errors.New("invalid task id")
+	}
+	result := DB.Model(&Task{}).
+		Where(
+			"id = ? AND billing_settle_status IN ? AND (billing_settle_next_at = 0 OR billing_settle_next_at <= ?)",
+			id,
+			[]string{TaskBillingSettlePending, TaskBillingSettleFundingDone, TaskBillingSettleFinalizing},
+			now,
+		).
+		Updates(map[string]interface{}{
+			"billing_settle_next_at": claimUntil,
+			"updated_at":             now,
+		})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected > 0, nil
+}
+
+// ApplyTaskBillingUsageOnce applies the visible user/channel usage counters and
+// records the result on the task in one transaction. The normal usage helpers
+// intentionally remain asynchronous, but compensation cannot mark a task done
+// until these writes have a durable, retryable outcome. quota may be negative
+// for refunds (used_quota decrements, request count untouched); the task-row
+// BillingUsageRecorded flag and row lock make a retry a no-op, so a refunded
+// usage cannot be decremented twice.
+func ApplyTaskBillingUsageOnce(task *Task, quota int) error {
+	if task == nil {
+		return errors.New("task is nil")
+	}
+	if task.ID <= 0 {
+		return errors.New("task billing usage requires a persisted task")
+	}
+	if quota > common.MaxQuota || quota < -common.MaxQuota {
+		return fmt.Errorf("task billing usage quota is outside bounds: %d", quota)
+	}
+
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var current Task
+		if err := lockForUpdate(tx).First(&current, task.ID).Error; err != nil {
+			return fmt.Errorf("load task billing usage receipt: %w", err)
+		}
+		if current.PrivateData.BillingUsageRecorded {
+			*task = current
+			return nil
+		}
+
+		if quota > 0 {
+			if current.UserId <= 0 {
+				return errors.New("task billing usage user id is missing")
+			}
+			var user User
+			if err := lockForUpdate(tx).Where("id = ?", current.UserId).First(&user).Error; err != nil {
+				return fmt.Errorf("load task billing user usage: %w", err)
+			}
+			if user.UsedQuota < 0 || user.UsedQuota > common.MaxQuota-quota {
+				return fmt.Errorf("task billing user %d used quota would exceed bounds: %d + %d", user.Id, user.UsedQuota, quota)
+			}
+			if user.RequestCount >= common.MaxQuota {
+				return fmt.Errorf("task billing user %d request count is at its limit", user.Id)
+			}
+			user.UsedQuota += quota
+			user.RequestCount++
+			if err := tx.Model(&User{}).Where("id = ?", user.Id).Updates(map[string]interface{}{
+				"used_quota":    user.UsedQuota,
+				"request_count": user.RequestCount,
+			}).Error; err != nil {
+				return fmt.Errorf("update task billing user usage: %w", err)
+			}
+
+			if current.ChannelId > 0 {
+				var channel Channel
+				if err := lockForUpdate(tx).Where("id = ?", current.ChannelId).First(&channel).Error; err != nil {
+					return fmt.Errorf("load task billing channel usage: %w", err)
+				}
+				if channel.UsedQuota < 0 || channel.UsedQuota > math.MaxInt64-int64(quota) {
+					return fmt.Errorf("task billing channel %d used quota would exceed bounds: %d + %d", channel.Id, channel.UsedQuota, quota)
+				}
+				channel.UsedQuota += int64(quota)
+				if err := tx.Model(&Channel{}).Where("id = ?", channel.Id).
+					Update("used_quota", channel.UsedQuota).Error; err != nil {
+					return fmt.Errorf("update task billing channel usage: %w", err)
+				}
+			}
+		} else if quota < 0 {
+			// Refund direction: restore usage counters without touching request count.
+			if current.UserId <= 0 {
+				return errors.New("task billing usage user id is missing")
+			}
+			refund := -quota
+			var user User
+			if err := lockForUpdate(tx).Where("id = ?", current.UserId).First(&user).Error; err != nil {
+				return fmt.Errorf("load task billing user usage: %w", err)
+			}
+			if user.UsedQuota < refund {
+				return fmt.Errorf("task billing user %d used quota would go negative: %d - %d", user.Id, user.UsedQuota, refund)
+			}
+			if err := tx.Model(&User{}).Where("id = ?", user.Id).
+				Update("used_quota", gorm.Expr("used_quota - ?", refund)).Error; err != nil {
+				return fmt.Errorf("update task billing user usage: %w", err)
+			}
+
+			if current.ChannelId > 0 {
+				var channel Channel
+				if err := lockForUpdate(tx).Where("id = ?", current.ChannelId).First(&channel).Error; err != nil {
+					return fmt.Errorf("load task billing channel usage: %w", err)
+				}
+				if channel.UsedQuota < int64(refund) {
+					return fmt.Errorf("task billing channel %d used quota would go negative: %d - %d", channel.Id, channel.UsedQuota, refund)
+				}
+				if err := tx.Model(&Channel{}).Where("id = ?", channel.Id).
+					Update("used_quota", gorm.Expr("used_quota - ?", refund)).Error; err != nil {
+					return fmt.Errorf("update task billing channel usage: %w", err)
+				}
+			}
+		}
+
+		current.PrivateData.BillingUsageRecorded = true
+		current.UpdatedAt = time.Now().Unix()
+		if err := tx.Model(&Task{}).Where("id = ?", current.ID).Updates(map[string]interface{}{
+			"private_data": current.PrivateData,
+			"updated_at":   current.UpdatedAt,
+		}).Error; err != nil {
+			return fmt.Errorf("persist task billing usage receipt: %w", err)
+		}
+		*task = current
+		return nil
+	})
+}
+
+// GetTaskByID loads a task by primary key.
+func GetTaskByID(id int64) (*Task, error) {
+	if id <= 0 {
+		return nil, errors.New("invalid task id")
+	}
+	var task Task
+	if err := DB.First(&task, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, errors.New("task not found")
+		}
+		return nil, err
+	}
+	return &task, nil
+}
+
+// LOCAL-ADAPT: BackfillTaskBillingSettleColumns copies legacy PrivateData-only
+// settle fields onto the indexed columns introduced for query/CAS paths.
+func BackfillTaskBillingSettleColumns(batchSize int) (updated int, err error) {
+	if batchSize <= 0 {
+		batchSize = 200
+	}
+	var lastID int64
+	for {
+		var tasks []Task
+		q := DB.Model(&Task{}).
+			Where("(billing_settle_status = '' OR billing_settle_status IS NULL) AND id > ?", lastID).
+			Order("id asc").
+			Limit(batchSize)
+		if err = q.Find(&tasks).Error; err != nil {
+			return updated, err
+		}
+		if len(tasks) == 0 {
+			return updated, nil
+		}
+		for i := range tasks {
+			t := &tasks[i]
+			lastID = t.ID
+			st := t.PrivateData.BillingSettleStatus
+			if st == "" {
+				continue
+			}
+			t.SyncBillingSettleFromPrivateData()
+			if err = DB.Model(t).Select(
+				"billing_settle_status", "billing_settle_next_at", "billing_settle_attempts",
+				"billing_funding_applied", "billing_settle_last_err", "billing_pre_consumed",
+				"billing_settle_quota", "private_data", "updated_at",
+			).Updates(t).Error; err != nil {
+				return updated, err
+			}
+			updated++
+		}
+	}
 }

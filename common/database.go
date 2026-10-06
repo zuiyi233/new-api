@@ -20,8 +20,24 @@ func LogDatabaseType() DatabaseType {
 	return logDatabaseType
 }
 
+
+// LOCAL-ADAPT: 兼容本地二开代码的 bool 变量形态(旧 API),由 Set 系函数同步维护;
+// 新代码请使用 UsingMainDatabase/UsingLogDatabase。
+var UsingSQLite = true
+var UsingPostgreSQL = false
+var UsingMySQL = false
+var UsingClickHouse = false
+
+func syncCompatDatabaseVars() {
+	UsingSQLite = mainDatabaseType == DatabaseTypeSQLite
+	UsingPostgreSQL = mainDatabaseType == DatabaseTypePostgreSQL
+	UsingMySQL = mainDatabaseType == DatabaseTypeMySQL
+	UsingClickHouse = mainDatabaseType == DatabaseTypeClickHouse
+}
+
 func SetMainDatabaseType(databaseType DatabaseType) {
 	mainDatabaseType = databaseType
+	syncCompatDatabaseVars()
 }
 
 func SetLogDatabaseType(databaseType DatabaseType) {
@@ -31,6 +47,7 @@ func SetLogDatabaseType(databaseType DatabaseType) {
 func SetDatabaseTypes(mainType DatabaseType, logType DatabaseType) {
 	mainDatabaseType = mainType
 	logDatabaseType = logType
+	syncCompatDatabaseVars()
 }
 
 func UsingMainDatabase(databaseType DatabaseType) bool {

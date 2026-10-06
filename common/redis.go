@@ -325,3 +325,71 @@ func RedisHSetField(key, field string, value any) error {
 	}
 	return nil
 }
+
+// LOCAL-ONLY: RedisHGetAll 读取 redis hash 的原始字段映射(不要求 key 存在;key 缺失时返回空 map)。
+func RedisHGetAll(key string) (map[string]string, error) {
+	if !RedisEnabled || RDB == nil {
+		return map[string]string{}, nil
+	}
+	if DebugEnabled {
+		SysLog(fmt.Sprintf("Redis HGETALL: key=%s", key))
+	}
+	ctx := context.Background()
+	return RDB.HGetAll(ctx, key).Result()
+}
+
+// LOCAL-ONLY: RedisHashDecode 将 redis hash 的原始字段映射到结构体(与 RedisHGetObj 解码逻辑一致)。
+// 字段按结构体 Go 字段名匹配;缺失字段保持零值;解析失败返回错误。
+func RedisHashDecode(data map[string]string, obj any) error {
+	val := reflect.ValueOf(obj)
+	if val.Kind() != reflect.Pointer {
+		return fmt.Errorf("obj must be a pointer to a struct, got %T", obj)
+	}
+	v := val.Elem()
+	if v.Kind() != reflect.Struct {
+		return fmt.Errorf("obj must be a pointer to a struct, got pointer to %T", v.Interface())
+	}
+	t := v.Type()
+	for i := 0; i < v.NumField(); i++ {
+		fieldName := t.Field(i).Name
+		if value, ok := data[fieldName]; ok {
+			if err := decodeRedisHashField(v.Field(i), value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func decodeRedisHashField(fieldValue reflect.Value, value string) error {
+	switch fieldValue.Kind() {
+	case reflect.Pointer:
+		if fieldValue.IsNil() {
+			fieldValue.Set(reflect.New(fieldValue.Type().Elem()))
+		}
+		return decodeRedisHashField(fieldValue.Elem(), value)
+	case reflect.String:
+		fieldValue.SetString(value)
+	case reflect.Bool:
+		b, err := strconv.ParseBool(value)
+		if err != nil {
+			return err
+		}
+		fieldValue.SetBool(b)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		n, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			return err
+		}
+		fieldValue.SetInt(n)
+	case reflect.Float32, reflect.Float64:
+		f, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			return err
+		}
+		fieldValue.SetFloat(f)
+	default:
+		return fmt.Errorf("unsupported field kind: %s", fieldValue.Kind())
+	}
+	return nil
+}

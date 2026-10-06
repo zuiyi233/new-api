@@ -47,8 +47,8 @@ func LogStartupSuccess(startTime time.Time, port string) {
 	defer LogWriterMu.RUnlock()
 
 	if SessionCookieSecure == false {
-		// Warn when the local HTTP compatibility mode disables cookie transport
-		// security and refresh/logout Origin validation.
+		// LOCAL-ADAPT: upstream 2035a82ae — Warn when the local HTTP compatibility
+		// mode disables cookie transport security and refresh/logout Origin validation.
 		fmt.Fprintf(gin.DefaultWriter, "\n")
 		fmt.Fprintf(gin.DefaultWriter, "  \033[33mWarning: Refresh cookie is not secure and refresh/logout Origin validation is disabled. Please set SESSION_COOKIE_SECURE=true in production.\033[0m\n")
 		fmt.Fprintf(gin.DefaultWriter, "\n")

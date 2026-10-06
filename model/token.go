@@ -221,8 +221,17 @@ func ValidateUserToken(key string) (token *Token, err error) {
 	if key == "" {
 		return nil, ErrTokenNotProvided
 	}
-	token, err = GetTokenByKey(key, false)
+	// LOCAL-ADAPT: 认证路径强制 DB 权威读(缓存仅作加速),防止已禁用/已删除
+	// token 的 stale 缓存哈希通过认证;发现缓存与 DB 状态不一致立即失效缓存。
+	token, err = GetTokenByKey(key, true)
 	if err == nil {
+		if common.RedisEnabled {
+			if cached, cacheErr := cacheGetTokenByKey(key); cacheErr == nil && cached.Status != token.Status {
+				if invErr := invalidateTokenCacheForMutation(key); invErr != nil {
+					common.SysLog("failed to invalidate stale token cache: " + invErr.Error())
+				}
+			}
+		}
 		if token.Status == common.TokenStatusExhausted ||
 			token.Status == common.TokenStatusExpired ||
 			token.Status != common.TokenStatusEnabled {
@@ -424,14 +433,27 @@ func DecreaseTokenQuota(id int, key string, quota int) (err error) {
 }
 
 func decreaseTokenQuota(id int, quota int) (err error) {
-	err = DB.Model(&Token{}).Where("id = ?", id).Updates(
-		map[string]any{
+	// LOCAL-ADAPT: fail-closed 守卫(backup 本地语义)——条件更新同时守住
+	// (a) 普通 token 余额不可扣成负数(remain_quota >= quota);
+	// (b) unlimited token 只绕过余额检查、不绕过 int32 列边界(remain_quota
+	//     扣后不得低于 MinQuota,used_quota 加后不得越过 MaxQuota);
+	// (c) 行不存在时 RowsAffected=0 必须显式报错,绝不静默成功。
+	// 上游 rc.41 版本是无条件 UPDATE,会把余额打成负数/溢出列边界。
+	result := DB.Model(&Token{}).
+		Where("id = ? AND (unlimited_quota = ? OR remain_quota >= ?) AND remain_quota >= ? AND used_quota <= ?",
+			id, true, quota, int64(common.MinQuota)+int64(quota), int64(common.MaxQuota)-int64(quota)).
+		Updates(map[string]any{
 			"remain_quota":  gorm.Expr("remain_quota - ?", quota),
 			"used_quota":    gorm.Expr("used_quota + ?", quota),
 			"accessed_time": common.GetTimestamp(),
-		},
-	).Error
-	return err
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return errors.New("令牌额度不足")
+	}
+	return nil
 }
 
 // CountUserTokens returns total number of tokens for the given user, used for pagination
