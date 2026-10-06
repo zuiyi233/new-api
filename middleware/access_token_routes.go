@@ -195,6 +195,16 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/system-info/stale-instances":      accessTokenScopeRule("ops:write"),
 	"DELETE /api/system-info/instances/:node_name": accessTokenScopeRule("ops:write"),
 
+	// LOCAL-ONLY: router/api-router.go: /api/egress-nodes (3C-2 egress pool).
+	"GET /api/egress-nodes/":                    accessTokenScopeRule("ops:read"),
+	"POST /api/egress-nodes/":                   accessTokenScopeRule("ops:write"),
+	"POST /api/egress-nodes/heartbeat/current":  accessTokenScopeRule("ops:write"),
+	"POST /api/egress-nodes/cleanup/historical": accessTokenScopeRule("ops:write"),
+	"POST /api/egress-nodes/:id/probe":          accessTokenScopeRule("ops:write"),
+	"GET /api/egress-nodes/:id":                 accessTokenScopeRule("ops:read"),
+	"PUT /api/egress-nodes/:id":                 accessTokenScopeRule("ops:write"),
+	"DELETE /api/egress-nodes/:id":              accessTokenScopeRule("ops:write"),
+
 	// router/api-router.go: /api/plugin/task
 	"GET /api/plugin/task":                           accessTokenScopeRule("plugin:read"),
 	"POST /api/plugin/task":                          accessTokenScopeRule("plugin:write"),

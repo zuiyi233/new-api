@@ -32,6 +32,21 @@ type ChannelSettings struct {
 	// HTTP2ConnectionShards spreads HTTP/2 traffic across N independent transports
 	// (1-8). Zero/unset means 1. Ignored when HTTPProtocol is "http1".
 	HTTP2ConnectionShards int `json:"http2_connection_shards,omitempty"`
+
+	// Local-only egress pool, channel concurrency and completion-sensitive
+	// fields. Plain JSON data; the relaykit module stays independent of the host
+	// and only host services interpret them.
+	// LOCAL-ONLY: 3C egress/concurrency/completion-sensitive 本地增量.
+	EgressMode                      string   `json:"egress_mode,omitempty"`
+	EgressIds                       []string `json:"egress_ids,omitempty"`
+	EgressStrategy                  string   `json:"egress_strategy,omitempty"`
+	EgressStickyKey                 string   `json:"egress_sticky_key,omitempty"`
+	EgressFailoverEnabled           bool     `json:"egress_failover_enabled,omitempty"`
+	EgressRequired                  bool     `json:"egress_required,omitempty"`
+	MaxConcurrency                  int      `json:"max_concurrency,omitempty"`
+	ConcurrencyQueueWaitMs          int      `json:"concurrency_queue_wait_ms,omitempty"`
+	CompletionSensitiveCheckEnabled bool     `json:"completion_sensitive_check_enabled,omitempty"`
+	MultiKeyEgressID                string   `json:"multi_key_egress_id,omitempty"`
 }
 
 // BindsTaskPlugin reports whether the channel is bound to the task plugin,

@@ -119,6 +119,11 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 	if request == nil {
 		return nil, errors.New("request is nil")
 	}
+	// LOCAL-ONLY: Anthropic Messages API returns a single message per request;
+	// reject explicit n>1 instead of silently collapsing it into one choice.
+	if n := request.N; n != nil && *n > 1 {
+		return nil, types.NewOpenAIError(errors.New("n > 1 is not supported: Anthropic Messages API returns a single message per request"), types.ErrorCodeInvalidRequest, http.StatusBadRequest)
+	}
 	result, err := service.ConvertRequest(c, info, types.RelayFormatClaude, request)
 	if err != nil {
 		return nil, err

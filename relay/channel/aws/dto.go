@@ -31,6 +31,48 @@ type AwsClaudeRequest struct {
 	//Metadata         json.RawMessage     `json:"metadata,omitempty"`
 }
 
+// awsClaudeRequestLog is the LOCAL-ONLY summarized shape logged in place of
+// the full request body: the request may carry thinking blocks, file content or
+// other payloads that should not reach the application log.
+type awsClaudeRequestLog struct {
+	AnthropicVersion     string `json:"anthropic_version"`
+	AnthropicBetaCount   int    `json:"anthropic_beta_count"`
+	MessageCount         int    `json:"message_count"`
+	HasSystem            bool   `json:"has_system"`
+	HasTools             bool   `json:"has_tools"`
+	HasToolChoice        bool   `json:"has_tool_choice"`
+	HasThinking          bool   `json:"has_thinking"`
+	HasContextManagement bool   `json:"has_context_management"`
+	HasOutputConfig      bool   `json:"has_output_config"`
+	HasMaxTokens         bool   `json:"has_max_tokens"`
+	HasTemperature       bool   `json:"has_temperature"`
+	HasTopP              bool   `json:"has_top_p"`
+	HasTopK              bool   `json:"has_top_k"`
+	StopSequenceCount    int    `json:"stop_sequence_count"`
+}
+
+func summarizeAwsClaudeRequest(request *AwsClaudeRequest) awsClaudeRequestLog {
+	if request == nil {
+		return awsClaudeRequestLog{}
+	}
+	return awsClaudeRequestLog{
+		AnthropicVersion:     request.AnthropicVersion,
+		AnthropicBetaCount:   len(request.AnthropicBeta),
+		MessageCount:         len(request.Messages),
+		HasSystem:            request.System != nil,
+		HasTools:             request.Tools != nil,
+		HasToolChoice:        request.ToolChoice != nil,
+		HasThinking:          request.Thinking != nil,
+		HasContextManagement: len(request.ContextManagement) > 0,
+		HasOutputConfig:      len(request.OutputConfig) > 0,
+		HasMaxTokens:         request.MaxTokens != nil,
+		HasTemperature:       request.Temperature != nil,
+		HasTopP:              request.TopP != nil,
+		HasTopK:              request.TopK != nil,
+		StopSequenceCount:    len(request.StopSequences),
+	}
+}
+
 func formatRequest(requestBody io.Reader, requestHeader http.Header) (*AwsClaudeRequest, error) {
 	var awsClaudeRequest AwsClaudeRequest
 	err := common.DecodeJson(requestBody, &awsClaudeRequest)
@@ -52,7 +94,8 @@ func formatRequest(requestBody io.Reader, requestHeader http.Header) (*AwsClaude
 			awsClaudeRequest.AnthropicBeta = betaJson
 		}
 	}
-	logger.LogJson(context.Background(), "json", awsClaudeRequest)
+	// LOCAL-ONLY: log a summary instead of the full request body.
+	logger.LogJson(context.Background(), "json", summarizeAwsClaudeRequest(&awsClaudeRequest))
 	return &awsClaudeRequest, nil
 }
 
@@ -95,10 +138,17 @@ func convertToNovaRequest(req *dto.GeneralOpenAIRequest) *NovaRequest {
 		Messages:      novaMessages,
 	}
 
+	// GetAndValidateTextRequest rejects values above math.MaxInt32/2. Keep the
+	// same bound here because this converter can also be reached after that
+	// validation has been bypassed (LOCAL-ONLY hardening).
+	hasMaxTokens := req.MaxTokens != nil &&
+		*req.MaxTokens != 0 &&
+		*req.MaxTokens <= uint(common.MaxQuota/2)
+
 	// 设置推理配置
-	if (req.MaxTokens != nil && *req.MaxTokens != 0) || (req.Temperature != nil && *req.Temperature != 0) || (req.TopP != nil && *req.TopP != 0) || (req.TopK != nil && *req.TopK != 0) || req.Stop != nil {
+	if hasMaxTokens || (req.Temperature != nil && *req.Temperature != 0) || (req.TopP != nil && *req.TopP != 0) || (req.TopK != nil && *req.TopK != 0) || req.Stop != nil {
 		novaReq.InferenceConfig = &NovaInferenceConfig{}
-		if req.MaxTokens != nil && *req.MaxTokens != 0 {
+		if hasMaxTokens {
 			novaReq.InferenceConfig.MaxTokens = int(*req.MaxTokens)
 		}
 		if req.Temperature != nil && *req.Temperature != 0 {

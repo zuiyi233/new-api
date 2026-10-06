@@ -42,6 +42,7 @@ import (
 )
 
 // LOCAL-ONLY: 前端主力为本地资产 web/default,构建输出到 web/default/dist(旧基线同构)
+//
 //go:embed web/default/dist
 var buildFS embed.FS
 
@@ -329,6 +330,8 @@ func InitResources() error {
 	}
 
 	model.CheckSetup()
+	// LOCAL-ONLY: egress 本地出口节点心跳注册 (3C-2)。
+	model.StartEgressNodeHeartbeat()
 
 	// Initialize options, should after model.InitDB()
 	if common.IsMasterNode {
@@ -352,6 +355,9 @@ func InitResources() error {
 	if err != nil {
 		return err
 	}
+
+	// LOCAL-ONLY: egress 本地出口节点周期探测 (3C-2)。
+	service.StartEgressNodeProbeTask()
 
 	perfmetrics.Init()
 

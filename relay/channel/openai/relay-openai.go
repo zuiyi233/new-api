@@ -144,6 +144,13 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 
 	info.StreamStatus.RequireTerminal()
 
+	// LOCAL-ONLY: when the stream ended without the terminal events the
+	// protocol requires, the last buffered frame may have been lost; surface
+	// that so upstream truncation is not mistaken for a clean finish.
+	if lastStreamData != "" && info.StreamStatus != nil && !info.StreamStatus.IsNormalEnd() {
+		logger.LogError(c, fmt.Sprintf("stream ended abnormally (reason=%s), last frame may be lost", string(info.StreamStatus.EndReason)))
+	}
+
 	// 处理最后的响应
 	shouldSendLastResp := true
 	if err := handleLastResponse(lastStreamData, &responseId, &createAt, &systemFingerprint, &model, &usage,

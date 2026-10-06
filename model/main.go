@@ -462,6 +462,8 @@ func migrateDB() error {
 		&SubscriptionPreConsumeRecord{},
 		&CustomOAuthProvider{},
 		&UserOAuthBinding{},
+		// LOCAL-ONLY: egress 本地出口节点表 (3C-2)。
+		&EgressNode{},
 		&PerfMetric{},
 		&SystemInstance{},
 		&SystemTask{},

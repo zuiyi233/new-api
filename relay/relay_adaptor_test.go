@@ -1,5 +1,8 @@
 package relay
 
+// LOCAL-ONLY: this test pins the local gateway-to-gateway channel adaptors
+// (New API / Sub2API), which are local product channels absent from upstream.
+
 import (
 	"testing"
 

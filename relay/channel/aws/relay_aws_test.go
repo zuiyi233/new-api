@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -139,6 +140,24 @@ func newAwsStreamResponse(request *http.Request, body io.ReadCloser) *http.Respo
 		Body:    body,
 		Request: request,
 	}
+}
+
+func writeAwsStreamException(writer io.Writer, exceptionType, message string) error {
+	payload, err := common.Marshal(struct {
+		Message string `json:"message"`
+	}{Message: message})
+	if err != nil {
+		return err
+	}
+
+	return eventstream.NewEncoder().Encode(writer, eventstream.Message{
+		Headers: eventstream.Headers{
+			{Name: eventstreamapi.MessageTypeHeader, Value: eventstream.StringValue(eventstreamapi.ExceptionMessageType)},
+			{Name: eventstreamapi.ExceptionTypeHeader, Value: eventstream.StringValue(exceptionType)},
+			{Name: eventstreamapi.ContentTypeHeader, Value: eventstream.StringValue("application/json")},
+		},
+		Payload: payload,
+	})
 }
 
 func TestDoAwsClientRequest_AppliesRuntimeHeaderOverrideToAnthropicBeta(t *testing.T) {
@@ -448,5 +467,202 @@ func TestAwsStreamHandlerStopsAtClientCancellation(t *testing.T) {
 		require.Error(t, producerErr)
 	case <-time.After(5 * time.Second):
 		t.Fatal("upstream producer did not observe the closed stream")
+	}
+}
+
+// LOCAL-ONLY: a relay timeout after a partial response must surface the
+// timeout error (retryable) while keeping the partial usage.
+func TestAwsStreamHandlerReturnsRelayTimeoutErrorAfterPartialResponse(t *testing.T) {
+	originalRelayTimeout := common.RelayTimeout
+	common.RelayTimeout = 1
+	t.Cleanup(func() {
+		common.RelayTimeout = originalRelayTimeout
+	})
+
+	producerResults := make(chan error, 1)
+	upstreamContexts := make(chan context.Context, 1)
+	client := newAwsTestClient(awsHTTPClientFunc(func(request *http.Request) (*http.Response, error) {
+		upstreamContexts <- request.Context()
+		reader, writer := io.Pipe()
+		go func() {
+			defer writer.Close()
+			initialEvents := []string{
+				`{"type":"message_start","message":{"id":"msg_test","type":"message","role":"assistant","model":"claude-test","content":[],"usage":{"input_tokens":100,"output_tokens":1}}}`,
+				`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+				`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}`,
+			}
+			for _, event := range initialEvents {
+				if err := writeAwsStreamEvent(writer, event); err != nil {
+					producerResults <- err
+					return
+				}
+			}
+			<-request.Context().Done()
+			producerResults <- request.Context().Err()
+		}()
+		return newAwsStreamResponse(request, reader), nil
+	}))
+
+	responseWriter := newAwsNotifyingResponseWriter("partial")
+	c := newAwsTestContext(responseWriter, context.Background())
+	adaptor := &Adaptor{AwsClient: client, AwsReq: newAwsStreamInput()}
+	info := newAwsTestRelayInfo()
+
+	resultCh := make(chan struct {
+		err   *relaytypes.NewAPIError
+		usage *dto.Usage
+	}, 1)
+	go func() {
+		err, usage := awsStreamHandler(c, info, adaptor)
+		resultCh <- struct {
+			err   *relaytypes.NewAPIError
+			usage *dto.Usage
+		}{err: err, usage: usage}
+	}()
+
+	var upstreamContext context.Context
+	select {
+	case upstreamContext = <-upstreamContexts:
+	case <-time.After(5 * time.Second):
+		t.Fatal("AWS stream request did not start")
+	}
+
+	select {
+	case <-responseWriter.notified:
+	case <-time.After(5 * time.Second):
+		t.Fatal("partial response was not written")
+	}
+
+	var result struct {
+		err   *relaytypes.NewAPIError
+		usage *dto.Usage
+	}
+	select {
+	case result = <-resultCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream handler did not return after relay timeout")
+	}
+
+	require.ErrorIs(t, upstreamContext.Err(), context.DeadlineExceeded)
+	require.NotNil(t, result.err)
+	assert.Equal(t, relaytypes.ErrorCodeAwsInvokeError, result.err.GetErrorCode())
+	assert.False(t, relaytypes.IsSkipRetryError(result.err))
+	assert.Contains(t, result.err.Error(), context.DeadlineExceeded.Error())
+	require.NotNil(t, result.usage)
+	assert.Equal(t, 100, result.usage.PromptTokens)
+	assert.Equal(t, 1, result.usage.CompletionTokens)
+	assert.Equal(t, 101, result.usage.TotalTokens)
+	assert.NotContains(t, responseWriter.Body.String(), "[DONE]")
+
+	select {
+	case producerErr := <-producerResults:
+		if producerErr != nil && !errors.Is(producerErr, context.DeadlineExceeded) && !errors.Is(producerErr, io.ErrClosedPipe) {
+			t.Fatalf("upstream producer failed unexpectedly: %v", producerErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("upstream producer did not observe the closed stream")
+	}
+}
+
+// LOCAL-ONLY: an event-stream exception after a partial response must surface
+// the SDK error while keeping the partial usage.
+func TestAwsStreamHandlerReturnsEventStreamErrorAfterPartialResponse(t *testing.T) {
+	originalRelayTimeout := common.RelayTimeout
+	common.RelayTimeout = 0
+	t.Cleanup(func() {
+		common.RelayTimeout = originalRelayTimeout
+	})
+
+	client := newAwsTestClient(awsHTTPClientFunc(func(request *http.Request) (*http.Response, error) {
+		var body bytes.Buffer
+		initialEvents := []string{
+			`{"type":"message_start","message":{"id":"msg_test","type":"message","role":"assistant","model":"claude-test","content":[],"usage":{"input_tokens":100,"output_tokens":1}}}`,
+			`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+			`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}`,
+		}
+		for _, event := range initialEvents {
+			if err := writeAwsStreamEvent(&body, event); err != nil {
+				return nil, err
+			}
+		}
+		if err := writeAwsStreamException(&body, "ModelStreamErrorException", "upstream stream failed"); err != nil {
+			return nil, err
+		}
+		return newAwsStreamResponse(request, io.NopCloser(bytes.NewReader(body.Bytes()))), nil
+	}))
+
+	responseWriter := newAwsNotifyingResponseWriter("partial")
+	c := newAwsTestContext(responseWriter, context.Background())
+	adaptor := &Adaptor{AwsClient: client, AwsReq: newAwsStreamInput()}
+
+	err, usage := awsStreamHandler(c, newAwsTestRelayInfo(), adaptor)
+
+	require.NotNil(t, err)
+	assert.Equal(t, relaytypes.ErrorCodeAwsInvokeError, err.GetErrorCode())
+	assert.False(t, relaytypes.IsSkipRetryError(err))
+	assert.Contains(t, err.Error(), "ModelStreamErrorException")
+	require.NotNil(t, usage)
+	assert.Equal(t, 100, usage.PromptTokens)
+	assert.Equal(t, 1, usage.CompletionTokens)
+	assert.Equal(t, 101, usage.TotalTokens)
+	assert.NotContains(t, responseWriter.Body.String(), "[DONE]")
+}
+
+// LOCAL-ONLY: convertToNovaRequest must not cast an oversized max_tokens into a
+// negative int when the HTTP validator has been bypassed.
+func TestConvertToNovaRequestBoundsMaxTokens(t *testing.T) {
+	maxTokensLimit := uint(common.MaxQuota / 2)
+	justOverLimit := maxTokensLimit + 1
+	maximumUint := ^uint(0)
+
+	tests := []struct {
+		name          string
+		maxTokens     *uint
+		wantInference bool
+		wantMaxTokens int
+	}{
+		{
+			name:          "nil max tokens",
+			wantInference: false,
+		},
+		{
+			name:          "validator upper bound",
+			maxTokens:     common.GetPointer(maxTokensLimit),
+			wantInference: true,
+			wantMaxTokens: int(maxTokensLimit),
+		},
+		{
+			name:          "validator bypass just over bound",
+			maxTokens:     common.GetPointer(justOverLimit),
+			wantInference: false,
+		},
+		{
+			name:          "maximum uint cannot wrap to negative",
+			maxTokens:     common.GetPointer(maximumUint),
+			wantInference: false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			novaReq := convertToNovaRequest(&dto.GeneralOpenAIRequest{
+				Messages:  []dto.Message{{Role: "user", Content: "hello"}},
+				MaxTokens: test.maxTokens,
+			})
+
+			require.NotNil(t, novaReq)
+			payload, err := common.Marshal(novaReq)
+			require.NoError(t, err)
+			if !test.wantInference {
+				assert.Nil(t, novaReq.InferenceConfig)
+				assert.NotContains(t, string(payload), `"maxTokens":`)
+				return
+			}
+
+			require.NotNil(t, novaReq.InferenceConfig)
+			assert.Equal(t, test.wantMaxTokens, novaReq.InferenceConfig.MaxTokens)
+			assert.GreaterOrEqual(t, novaReq.InferenceConfig.MaxTokens, 0)
+			assert.Contains(t, string(payload), fmt.Sprintf(`"maxTokens":%d`, test.wantMaxTokens))
+		})
 	}
 }

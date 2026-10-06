@@ -1,11 +1,14 @@
 package gemini
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -173,4 +176,60 @@ func mustGeminiRawMessage(t *testing.T, value any) []byte {
 	raw, err := common.Marshal(value)
 	require.NoError(t, err)
 	return raw
+}
+
+// LOCAL-ONLY: OpenAI n maps into generationConfig.candidateCount and is
+// bounded to the Gemini 1..8 range (see maxGeminiCandidateCount).
+func TestConvertOpenAIRequestToGeminiMapsNToCandidateCount(t *testing.T) {
+	tests := []struct {
+		name string
+		n    *int
+		want *int
+	}{
+		{name: "omitted n keeps nil", n: nil, want: nil},
+		{name: "n=1", n: lo.ToPtr(1), want: lo.ToPtr(1)},
+		{name: "n=8", n: lo.ToPtr(8), want: lo.ToPtr(8)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := mustConvertChatToGemini(t, dto.GeneralOpenAIRequest{
+				Model:    "gemini-test",
+				Messages: []dto.Message{{Role: "user", Content: "hi"}},
+				N:        tt.n,
+			})
+			assert.Equal(t, tt.want, got.GenerationConfig.CandidateCount)
+		})
+	}
+}
+
+func TestConvertOpenAIRequestToGeminiRejectsOutOfRangeN(t *testing.T) {
+	for _, n := range []int{0, -1, 9, 1000} {
+		info := &relaycommon.RelayInfo{
+			OriginModelName: "gemini-test",
+			ChannelMeta:     &relaycommon.ChannelMeta{UpstreamModelName: "gemini-test"},
+		}
+		_, err := (&Adaptor{}).ConvertOpenAIRequest(nil, info, &dto.GeneralOpenAIRequest{
+			Model:    "gemini-test",
+			Messages: []dto.Message{{Role: "user", Content: "hi"}},
+			N:        lo.ToPtr(n),
+		})
+		require.Error(t, err)
+		var apiErr *types.NewAPIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+		assert.Equal(t, types.ErrorCodeInvalidRequest, apiErr.GetErrorCode())
+	}
+}
+
+func mustConvertChatToGemini(t *testing.T, req dto.GeneralOpenAIRequest) *dto.GeminiChatRequest {
+	t.Helper()
+	info := &relaycommon.RelayInfo{
+		OriginModelName: req.Model,
+		ChannelMeta:     &relaycommon.ChannelMeta{UpstreamModelName: req.Model},
+	}
+	got, err := (&Adaptor{}).ConvertOpenAIRequest(nil, info, &req)
+	require.NoError(t, err)
+	geminiReq, ok := got.(*dto.GeminiChatRequest)
+	require.True(t, ok)
+	return geminiReq
 }

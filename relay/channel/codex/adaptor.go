@@ -179,7 +179,22 @@ func (a *Adaptor) SetupRequestHeader(c *gin.Context, req *http.Header, info *rel
 	req.Set("Authorization", "Bearer "+accessToken)
 	req.Set("chatgpt-account-id", accountID)
 
-	if req.Get("OpenAI-Beta") == "" {
+	// LOCAL-ONLY: the official Codex SearchClient only sends provider/auth
+	// base headers plus the optional x-codex-turn-metadata for alpha/search.
+	// Do not attach Responses-only headers (OpenAI-Beta, session isolation,
+	// Responses Lite state) on that endpoint.
+	if info.RelayMode == relayconstant.RelayModeAlphaSearch {
+		req.Del("OpenAI-Beta")
+		req.Del("openai-beta")
+		req.Del("Session_ID")
+		req.Del("session_id")
+		req.Del("Conversation_ID")
+		req.Del("conversation_id")
+		req.Del("X-Codex-Beta-Features")
+		req.Del("x-codex-beta-features")
+		req.Del("X-Codex-Turn-State")
+		req.Del("x-codex-turn-state")
+	} else if req.Get("OpenAI-Beta") == "" {
 		req.Set("OpenAI-Beta", "responses=experimental")
 	}
 	if req.Get("originator") == "" {
@@ -190,7 +205,9 @@ func (a *Adaptor) SetupRequestHeader(c *gin.Context, req *http.Header, info *rel
 	// Clients may omit it or include parameters like `application/json; charset=utf-8`,
 	// which can be rejected by the upstream. Force the exact media type.
 	req.Set("Content-Type", "application/json")
-	if info.IsStream {
+	if info.RelayMode == relayconstant.RelayModeAlphaSearch {
+		req.Set("Accept", "application/json")
+	} else if info.IsStream {
 		req.Set("Accept", "text/event-stream")
 	} else if req.Get("Accept") == "" {
 		req.Set("Accept", "application/json")

@@ -252,3 +252,39 @@ func TestConvertGeminiRequestNilRequest(t *testing.T) {
 	_, err := (&Adaptor{}).ConvertGeminiRequest(nil, geminiToClaudeInfo(), nil)
 	require.Error(t, err)
 }
+
+// LOCAL-ONLY: Anthropic Messages API returns a single message per request;
+// an explicit OpenAI n>1 must be rejected instead of silently collapsing.
+func TestConvertOpenAIRequestRejectsMultiChoice(t *testing.T) {
+	two := 2
+	req := &dto.GeneralOpenAIRequest{
+		Model:    "claude-sonnet-4-5",
+		N:        &two,
+		Messages: []dto.Message{{Role: "user", Content: "hi"}},
+	}
+	info := &relaycommon.RelayInfo{
+		OriginModelName: req.Model,
+		ChannelMeta:     &relaycommon.ChannelMeta{UpstreamModelName: req.Model},
+	}
+
+	_, err := (&Adaptor{}).ConvertOpenAIRequest(nil, info, req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "n > 1 is not supported")
+}
+
+func TestConvertOpenAIRequestAllowsNilAndOneN(t *testing.T) {
+	one := 1
+	for _, n := range []*int{nil, &one} {
+		req := &dto.GeneralOpenAIRequest{
+			Model:    "claude-sonnet-4-5",
+			N:        n,
+			Messages: []dto.Message{{Role: "user", Content: "hi"}},
+		}
+		info := &relaycommon.RelayInfo{
+			OriginModelName: req.Model,
+			ChannelMeta:     &relaycommon.ChannelMeta{UpstreamModelName: req.Model},
+		}
+		_, err := (&Adaptor{}).ConvertOpenAIRequest(nil, info, req)
+		require.NoError(t, err)
+	}
+}

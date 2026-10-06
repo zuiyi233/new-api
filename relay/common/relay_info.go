@@ -612,7 +612,7 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 		Request:         request,
 		ReasoningEffort: reasoningEffort,
 
-		RequestId:  reqId,
+		RequestId: reqId,
 		// LOCAL-ONLY: desktop direct-access billing ledger identifiers
 		IsDesktopDirect:       c.GetBool("desktop_ai_direct"),
 		DesktopGrantJTI:       c.GetString("desktop_ai_grant_jti"),
@@ -620,11 +620,11 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 		DesktopDeviceID:       c.GetString("desktop_ai_device_id"),
 		DesktopInstallationID: c.GetString("desktop_ai_installation_id"),
 		DesktopClientType:     c.GetString("desktop_ai_client_type"),
-		UserId:     common.GetContextKeyInt(c, constant.ContextKeyUserId),
-		UsingGroup: common.GetContextKeyString(c, constant.ContextKeyUsingGroup),
-		UserGroup:  common.GetContextKeyString(c, constant.ContextKeyUserGroup),
-		UserQuota:  common.GetContextKeyInt(c, constant.ContextKeyUserQuota),
-		UserEmail:  common.GetContextKeyString(c, constant.ContextKeyUserEmail),
+		UserId:                common.GetContextKeyInt(c, constant.ContextKeyUserId),
+		UsingGroup:            common.GetContextKeyString(c, constant.ContextKeyUsingGroup),
+		UserGroup:             common.GetContextKeyString(c, constant.ContextKeyUserGroup),
+		UserQuota:             common.GetContextKeyInt(c, constant.ContextKeyUserQuota),
+		UserEmail:             common.GetContextKeyString(c, constant.ContextKeyUserEmail),
 
 		OriginModelName: originModelName,
 

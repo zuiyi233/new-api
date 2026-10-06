@@ -277,18 +277,56 @@ func awsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) (
 		Usage:        &dto.Usage{},
 	}
 
+	// LOCAL-ONLY: distinguish a client disconnect (no error, keep partial
+	// usage) from a relay timeout, stream failure or close error (surfaced as
+	// an SDK error, skip-retried only when the request context was cancelled).
+	partialUsage := func() *dto.Usage {
+		if claudeInfo.Usage != nil {
+			claudeInfo.Usage.TotalTokens = common.SaturatingTokenSum(
+				claudeInfo.Usage.PromptTokens,
+				claudeInfo.Usage.CompletionTokens,
+			)
+		}
+		return claudeInfo.Usage
+	}
+	finishStream := func() (*types.NewAPIError, *dto.Usage) {
+		// The request context is the client-owned cancellation boundary. Preserve
+		// the existing client-disconnect behavior even if the SDK reports a
+		// cancellation while the event stream is being closed.
+		if requestContext.Err() != nil {
+			return nil, partialUsage()
+		}
+		if err := ctx.Err(); err != nil {
+			return newAwsInvokeError(requestContext, err, "InvokeModelWithResponseStream"), partialUsage()
+		}
+		if err := stream.Err(); err != nil {
+			return newAwsInvokeError(requestContext, err, "InvokeModelWithResponseStream"), partialUsage()
+		}
+		if err := stream.Close(); err != nil {
+			if requestContext.Err() != nil {
+				return nil, partialUsage()
+			}
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return newAwsInvokeError(requestContext, ctxErr, "InvokeModelWithResponseStream"), partialUsage()
+			}
+			return newAwsInvokeError(requestContext, err, "InvokeModelWithResponseStream"), partialUsage()
+		}
+
+		claude.HandleStreamFinalResponse(c, info, claudeInfo)
+		return nil, claudeInfo.Usage
+	}
+
 	events := stream.Events()
-streamLoop:
 	for {
 		select {
 		case <-ctx.Done():
-			break streamLoop
+			return finishStream()
 		case event, ok := <-events:
 			if !ok {
-				break streamLoop
+				return finishStream()
 			}
 			if ctx.Err() != nil {
-				break streamLoop
+				return finishStream()
 			}
 
 			switch v := event.(type) {
@@ -296,21 +334,17 @@ streamLoop:
 				info.SetFirstResponseTime()
 				respErr := claude.HandleStreamResponseData(c, info, claudeInfo, string(v.Value.Bytes))
 				if respErr != nil {
-					return respErr, nil
+					return respErr, partialUsage()
 				}
 			case *bedrockruntimeTypes.UnknownUnionMember:
 				fmt.Println("unknown tag:", v.Tag)
-				return types.NewError(errors.New("unknown response type"), types.ErrorCodeInvalidRequest), nil
+				return types.NewError(errors.New("unknown response type"), types.ErrorCodeInvalidRequest), partialUsage()
 			default:
 				fmt.Println("union is nil or unknown type")
-				return types.NewError(errors.New("nil or unknown response type"), types.ErrorCodeInvalidRequest), nil
+				return types.NewError(errors.New("nil or unknown response type"), types.ErrorCodeInvalidRequest), partialUsage()
 			}
 		}
 	}
-
-	_ = stream.Close()
-	claude.HandleStreamFinalResponse(c, info, claudeInfo)
-	return nil, claudeInfo.Usage
 }
 
 // Nova模型处理函数

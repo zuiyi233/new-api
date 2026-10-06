@@ -44,6 +44,11 @@ const ErrorTypeUpstreamError = types.ErrorTypeUpstreamError
 const (
 	ErrorCodeUpstreamRateLimited        = types.ErrorCodeUpstreamRateLimited
 	ErrorCodeUpstreamServiceUnavailable = types.ErrorCodeUpstreamServiceUnavailable
+	// ErrorCodeChannelSensitiveResponse marks an upstream completion whose
+	// content was rejected by the completion-sensitive detector (3C-4), so the
+	// retry/sticky layers can distinguish it from ordinary upstream errors.
+	// LOCAL-ONLY: 敏感内容检测.
+	ErrorCodeChannelSensitiveResponse ErrorCode = "channel:sensitive_response"
 )
 
 // LOCAL-ADAPT: legacy types.WithOpenAIError → relaykit/types.WithOpenAIError.
@@ -487,11 +492,20 @@ func NewUpstreamContentFilteredError(message string, statusCode int) *NewAPIErro
 		sanitized.StatusCode = normalizeUpstreamStatusCode(statusCode, http.StatusServiceUnavailable)
 		relayMessage = sanitized.Message
 	}
-	return WithOpenAIError(OpenAIError{
+	// LOCAL-ADAPT: 内容污染/敏感拦截错误内部标记为 channel:sensitive_response,
+	// 让 retry/sticky/自动禁用层能识别(IsChannelError / ShouldDisableChannel);
+	// 客户端侧仍展示净化后的上游错误 message/type/code(ErrOptionWithClientMessage)。
+	internalCode := sanitized.Code
+	if sanitized.ChannelSensitive {
+		internalCode = ErrorCodeChannelSensitiveResponse
+	}
+	err := WithOpenAIError(OpenAIError{
 		Message: relayMessage,
 		Type:    sanitized.Type,
-		Code:    sanitized.Code,
-	}, sanitized.StatusCode)
+		Code:    internalCode,
+	}, sanitized.StatusCode, types.ErrOptionWithClientMessage(sanitized.Message, sanitized.Type, sanitized.Code))
+	err.SetOriginalUpstreamMessage(message)
+	return err
 }
 
 func SanitizeStoredErrorMessage(message string, statusCode int) string {

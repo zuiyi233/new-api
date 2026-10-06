@@ -260,6 +260,19 @@ func SetApiRouter(router *gin.Engine) {
 			performanceRoute.GET("/logs", controller.GetLogFiles)
 			performanceRoute.DELETE("/logs", controller.CleanupLogFiles)
 		}
+		// LOCAL-ONLY: egress 本地出口节点管理 (3C-2)。
+		egressRoute := apiRouter.Group("/egress-nodes")
+		egressRoute.Use(middleware.RootAuth())
+		{
+			egressRoute.GET("/", controller.GetEgressNodes)
+			egressRoute.POST("/", controller.CreateEgressNode)
+			egressRoute.POST("/heartbeat/current", controller.RefreshCurrentEgressNode)
+			egressRoute.POST("/cleanup/historical", controller.CleanupHistoricalEgressNodes)
+			egressRoute.POST("/:id/probe", controller.ProbeEgressNode)
+			egressRoute.GET("/:id", controller.GetEgressNode)
+			egressRoute.PUT("/:id", controller.UpdateEgressNode)
+			egressRoute.DELETE("/:id", controller.DeleteEgressNode)
+		}
 		ratioSyncRoute := apiRouter.Group("/ratio_sync")
 		ratioSyncRoute.Use(middleware.RootAuth())
 		{

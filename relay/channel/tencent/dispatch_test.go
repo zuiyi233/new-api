@@ -70,3 +70,33 @@ func TestDispatchAdaptorInit(t *testing.T) {
 		})
 	}
 }
+
+// LOCAL-ONLY: a malformed appId segment or empty secret fields must produce a
+// stable error that never echoes the key (or a key fragment).
+func TestParseTencentConfigHardensMalformedKeys(t *testing.T) {
+	tests := []struct {
+		name string
+		key  string
+	}{
+		{name: "two segments", key: "123|AKIDx"},
+		{name: "non numeric appId", key: "AKIDxxx|secret|region"},
+		{name: "empty secretId", key: "123||secret"},
+		{name: "empty secretKey", key: "123|AKIDx|"},
+		{name: "blank secretKey", key: "123|AKIDx|   "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, _, err := parseTencentConfig(tt.key)
+			require.Error(t, err)
+			assert.Equal(t, "invalid tencent config", err.Error())
+		})
+	}
+}
+
+func TestParseTencentConfigValidKey(t *testing.T) {
+	appID, secretID, secretKey, err := parseTencentConfig("1300000000|AKIDexample|secretExample")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1300000000), appID)
+	assert.Equal(t, "AKIDexample", secretID)
+	assert.Equal(t, "secretExample", secretKey)
+}

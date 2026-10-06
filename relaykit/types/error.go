@@ -107,7 +107,7 @@ type NewAPIError struct {
 	// type and code to API clients without altering the internal error chain.
 	clientMessage   string
 	clientErrorType string
-	clientErrorCode string
+	clientErrorCode ErrorCode
 	// LOCAL-ADAPT: raw upstream message captured for later sanitization
 	// comparisons (legacy types/error.go contract used by the local
 	// upstream-error sanitizer/classifier).
@@ -236,6 +236,18 @@ func (e *NewAPIError) ToOpenAIError() OpenAIError {
 	if e.errorCode != ErrorCodeCountTokenFailed {
 		result.Message = kitutil.MaskSensitiveInfo(result.Message)
 	}
+	// LOCAL-ADAPT: client-facing override (legacy types/error.go contract).
+	// ErrOptionWithClientMessage presents a curated message/type/code to API
+	// clients while the internal error chain keeps the raw upstream error.
+	if e.clientMessage != "" {
+		result.Message = e.clientMessage
+	}
+	if e.clientErrorType != "" {
+		result.Type = e.clientErrorType
+	}
+	if e.clientErrorCode != "" {
+		result.Code = e.clientErrorCode
+	}
 	if result.Message == "" {
 		result.Message = string(e.errorType)
 	}
@@ -264,6 +276,13 @@ func (e *NewAPIError) ToClaudeError() ClaudeError {
 	}
 	if e.errorCode != ErrorCodeCountTokenFailed {
 		result.Message = kitutil.MaskSensitiveInfo(result.Message)
+	}
+	// LOCAL-ADAPT: client-facing override (legacy types/error.go contract).
+	if e.clientMessage != "" {
+		result.Message = e.clientMessage
+	}
+	if e.clientErrorType != "" {
+		result.Type = e.clientErrorType
 	}
 	if result.Message == "" {
 		result.Message = string(e.errorType)
@@ -446,7 +465,7 @@ func ErrOptionWithClientMessage(message string, errorType string, errorCode Erro
 			e.clientErrorType = errorType
 		}
 		if errorCode != "" {
-			e.clientErrorCode = string(errorCode)
+			e.clientErrorCode = errorCode
 		}
 	}
 }

@@ -23,6 +23,11 @@ import (
 type Adaptor struct {
 }
 
+// maxGeminiCandidateCount is the Gemini API upper bound for
+// generationConfig.candidateCount. LOCAL-ONLY: local request hardening; the
+// upstream relaykit converter does not map OpenAI n into candidateCount.
+const maxGeminiCandidateCount = 8
+
 func (a *Adaptor) ConvertGeminiRequest(c *gin.Context, info *relaycommon.RelayInfo, request *dto.GeminiChatRequest) (any, error) {
 	if err := relayconvert.ApplyGeminiThinkingConfigChecked(request, info); err != nil {
 		return nil, err
@@ -171,9 +176,22 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 	if request == nil {
 		return nil, errors.New("request is nil")
 	}
+	// LOCAL-ONLY: map OpenAI n into generationConfig.candidateCount. Gemini
+	// rejects n outside 1..8, and silently collapsing a valid n>1 into a single
+	// candidate would hide the mismatch from the client.
+	if n := request.N; n != nil {
+		if *n <= 0 || *n > maxGeminiCandidateCount {
+			return nil, types.NewOpenAIError(fmt.Errorf("n must be an integer between 1 and %d", maxGeminiCandidateCount), types.ErrorCodeInvalidRequest, http.StatusBadRequest)
+		}
+	}
 	result, err := service.ConvertRequest(c, info, types.RelayFormatGemini, request)
 	if err != nil {
 		return nil, err
+	}
+	if n := request.N; n != nil {
+		if geminiRequest, ok := result.Value.(*dto.GeminiChatRequest); ok {
+			geminiRequest.GenerationConfig.CandidateCount = lo.ToPtr(*n)
+		}
 	}
 	return result.Value, nil
 }

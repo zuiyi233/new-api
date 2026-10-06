@@ -70,6 +70,12 @@ const (
 	ContextKeyIsStream             ContextKey = "is_stream"
 	ContextKeyResponseStreamStatus ContextKey = "response_stream_status"
 
+	// ContextKeyChatLogResponseBody stores the raw upstream completion response
+	// body (or the accumulated stream tail) for completion-sensitive content
+	// checks after a relay finishes.
+	// LOCAL-ONLY: 敏感内容检测依赖 (3C-4).
+	ContextKeyChatLogResponseBody ContextKey = "chat_log_response_body"
+
 	// ContextKeyAuditLogged marks that the current request has already recorded
 	// a manage/operation audit log inside the handler. When set, the admin-audit
 	// fallback in authHelper (finishAdminAudit) skips its record to avoid

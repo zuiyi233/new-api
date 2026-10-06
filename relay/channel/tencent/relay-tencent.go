@@ -168,8 +168,18 @@ func parseTencentConfig(config string) (appId int64, secretId string, secretKey 
 		return
 	}
 	appId, err = strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		// LOCAL-ONLY: malformed appId must produce a stable error that never
+		// echoes the full key (or a key fragment) back to logs or callers.
+		err = errors.New("invalid tencent config")
+		return
+	}
 	secretId = parts[1]
 	secretKey = parts[2]
+	if strings.TrimSpace(secretId) == "" || strings.TrimSpace(secretKey) == "" {
+		err = errors.New("invalid tencent config")
+		return
+	}
 	return
 }
 
