@@ -1,6 +1,8 @@
 # LOCAL-ONLY: 前端主力为本地资产 web/default(npm 锁 package-lock.json 维护,构建输出 web/default/dist);
 # 保留国内镜像源 ARG(NPM_REGISTRY/GOPROXY)供内网/国内构建
-FROM node:24-alpine@sha256:16ad1b6d6a9a76da1ed6a1995407d4b9a20974e0fdfdbc58bdcbf157c8aef3cc AS builder
+# LOCAL-ADAPT: 国内镜像源(daocloud/aliyun)不透传 Docker Hub 原生 manifest digest,
+# 精确 digest 锁定在本机构建不可用;改用 tag 引用(供应链权衡:依赖镜像源完整性)。
+FROM node:24-alpine AS builder
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 ENV npm_config_registry=${NPM_REGISTRY}
 
@@ -11,7 +13,7 @@ COPY ./web/default ./
 COPY ./VERSION /build/VERSION
 RUN DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$(cat /build/VERSION) npm run build
 
-FROM golang:1.26.1-alpine@sha256:2389ebfa5b7f43eeafbd6be0c3700cc46690ef842ad962f6c5bd6be49ed82039 AS builder2
+FROM golang:1.26.1-alpine AS builder2
 ENV GO111MODULE=on CGO_ENABLED=0 GOWORK=off
 ARG GOPROXY=https://goproxy.cn,direct
 ENV GOPROXY=${GOPROXY}
@@ -33,7 +35,7 @@ COPY . .
 COPY --from=builder /build/web/default/dist ./web/default/dist
 RUN go build -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$(cat VERSION)'" -o new-api
 
-FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a
+FROM debian:bookworm-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata libasan8 wget \
