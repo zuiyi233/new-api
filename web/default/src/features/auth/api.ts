@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
-import { buildOAuthStateParams } from './lib/oauth-state'
+import { useAuthStore } from '@/stores/auth-store'
 import type {
   LoginPayload,
   LoginResponse,
@@ -43,20 +43,59 @@ export async function login(payload: LoginPayload) {
     {
       username: payload.username,
       password: payload.password,
-    }
+    },
+    { skipAuthRefresh: true }
   )
   return res.data
 }
 
-// Two-factor authentication login
-export async function login2fa(payload: TwoFAPayload) {
-  const res = await api.post<Login2FAResponse>('/api/user/login/2fa', payload)
+/**
+ * Complete a login that requires step-up verification.
+ *
+ * rc.41+ backend contract: the password login returns a `LoginChallenge`
+ * (`{ require_verification, flow_token, expires_at, methods }`); the code is
+ * then exchanged at `POST /api/user/login/verify` which returns the session
+ * bundle (`access_token` / `session` / `user`).
+ */
+export async function verifyLogin(
+  flowToken: string,
+  code: string,
+  method: '2fa' = '2fa'
+): Promise<Login2FAResponse> {
+  const res = await api.post<Login2FAResponse>(
+    '/api/user/login/verify',
+    {
+      flow_token: flowToken,
+      method,
+      code: code.trim(),
+    },
+    { skipAuthRefresh: true }
+  )
   return res.data
+}
+
+// Two-factor authentication login (legacy contract kept for callers that
+// already hold a flow token; the backend route delegates to login/verify)
+export async function login2fa(payload: TwoFAPayload): Promise<Login2FAResponse> {
+  const pending = useAuthStore.getState().auth.pendingLoginVerification
+  if (!pending?.challenge.flow_token) {
+    return { success: false, message: 'Login verification flow is missing' }
+  }
+  return verifyLogin(pending.challenge.flow_token, payload.code)
 }
 
 // User logout
 export async function logout(): Promise<ApiResponse> {
-  const res = await api.get('/api/user/logout')
+  const sid = useAuthStore.getState().auth.session?.sid
+  const res = await api.post(
+    '/api/user/auth/logout',
+    undefined,
+    {
+      headers: sid ? { 'X-Auth-Session': sid } : undefined,
+      skipAuthRefresh: true,
+      skipErrorHandler: true,
+    }
+  )
   return res.data
 }
 
@@ -87,14 +126,29 @@ export async function githubOAuthStart(clientId: string, state: string) {
 
 // Get OAuth state for CSRF protection
 export async function getOAuthState(
+  provider: string,
   continuePath?: string,
   flow: 'login' | 'bind' = 'login'
 ): Promise<string> {
+  void continuePath
   const aff =
     typeof window !== 'undefined' ? (localStorage.getItem('aff') ?? '') : ''
-  const params = buildOAuthStateParams(aff, continuePath, flow)
-  const res = await api.get('/api/oauth/state', { params })
-  if (res.data?.success) return res.data.data
+  // rc.41+ backend: POST /api/oauth/state with { provider, intent, aff }
+  // returns { flow_token, expires_at } (plus authorization_url for Telegram).
+  const res = await api.post(
+    '/api/oauth/state',
+    {
+      provider,
+      intent: flow,
+      ...(aff ? { aff } : {}),
+    },
+    { skipAuthRefresh: flow === 'login' }
+  )
+  const data = res.data
+  if (data?.success) {
+    if (typeof data.data === 'string') return data.data
+    if (typeof data.data?.flow_token === 'string') return data.data.flow_token
+  }
   return ''
 }
 

@@ -179,6 +179,20 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/ratio_sync/channels":              accessTokenScopeRule("option:read"),
 	"POST /api/ratio_sync/fetch":                accessTokenScopeRule("option:write"),
 
+	// LOCAL-ONLY: router/api-router.go: /api/oidc/clients + /api/oidc/signing-keys
+	// （本地 OIDC Provider 管理。仅限浏览器会话或 X-Admin-Token；PAT 一律拒绝，
+	// 与 OIDCAdminTokenAuth 的 fail-closed 设计一致。）
+	"GET /api/oidc/clients/":                          accessTokenSessionRule,
+	"POST /api/oidc/clients/":                         accessTokenSessionRule,
+	"PUT /api/oidc/clients/:client_id":                accessTokenSessionRule,
+	"POST /api/oidc/clients/:client_id/rotate_secret": accessTokenSessionRule,
+	"POST /api/oidc/clients/:client_id/disable":       accessTokenSessionRule,
+	"POST /api/oidc/clients/:client_id/enable":        accessTokenSessionRule,
+	"DELETE /api/oidc/clients/:client_id":             accessTokenSessionRule,
+	"GET /api/oidc/signing-keys/":                     accessTokenSessionRule,
+	"POST /api/oidc/signing-keys/rotate":              accessTokenSessionRule,
+	"POST /api/oidc/signing-keys/:kid/activate":       accessTokenSessionRule,
+
 	// router/api-router.go: /api/performance, /api/system-task, /api/system-info
 	"GET /api/performance/stats":                   accessTokenScopeRule("ops:read"),
 	"DELETE /api/performance/disk_cache":           accessTokenScopeRule("ops:write"),

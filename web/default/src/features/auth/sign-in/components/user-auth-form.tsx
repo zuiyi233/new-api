@@ -30,6 +30,7 @@ import {
   isPasskeySupported as detectPasskeySupport,
 } from '@/lib/passkey'
 import { cn } from '@/lib/utils'
+import { useAuthStore, type AuthBundle } from '@/stores/auth-store'
 import { useStatus } from '@/hooks/use-status'
 import { Button } from '@/components/ui/button'
 import {
@@ -173,12 +174,28 @@ export function UserAuthForm({
       })
 
       if (res.success) {
-        if (res.data?.require_2fa) {
+        const data = res.data
+
+        // rc.41+ backend: a login that needs step-up returns a verification
+        // challenge ({ require_verification, flow_token, methods }) instead of
+        // completing the session. Store it and move to the OTP/verify page.
+        if (
+          data &&
+          'require_verification' in data &&
+          data.require_verification &&
+          typeof data.flow_token === 'string'
+        ) {
+          useAuthStore
+            .getState()
+            .auth.setPendingLoginVerification({ challenge: data, redirectTo })
           redirectTo2FA()
           return
         }
 
-        await handleLoginSuccess(res.data as { id?: number } | null, redirectTo)
+        await handleLoginSuccess(
+          data as (AuthBundle & { id?: number }) | { id?: number } | null,
+          redirectTo
+        )
         toast.success(t('Welcome back!'))
       }
     } catch (_error) {

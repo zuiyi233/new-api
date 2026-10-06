@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { AuthUser } from '@/stores/auth-store'
+import type { AuthBundle, AuthUser } from '@/stores/auth-store'
 
 export interface OAuthCallbackResponse {
   success: boolean
@@ -26,6 +26,42 @@ export interface OAuthCallbackResponse {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isLoginSession(value: unknown): value is AuthBundle['session'] {
+  return (
+    isRecord(value) &&
+    typeof value.sid === 'string' &&
+    value.sid.length > 0
+  )
+}
+
+/**
+ * Return the full login session bundle when the rc.41+ backend answered the
+ * OAuth callback with `{ access_token, session, user }` (via writeLoginResponse),
+ * so the access token can be applied without an extra refresh round trip.
+ */
+export function getOAuthLoginBundle(value: unknown): AuthBundle | null {
+  const response = parseOAuthCallbackResponse(value)
+  if (response?.success !== true || !isRecord(response.data)) return null
+  const data = response.data
+  if (
+    typeof data.access_token === 'string' &&
+    data.access_token.length > 0 &&
+    typeof data.access_expires_at === 'number' &&
+    Number.isFinite(data.access_expires_at) &&
+    isAuthUser(data.user) &&
+    isLoginSession(data.session)
+  ) {
+    return {
+      access_token: data.access_token,
+      token_type: 'Bearer',
+      access_expires_at: data.access_expires_at,
+      user: data.user,
+      session: data.session,
+    }
+  }
+  return null
 }
 
 /**

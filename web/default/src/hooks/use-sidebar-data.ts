@@ -46,6 +46,8 @@ import {
 import { useTranslation } from 'react-i18next'
 import { type SidebarData } from '@/components/layout/types'
 import { useStatus } from '@/hooks/use-status'
+import { useAuthStore } from '@/stores/auth-store'
+import { ROLE } from '@/lib/roles'
 
 /**
  * Root navigation groups for the application sidebar.
@@ -56,9 +58,13 @@ import { useStatus } from '@/hooks/use-status'
 export function useSidebarData(): SidebarData {
   const { t } = useTranslation()
   const { status } = useStatus()
+  const userRole = useAuthStore((s) => s.auth.user?.role)
   const checkinEnabled = status?.checkin_enabled === true
   const lotteryEnabled = status?.lottery_enabled === true
   const welfareEnabled = checkinEnabled || lotteryEnabled
+  // LOCAL-ADAPT: upstream dfd3cd893 — 系统设置仅对 root(SUPER_ADMIN) 可见，
+  // 非 root 管理员不再在侧边栏看到该入口(路由层仍有 beforeLoad 兜底)。
+  const isRoot = userRole === ROLE.SUPER_ADMIN
 
   return {
     navGroups: [
@@ -211,12 +217,16 @@ export function useSidebarData(): SidebarData {
             url: '/subscriptions',
             icon: CreditCard,
           },
-          {
-            title: t('System Settings'),
-            url: '/system-settings/site',
-            activeUrls: ['/system-settings'],
-            icon: Settings,
-          },
+          ...(isRoot
+            ? [
+                {
+                  title: t('System Settings'),
+                  url: '/system-settings/site',
+                  activeUrls: ['/system-settings'],
+                  icon: Settings,
+                },
+              ]
+            : []),
         ],
       },
     ],

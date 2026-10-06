@@ -2,7 +2,9 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -140,6 +142,81 @@ type FetchCustomOAuthDiscoveryRequest struct {
 	IssuerURL    string `json:"issuer_url"`
 }
 
+// LOCAL-ADAPT: upstream 2035a82ae — custom OAuth discovery 拉取与端点校验的
+// SSRF 防护辅助（自 backup 迁入）。
+const maxCustomOAuthDiscoveryBodyBytes = 1 << 20
+
+func isJSONContentType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	mediaType = strings.ToLower(mediaType)
+	return mediaType == "application/json" ||
+		(strings.HasPrefix(mediaType, "application/") && strings.HasSuffix(mediaType, "+json"))
+}
+
+func validateCustomOAuthEndpoint(field, value string, optional bool) error {
+	if optional && strings.TrimSpace(value) == "" {
+		return nil
+	}
+	trimmed := strings.TrimSpace(value)
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return fmt.Errorf("%s 必须是绝对的 http/https URL", field)
+	}
+	if parsed.User != nil {
+		return fmt.Errorf("%s 不能包含 userinfo", field)
+	}
+	if err := service.ValidateSSRFProtectedFetchURL(trimmed); err != nil {
+		return fmt.Errorf("%s 不符合当前网络访问策略", field)
+	}
+	return nil
+}
+
+func validateCustomOAuthEndpoints(authorizationEndpoint, tokenEndpoint, userInfoEndpoint, wellKnown string) error {
+	for _, endpoint := range []struct {
+		field    string
+		value    string
+		optional bool
+	}{
+		{field: "authorization_endpoint", value: authorizationEndpoint},
+		{field: "token_endpoint", value: tokenEndpoint},
+		{field: "user_info_endpoint", value: userInfoEndpoint},
+		{field: "well_known", value: wellKnown, optional: true},
+	} {
+		if err := validateCustomOAuthEndpoint(endpoint.field, endpoint.value, endpoint.optional); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateCustomOAuthEndpointUpdates(req UpdateCustomOAuthProviderRequest) error {
+	for _, endpoint := range []struct {
+		field    string
+		value    string
+		optional bool
+	}{
+		{field: "authorization_endpoint", value: req.AuthorizationEndpoint, optional: true},
+		{field: "token_endpoint", value: req.TokenEndpoint, optional: true},
+		{field: "user_info_endpoint", value: req.UserInfoEndpoint, optional: true},
+		{field: "well_known", value: optionalStringValue(req.WellKnown), optional: true},
+	} {
+		if err := validateCustomOAuthEndpoint(endpoint.field, endpoint.value, endpoint.optional); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func optionalStringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
 // FetchCustomOAuthDiscovery fetches OIDC discovery document via backend (root-only route)
 func FetchCustomOAuthDiscovery(c *gin.Context) {
 	var req FetchCustomOAuthDiscoveryRequest
@@ -162,9 +239,16 @@ func FetchCustomOAuthDiscovery(c *gin.Context) {
 	}
 	targetURL = strings.TrimSpace(targetURL)
 
+	// LOCAL-ADAPT: upstream 2035a82ae — 本地 SSRF 防护：discovery 拉取必须
+	// 满足当前网络访问策略（禁私网/禁危险端口等），并走 SSRF 受护客户端
+	// （重定向逐跳校验）。
 	parsedURL, err := url.Parse(targetURL)
 	if err != nil || parsedURL.Host == "" || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
 		common.ApiErrorMsg(c, "Discovery URL 无效，仅支持 http/https")
+		return
+	}
+	if err := service.ValidateSSRFProtectedFetchURL(targetURL); err != nil {
+		common.ApiErrorMsg(c, "Discovery URL 不符合当前网络访问策略: "+err.Error())
 		return
 	}
 
@@ -178,7 +262,11 @@ func FetchCustomOAuthDiscovery(c *gin.Context) {
 	}
 	httpReq.Header.Set("Accept", "application/json")
 
-	client := &http.Client{Timeout: 20 * time.Second}
+	client := service.GetSSRFProtectedHTTPClient()
+	if client == nil {
+		common.ApiErrorMsg(c, "获取 Discovery 配置失败: HTTP client 未就绪")
+		return
+	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		common.ApiErrorMsg(c, "获取 Discovery 配置失败: "+err.Error())
@@ -196,8 +284,22 @@ func FetchCustomOAuthDiscovery(c *gin.Context) {
 		return
 	}
 
+	if !isJSONContentType(resp.Header.Get("Content-Type")) {
+		common.ApiErrorMsg(c, "Discovery 响应不是 JSON 内容类型")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCustomOAuthDiscoveryBodyBytes+1))
+	if err != nil {
+		common.ApiErrorMsg(c, "读取 Discovery 响应失败: "+err.Error())
+		return
+	}
+	if len(body) > maxCustomOAuthDiscoveryBodyBytes {
+		common.ApiErrorMsg(c, "Discovery 响应过大")
+		return
+	}
+
 	var discovery map[string]any
-	if err = common.DecodeJson(resp.Body, &discovery); err != nil {
+	if err = common.Unmarshal(body, &discovery); err != nil {
 		common.ApiErrorMsg(c, "解析 Discovery 配置失败: "+err.Error())
 		return
 	}
@@ -217,6 +319,16 @@ func CreateCustomOAuthProvider(c *gin.Context) {
 	var req CreateCustomOAuthProviderRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		common.ApiErrorMsg(c, "无效的请求参数: "+err.Error())
+		return
+	}
+	// LOCAL-ADAPT: upstream 2035a82ae — 端点 SSRF 校验（自 backup 迁入）。
+	if err := validateCustomOAuthEndpoints(
+		req.AuthorizationEndpoint,
+		req.TokenEndpoint,
+		req.UserInfoEndpoint,
+		req.WellKnown,
+	); err != nil {
+		common.ApiErrorMsg(c, err.Error())
 		return
 	}
 
@@ -302,6 +414,11 @@ func UpdateCustomOAuthProvider(c *gin.Context) {
 	var req UpdateCustomOAuthProviderRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		common.ApiErrorMsg(c, "无效的请求参数: "+err.Error())
+		return
+	}
+	// LOCAL-ADAPT: upstream 2035a82ae — 端点 SSRF 校验（自 backup 迁入）。
+	if err := validateCustomOAuthEndpointUpdates(req); err != nil {
+		common.ApiErrorMsg(c, err.Error())
 		return
 	}
 

@@ -155,21 +155,28 @@ export function buildCustomOAuthUrl(
 /**
  * Get OAuth state token
  * Includes affiliate code from localStorage if available
+ * rc.41+ backend: POST /api/oauth/state with { provider, intent, aff }.
  */
 export async function getOAuthState(
+  provider: string,
   flow: 'login' | 'bind' = 'bind'
 ): Promise<string | null> {
   try {
-    const params = new URLSearchParams()
     const affCode = localStorage.getItem('aff')
-    if (affCode && affCode.length > 0) {
-      params.set('aff', affCode)
-    }
-    params.set('flow', flow)
-    const path = `/api/oauth/state?${params.toString()}`
-    const res = await api.get(path)
+    const res = await api.post(
+      '/api/oauth/state',
+      {
+        provider,
+        intent: flow,
+        ...(affCode && affCode.length > 0 ? { aff: affCode } : {}),
+      },
+      { skipAuthRefresh: true }
+    )
     if (res.data.success) {
-      return res.data.data
+      if (typeof res.data.data === 'string') return res.data.data
+      if (typeof res.data.data?.flow_token === 'string') {
+        return res.data.data.flow_token
+      }
     }
     return null
   } catch (error) {
@@ -206,7 +213,7 @@ async function startOAuthBinding(
   }
 
   try {
-    const state = await getOAuthState()
+    const state = await getOAuthState(provider)
     if (!state || popup.closed) {
       throw new Error(i18next.t('OAuth start failed'))
     }

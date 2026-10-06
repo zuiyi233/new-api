@@ -35,6 +35,7 @@ import {
   resolveOAuthCallbackMode,
 } from '@/features/auth/lib/oauth-callback-mode'
 import {
+  getOAuthLoginBundle,
   getOAuthLoginUser,
   getOAuthRedirectPath,
   isOAuthBindResponse,
@@ -191,8 +192,9 @@ function OAuthCallback() {
         const res = await api.get(`/api/oauth/${provider}`, config)
         const response = parseOAuthCallbackResponse(res?.data)
         const redirectPath = getOAuthRedirectPath(response)
+        const loginUser = getOAuthLoginUser(response)
         if (response?.success === true) {
-          const loginUser = getOAuthLoginUser(response)
+          const loginBundle = getOAuthLoginBundle(response)
           if (isOAuthBindResponse(response)) {
             toast.success(i18next.t('Binding successful!'))
             notifyBindingResult('success')
@@ -202,6 +204,23 @@ function OAuthCallback() {
             } else {
               window.location.replace('/profile/')
             }
+            return
+          }
+          // rc.41+ login responses carry the full session bundle; apply it
+          // directly so the access token is available immediately.
+          if (loginBundle) {
+            useAuthStore.getState().auth.setBundle(loginBundle)
+            try {
+              if (typeof window !== 'undefined' && loginBundle.user.id != null) {
+                window.localStorage.setItem(
+                  'uid',
+                  String(loginBundle.user.id)
+                )
+              }
+            } catch (_error) {
+              void _error
+            }
+            redirectAfterLogin(getOAuthRedirectPath(response))
             return
           }
           // Otherwise it's a login, use payload user if available

@@ -42,21 +42,19 @@ import {
   InputOTPSlot,
   InputOTPSeparator,
 } from '@/components/ui/input-otp'
-import { login2fa } from '@/features/auth/api'
+import { verifyLogin } from '@/features/auth/api'
 import {
   otpFormSchema,
   OTP_LENGTH,
   BACKUP_CODE_LENGTH,
 } from '@/features/auth/constants'
 import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
-import { saveUserId } from '@/features/auth/lib/storage'
 import {
   isValidOTP,
   isValidBackupCode,
   formatBackupCode,
   cleanBackupCode,
 } from '@/features/auth/lib/validation'
-import type { User } from '@/features/users/types'
 
 type OtpFormProps = React.HTMLAttributes<HTMLFormElement>
 
@@ -66,7 +64,7 @@ export function OtpForm({ className, ...props }: OtpFormProps) {
   const [useBackupCode, setUseBackupCode] = useState(false)
 
   const { auth } = useAuthStore()
-  const { redirectToLogin } = useAuthRedirect()
+  const { handleLoginSuccess, redirectToLogin } = useAuthRedirect()
 
   const form = useForm<z.infer<typeof otpFormSchema>>({
     resolver: zodResolver(otpFormSchema),
@@ -91,31 +89,34 @@ export function OtpForm({ className, ...props }: OtpFormProps) {
 
     setIsLoading(true)
     try {
+      const pending = auth.pendingLoginVerification
+      if (!pending?.challenge?.flow_token) {
+        toast.error(t('Session expired?'))
+        redirectToLogin()
+        return
+      }
+      const challenge = pending.challenge
+
       // Remove all hyphens from backup code before sending to backend
       const code = useBackupCode ? cleanBackupCode(data.otp) : data.otp
-      const res = await login2fa({ code })
+      const res = await verifyLogin(challenge.flow_token, code)
 
       if (!res.success) {
         toast.error(res.message || t('Invalid code'))
         return
       }
 
-      // Handle user data from 2FA login response
-      const userData = res.data
-      if (!userData) {
+      // rc.41+ backend returns the full session bundle
+      // ({ access_token, session, user }) from login/verify.
+      const bundle = res.data
+      if (!bundle) {
         throw new Error('No user data received from login')
       }
 
-      // Update auth store
-      auth.setUser(userData as User)
-
-      // Store user ID in localStorage for compatibility
-      if (userData.id) {
-        saveUserId(userData.id)
-      }
-
       toast.success(t('Signed in'))
-      redirectToLogin() // This will redirect to dashboard via the redirect logic
+      // The verify response carries the complete bundle; apply it and navigate
+      // to the requested page (falls back to the dashboard).
+      await handleLoginSuccess(bundle, pending.redirectTo)
     } catch (error) {
       // eslint-disable-next-line no-console
       console.error('2FA verification error:', error)

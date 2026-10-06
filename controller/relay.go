@@ -22,6 +22,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -156,6 +157,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.LastError = nil
 
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+		releaseCurrentEgress(c) // 防御：上一轮未释放的出口租约在此回收
 		relayInfo.StreamStatus = nil
 		relayInfo.PerformanceBusinessRejection = false
 		relayInfo.PerformanceOutputTokens = 0
@@ -169,6 +171,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		service.AppendUsedChannel(c, channel.Id)
 		if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
 			newAPIError = billingErr
+			releaseCurrentEgress(c)
 			break
 		}
 
@@ -180,6 +183,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			} else {
 				newAPIError = types.NewErrorWithStatusCode(bodyErr, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 			}
+			releaseCurrentEgress(c)
 			break
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
@@ -194,6 +198,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		default:
 			newAPIError = relayHandler(c, relayInfo)
 		}
+		recordCurrentEgressResult(c, newAPIError)
+		releaseCurrentEgress(c)
 
 		if newAPIError == nil {
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
@@ -290,7 +296,76 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	if newAPIError != nil {
 		return nil, newAPIError
 	}
+	if newAPIError = resolveEgressForSelectedChannel(c); newAPIError != nil {
+		return nil, newAPIError
+	}
 	return channel, nil
+}
+
+// egressResolutionContextKey 保存当前转发尝试已解析的本地 Egress 出口节点
+// （3C-2 遗留接入：转发前解析出口，尝试结束后记录结果并释放并发配额）。
+const egressResolutionContextKey = "local_egress_resolution"
+
+// resolveEgressForSelectedChannel 在渠道上下文就绪后解析出口节点（转发前），
+// 并把解析结果写回 ContextKeyChannelSetting 的 Proxy，供本次尝试的
+// InitChannelMeta 构建实际出口。默认/未配置 egress 时透传原代理，不报错。
+func resolveEgressForSelectedChannel(c *gin.Context) *types.NewAPIError {
+	setting, ok := common.GetContextKeyType[dto.ChannelSettings](c, constant.ContextKeyChannelSetting)
+	if !ok {
+		return nil
+	}
+	resolution, err := service.ResolveChannelEgressWithContext(c, setting)
+	if err != nil {
+		return types.NewError(err, types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
+	}
+	common.SetContextKey(c, constant.ContextKeyChannelSetting, service.ApplyResolvedEgressToSetting(setting, resolution))
+	c.Set(egressResolutionContextKey, resolution)
+	return nil
+}
+
+func releaseCurrentEgress(c *gin.Context) {
+	value, exists := c.Get(egressResolutionContextKey)
+	if !exists {
+		return
+	}
+	resolution, ok := value.(*service.EgressResolution)
+	if !ok || resolution == nil {
+		return
+	}
+	service.ReleaseResolvedEgress(resolution)
+	c.Set(egressResolutionContextKey, (*service.EgressResolution)(nil))
+}
+
+func recordCurrentEgressResult(c *gin.Context, err *types.NewAPIError) {
+	value, exists := c.Get(egressResolutionContextKey)
+	if !exists {
+		return
+	}
+	resolution, ok := value.(*service.EgressResolution)
+	if !ok || resolution == nil || resolution.EgressID == "" {
+		return
+	}
+	if err == nil {
+		service.RecordEgressSuccess(resolution)
+	} else {
+		service.RecordEgressFailure(resolution)
+	}
+}
+
+func recordTaskEgressResult(c *gin.Context, taskErr *taskdto.TaskError) {
+	value, exists := c.Get(egressResolutionContextKey)
+	if !exists {
+		return
+	}
+	resolution, ok := value.(*service.EgressResolution)
+	if !ok || resolution == nil || resolution.EgressID == "" {
+		return
+	}
+	if taskErr == nil {
+		service.RecordEgressSuccess(resolution)
+	} else {
+		service.RecordEgressFailure(resolution)
+	}
 }
 
 func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) {
@@ -503,6 +578,7 @@ func executeTaskSubmissionWith(
 
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
 		stage = "select_channel"
+		releaseCurrentEgress(c) // 防御：上一轮未释放的出口租约在此回收
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("before_attempt", retryParam.GetRetry()+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
@@ -516,6 +592,10 @@ func executeTaskSubmissionWith(
 			if retryParam.GetRetry() > 0 {
 				if setupErr := middleware.SetupContextForSelectedChannel(c, channel, relayInfo.OriginModelName); setupErr != nil {
 					taskErr = service.TaskErrorWrapperLocal(setupErr.Err, "setup_locked_channel_failed", http.StatusInternalServerError)
+					break
+				}
+				if egressErr := resolveEgressForSelectedChannel(c); egressErr != nil {
+					taskErr = service.TaskErrorWrapperLocal(egressErr.Err, "setup_locked_channel_failed", http.StatusInternalServerError)
 					break
 				}
 			}
@@ -539,12 +619,15 @@ func executeTaskSubmissionWith(
 			} else {
 				taskErr = service.TaskErrorWrapperLocal(bodyErr, "read_request_body_failed", http.StatusBadRequest)
 			}
+			releaseCurrentEgress(c)
 			break
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
 
 		stage = "submit"
 		result, taskErr = submit(c, relayInfo)
+		recordTaskEgressResult(c, taskErr)
+		releaseCurrentEgress(c)
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("after_submit", retryParam.GetRetry()+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)

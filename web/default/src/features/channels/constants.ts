@@ -21,7 +21,7 @@ For commercial licensing, please contact support@quantumnous.com
 // All label/name values are i18n keys; use t(value) when displaying.
 // ============================================================================
 
-export const CHANNEL_TYPE_NEW_API = 59
+export const CHANNEL_TYPE_NEW_API = 60
 
 export const CHANNEL_TYPES = {
   0: 'Unknown',
@@ -79,13 +79,13 @@ export const CHANNEL_TYPES = {
   56: 'Replicate',
   57: 'ChatGPT Subscription (Codex)',
   58: 'Advanced Custom',
-  59: 'New API',
-  60: 'Sub2API',
+  59: 'Sub2API',
+  60: 'New API',
 } as const
 
 const CHANNEL_TYPE_DISPLAY_ORDER: number[] = [
-  1, 14, 33, 24, 43, 3, 41, 48, 59, 58, 42, 34, 20, 4, 40, 27, 25, 17, 26, 15,
-  46, 23, 18, 45, 31, 35, 49, 19, 47, 37, 38, 39, 11, 8, 57, 60, 22, 21, 44, 2,
+  1, 14, 33, 24, 43, 3, 41, 48, 59, 60, 58, 42, 34, 20, 4, 40, 27, 25, 17, 26,
+  15, 46, 23, 18, 45, 31, 35, 49, 19, 47, 37, 38, 39, 11, 8, 57, 22, 21, 44, 2,
   5, 36, 50, 51, 52, 53, 54, 55, 56,
 ]
 

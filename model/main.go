@@ -462,6 +462,11 @@ func migrateDB() error {
 		&SubscriptionPreConsumeRecord{},
 		&CustomOAuthProvider{},
 		&UserOAuthBinding{},
+		// LOCAL-ONLY: oidc 本地 OIDC Provider 数据表（授权码/令牌/客户端/签名密钥）。
+		&OIDCClient{},
+		&OIDCAuthorizationCode{},
+		&OIDCToken{},
+		&OIDCSigningKey{},
 		// LOCAL-ONLY: egress 本地出口节点表 (3C-2)。
 		&EgressNode{},
 		&PerfMetric{},

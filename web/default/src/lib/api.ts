@@ -19,13 +19,15 @@ For commercial licensing, please contact support@quantumnous.com
 import axios, { type AxiosRequestConfig } from 'axios'
 import { t } from 'i18next'
 import { toast } from 'sonner'
-import { useAuthStore } from '@/stores/auth-store'
+import { useAuthStore, type AuthBundle } from '@/stores/auth-store'
 
 declare module 'axios' {
   export interface AxiosRequestConfig {
     skipBusinessError?: boolean
     skipErrorHandler?: boolean
     disableDuplicate?: boolean
+    skipAuthRefresh?: boolean
+    authRetry?: boolean
   }
 }
 
@@ -46,6 +48,93 @@ export const api = axios.create({
     'Cache-Control': 'no-store', // Prevent caching
   },
 })
+
+// ============================================================================
+// Session Refresh
+// ============================================================================
+
+// Shared in-flight refresh so concurrent 401s only trigger one refresh request.
+let refreshPromise: Promise<'authenticated' | 'anonymous' | 'transient_error'> | null =
+  null
+
+function isAuthBundle(value: unknown): value is AuthBundle {
+  if (!value || typeof value !== 'object') return false
+  const bundle = value as Partial<AuthBundle>
+  return (
+    typeof bundle.access_token === 'string' &&
+    bundle.access_token.length > 0 &&
+    typeof bundle.access_expires_at === 'number' &&
+    Number.isFinite(bundle.access_expires_at) &&
+    bundle.access_expires_at > 0 &&
+    !!bundle.session &&
+    typeof bundle.session.sid === 'string' &&
+    bundle.session.sid.length > 0 &&
+    !!bundle.user &&
+    typeof bundle.user.id === 'number' &&
+    typeof bundle.user.username === 'string'
+  )
+}
+
+/**
+ * Refresh the dashboard session using the httpOnly refresh cookie
+ * (`POST /api/user/auth/refresh`) and store the new access token bundle.
+ *
+ * The new backend (rc.41+) authenticates dashboard requests via
+ * `Authorization: Bearer <access_token>`; the refresh cookie alone is not
+ * accepted by `UserAuth()`, so every authenticated request depends on this
+ * refresh succeeding when the in-memory access token is missing or expired.
+ */
+export async function refreshAuthentication(): Promise<
+  'authenticated' | 'anonymous' | 'transient_error'
+> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      const auth = useAuthStore.getState().auth
+      try {
+        const res = await api.post(
+          '/api/user/auth/refresh',
+          undefined,
+          {
+            headers: auth.session?.sid
+              ? { 'X-Auth-Session': auth.session.sid }
+              : undefined,
+            skipAuthRefresh: true,
+            skipErrorHandler: true,
+          }
+        )
+        if (res.data?.success && isAuthBundle(res.data.data)) {
+          useAuthStore.getState().auth.setBundle(res.data.data)
+          return 'authenticated'
+        }
+        if (res.status === 401) {
+          useAuthStore.getState().auth.reset()
+          return 'anonymous'
+        }
+        return 'transient_error'
+      } catch (error) {
+        const status = (error as { response?: { status?: number } })?.response
+          ?.status
+        if (status === 401) {
+          useAuthStore.getState().auth.reset()
+          return 'anonymous'
+        }
+        return 'transient_error'
+      } finally {
+        refreshPromise = null
+      }
+    })()
+  }
+  return refreshPromise
+}
+
+function redirectToSignIn(): void {
+  if (
+    typeof window !== 'undefined' &&
+    window.location.pathname !== '/sign-in'
+  ) {
+    window.location.replace('/sign-in')
+  }
+}
 
 // ============================================================================
 // Request Deduplication
@@ -96,18 +185,53 @@ api.interceptors.response.use(
     }
     return response
   },
-  (error) => {
+  async (error) => {
+    const config = error?.config as ApiRequestConfig | undefined
     const skip = error?.config?.skipErrorHandler
     const status = error?.response?.status
 
     if (status === 401) {
-      try {
-        useAuthStore.getState().auth.reset()
-      } catch {
-        /* empty */
-      }
-
-      if (!skip) {
+      if (config && !config.skipAuthRefresh && !config.authRetry) {
+        // Try to refresh the session once, then replay the failed request.
+        config.authRetry = true
+        const outcome = await refreshAuthentication()
+        if (outcome === 'authenticated') {
+          const accessToken = useAuthStore.getState().auth.accessToken
+          if (accessToken) {
+            config.headers = {
+              ...config.headers,
+              Authorization: `Bearer ${accessToken}`,
+            }
+          }
+          return api.request(config)
+        }
+        if (outcome === 'anonymous' || outcome === 'transient_error') {
+          try {
+            useAuthStore.getState().auth.reset()
+          } catch {
+            /* empty */
+          }
+          if (!skip) {
+            toast.error(t('Session expired!'))
+          }
+          redirectToSignIn()
+        }
+      } else if (config?.authRetry) {
+        try {
+          useAuthStore.getState().auth.reset()
+        } catch {
+          /* empty */
+        }
+        if (!skip) {
+          toast.error(t('Session expired!'))
+        }
+        redirectToSignIn()
+      } else if (!skip) {
+        try {
+          useAuthStore.getState().auth.reset()
+        } catch {
+          /* empty */
+        }
         toast.error(t('Session expired!'))
       }
     } else if (!skip) {
@@ -186,8 +310,15 @@ export function getCommonHeaders(): Record<string, string> {
 // Request Interceptor
 // ============================================================================
 
-// Attach user ID header for all requests
+// Attach the dashboard session access token for rc.41+ UserAuth()-protected
+// routes. The backend requires `Authorization: Bearer <access_token>`; the
+// legacy `New-Api-User` header is kept for backward-compatible endpoints.
 api.interceptors.request.use((config) => {
+  const accessToken = useAuthStore.getState().auth.accessToken
+  if (accessToken) {
+    ;(config.headers as Record<string, string>)['Authorization'] =
+      `Bearer ${accessToken}`
+  }
   const uid = getUserId()
   if (uid) {
     // Custom header for user identification

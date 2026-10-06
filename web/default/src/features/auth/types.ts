@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { User } from '@/features/users/types'
+import type { AuthBundle } from '@/stores/auth-store'
 
 // ============================================================================
 // API Payloads
@@ -62,19 +62,31 @@ export interface BindEmailPayload {
 // API Responses
 // ============================================================================
 
+/**
+ * Login challenge returned when a successful password/passkey login still
+ * requires step-up verification (2FA or Passkey). Mirrors the backend
+ * `service.LoginChallenge` DTO.
+ */
+export interface LoginChallenge {
+  require_verification: boolean
+  flow_token: string
+  expires_at: number
+  methods: { method: '2fa' | 'passkey'; available: boolean }[]
+}
+
 export interface LoginResponse {
   success: boolean
   message: string
-  data?: {
-    require_2fa?: boolean
-    id?: number
-  }
+  data?:
+    | LoginChallenge
+    | AuthBundle
+    | { require_2fa?: boolean; id?: number }
 }
 
 export interface Login2FAResponse {
   success: boolean
   message: string
-  data?: User
+  data?: AuthBundle
 }
 
 export interface ApiResponse {

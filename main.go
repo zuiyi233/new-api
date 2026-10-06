@@ -141,6 +141,15 @@ func main() {
 	// all currently alive nodes in multi-instance deployments.
 	service.StartSystemInstanceReporter()
 
+	// LOCAL-ONLY: OIDC Provider 数据清理任务（授权码 / OAuth token 过期清理）。
+	if common.GetEnvOrDefaultBool("OIDC_PROVIDER_ENABLED", true) {
+		cleanupIntervalSeconds := common.GetEnvOrDefault("OIDC_PROVIDER_CLEANUP_INTERVAL_SECONDS", 600)
+		if cleanupIntervalSeconds <= 0 {
+			cleanupIntervalSeconds = 600
+		}
+		go model.StartOIDCProviderCleanupTicker(time.Duration(cleanupIntervalSeconds)*time.Second, nil)
+	}
+
 	// Wire task polling adaptor factory (breaks service -> relay import cycle).
 	// Must run before the system task runner starts: the async_task_poll handler
 	// calls service.RunTaskPollingOnce, which needs this factory set.

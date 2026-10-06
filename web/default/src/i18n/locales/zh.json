@@ -6143,7 +6143,17 @@
     "master": "主节点",
     "worker": "工作节点",
     "online": "在线",
-    "stale": "失联"
+    "stale": "失联",
+    "{{percent}}% OFF": "优惠 {{percent}}%",
+    "Inviter ID: {{id}}": "邀请人 ID：{{id}}",
+    "Minimum {{amount}}": "最低 {{amount}}",
+    "Pay {{amount}}": "支付 {{amount}}",
+    "Pay {{amount}} <savings>• Save {{saved}}</savings>": "支付 {{amount}} <savings>• 节省 {{saved}}</savings>",
+    "Prices shown per {{unit}} tokens": "价格按每 {{unit}} Token 显示",
+    "Step {{current}} of {{total}}: {{label}}": "第 {{current}} 步，共 {{total}} 步：{{label}}",
+    "This will delete all <strong>used</strong>, <strong>disabled</strong>, and <strong>expired</strong> redemption codes.": "这将删除所有<strong>已使用</strong>、<strong>已禁用</strong>和<strong>已过期</strong>的兑换码。",
+    "Tokens_usage": "Token",
+    "Type <username/> to confirm": "输入 <username/> 以确认"
   },
   "Clean historical egress nodes?": "清理历史出口节点？",
   "Clean historical nodes": "清理历史节点",

@@ -26,6 +26,7 @@ export type UserPermissions = {
 }
 
 export interface AuthUser {
+  has_password?: boolean
   id: number
   username: string
   display_name?: string
@@ -52,11 +53,52 @@ export interface AuthUser {
   permissions?: UserPermissions
 }
 
+export interface LoginSession {
+  sid: string
+  current: boolean
+  login_method: string
+  ip: string
+  user_agent: string
+  created_at: number
+  last_active_at: number
+  expires_at: number
+}
+
+export interface AuthBundle {
+  access_token: string
+  token_type: string
+  access_expires_at: number
+  user: AuthUser
+  session: LoginSession
+}
+
+export type AuthBootstrapState = 'idle' | 'checking' | 'complete'
+
+export interface PendingLoginVerification {
+  challenge: {
+    require_verification: boolean
+    flow_token: string
+    expires_at: number
+    methods: { method: '2fa' | 'passkey'; available: boolean }[]
+  }
+  redirectTo?: string
+}
+
 interface AuthState {
   auth: {
     user: AuthUser | null
+    accessToken: string | null
+    accessExpiresAt: number | null
+    session: LoginSession | null
+    pendingLoginVerification: PendingLoginVerification | null
+    bootstrapState: AuthBootstrapState
+    setBundle: (bundle: AuthBundle) => void
     setUser: (user: AuthUser | null) => void
-    reset: () => void
+    setPendingLoginVerification: (
+      pending: PendingLoginVerification | null
+    ) => void
+    setBootstrapState: (bootstrapState: AuthBootstrapState) => void
+    reset: (bootstrapState?: AuthBootstrapState) => void
   }
 }
 
@@ -80,6 +122,24 @@ export const useAuthStore = create<AuthState>()((set) => {
   return {
     auth: {
       user: initUser,
+      accessToken: null,
+      accessExpiresAt: null,
+      session: null,
+      pendingLoginVerification: null,
+      bootstrapState: 'idle',
+      setBundle: (bundle) =>
+        set((state) => ({
+          ...state,
+          auth: {
+            ...state.auth,
+            user: bundle.user,
+            accessToken: bundle.access_token,
+            accessExpiresAt: bundle.access_expires_at,
+            session: bundle.session,
+            pendingLoginVerification: null,
+            bootstrapState: 'complete',
+          },
+        })),
       setUser: (user) =>
         set((state) => {
           // Persist user to localStorage
@@ -94,9 +154,29 @@ export const useAuthStore = create<AuthState>()((set) => {
               window.localStorage.removeItem('uid')
             }
           }
-          return { ...state, auth: { ...state.auth, user } }
+          return {
+            ...state,
+            auth: {
+              ...state.auth,
+              user,
+              pendingLoginVerification:
+                state.auth.user?.id === user?.id
+                  ? state.auth.pendingLoginVerification
+                  : null,
+            },
+          }
         }),
-      reset: () =>
+      setPendingLoginVerification: (pendingLoginVerification) =>
+        set((state) => ({
+          ...state,
+          auth: { ...state.auth, pendingLoginVerification },
+        })),
+      setBootstrapState: (bootstrapState) =>
+        set((state) => ({
+          ...state,
+          auth: { ...state.auth, bootstrapState },
+        })),
+      reset: (bootstrapState = 'complete') =>
         set((state) => {
           if (typeof window !== 'undefined') {
             window.localStorage.removeItem('user')
@@ -104,7 +184,15 @@ export const useAuthStore = create<AuthState>()((set) => {
           }
           return {
             ...state,
-            auth: { ...state.auth, user: null },
+            auth: {
+              ...state.auth,
+              user: null,
+              accessToken: null,
+              accessExpiresAt: null,
+              session: null,
+              pendingLoginVerification: null,
+              bootstrapState,
+            },
           }
         }),
     },

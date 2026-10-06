@@ -17,12 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useState, useRef, useEffect } from 'react'
-import type { AxiosRequestConfig } from 'axios'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
-import { api } from '@/lib/api'
-import { getOAuthState } from '../api'
+import { logout, getOAuthState } from '../api'
 import {
   buildGitHubOAuthUrl,
   buildDiscordOAuthUrl,
@@ -31,10 +29,6 @@ import {
   buildCustomOAuthUrl,
 } from '../lib/oauth'
 import type { SystemStatus, CustomOAuthProviderInfo } from '../types'
-
-type LogoutRequestConfig = AxiosRequestConfig & {
-  skipErrorHandler?: boolean
-}
 
 /**
  * Hook for managing OAuth login
@@ -67,10 +61,8 @@ export function useOAuthLogin(
       // ignore store reset errors
     }
     try {
-      const response = await api.get('/api/user/logout', {
-        skipErrorHandler: true,
-      } as LogoutRequestConfig)
-      return response.data?.success === true
+      const response = await logout()
+      return response?.success === true
     } catch (_error) {
       return false
     }
@@ -100,7 +92,7 @@ export function useOAuthLogin(
       if (!(await resetSession())) {
         throw new Error(t('Failed to initialize OAuth'))
       }
-      const state = await getOAuthState(redirectTo)
+      const state = await getOAuthState('github', redirectTo)
       if (!state) {
         toast.error(t('Failed to initialize OAuth'))
         if (githubTimeoutRef.current) {
@@ -134,7 +126,7 @@ export function useOAuthLogin(
         toast.error(t('Failed to initialize OAuth'))
         return
       }
-      const state = await getOAuthState(redirectTo)
+      const state = await getOAuthState('discord', redirectTo)
       if (!state) {
         toast.error(t('Failed to initialize OAuth'))
         return
@@ -158,7 +150,7 @@ export function useOAuthLogin(
         toast.error(t('Failed to initialize OAuth'))
         return
       }
-      const state = await getOAuthState(redirectTo)
+      const state = await getOAuthState('oidc', redirectTo)
       if (!state) {
         toast.error(t('Failed to initialize OAuth'))
         return
@@ -186,7 +178,7 @@ export function useOAuthLogin(
         toast.error(t('Failed to initialize OAuth'))
         return
       }
-      const state = await getOAuthState(redirectTo)
+      const state = await getOAuthState('linuxdo', redirectTo)
       if (!state) {
         toast.error(t('Failed to initialize OAuth'))
         return
@@ -210,7 +202,7 @@ export function useOAuthLogin(
         toast.error(t('Failed to initialize OAuth'))
         return
       }
-      const state = await getOAuthState(redirectTo)
+      const state = await getOAuthState(provider.slug, redirectTo)
       if (!state) {
         toast.error(t('Failed to initialize OAuth'))
         return
