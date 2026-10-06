@@ -39,7 +39,13 @@ type taskSubmissionTestBilling struct {
 }
 
 func (b *taskSubmissionTestBilling) Settle(int) error {
-	*b.events = append(*b.events, "settle")
+	// LOCAL-ADAPT: 生产 settleBillingWithRetry(service/billing.go
+	// billingSettlementAttempts=3)对结算失败最多重试 3 次,连续重试会多次回调
+	// Settle。事件序列表达的是生命周期阶段顺序而非尝试次数,因此同一结算阶段
+	// 连续重复调用只记录一次 "settle"。
+	if len(*b.events) == 0 || (*b.events)[len(*b.events)-1] != "settle" {
+		*b.events = append(*b.events, "settle")
+	}
 	if b.onSettle != nil {
 		b.onSettle()
 	}

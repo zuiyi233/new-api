@@ -250,9 +250,15 @@ func TestResponsesWSRequestRunnerSharesRedisSuccessLimitWithHTTP(t *testing.T) {
 	_, token := setupResponsesWSRequestTest(t)
 	redisServer := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
-	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	// LOCAL-ADAPT: 保存并恢复共享 common.RedisEnabled/common.RDB,避免本测试结束后
+	// 残留 RedisEnabled=true + 已关闭客户端,污染后续测试(redis: client is closed)。
+	savedRedisEnabled, savedRDB := common.RedisEnabled, common.RDB
 	common.RedisEnabled = true
 	common.RDB = client
+	t.Cleanup(func() {
+		_ = client.Close()
+		common.RedisEnabled, common.RDB = savedRedisEnabled, savedRDB
+	})
 	setting.ModelRequestRateLimitEnabled = true
 	setting.ModelRequestRateLimitDurationMinutes = 1
 	setting.ModelRequestRateLimitCount = 0
@@ -353,7 +359,15 @@ func newResponsesWSBillingTest(t *testing.T, expression string, handle func(*web
 		"group_ratio_setting.group_ratio": `{"default":1}`,
 		"perf_metrics_setting.enabled":    "true",
 	}))
-	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.Ability{}))
+	// LOCAL-ADAPT: 本地 durable 计费需要结算/退款/收据表(上游结算不落库),
+	// 与 service 包 TestMain 的迁移集对齐,否则 WS 结算链 sqlite 报错。
+	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.Ability{},
+		&model.User{}, &model.Token{}, &model.Option{},
+		&model.WalletRefundRecord{}, &model.AffiliateRebateConsumeReceipt{},
+		&model.AffiliateRebatePendingTopup{}, &model.AffiliateRebateLedger{},
+		&model.RelayBillingSettlement{}, &model.RelayBillingReservationExtension{},
+		&model.WalletQuotaAdjustmentReceipt{}, &model.UserSubscription{},
+		&model.SubscriptionPreConsumeRecord{}, &model.SubscriptionPlan{}))
 	require.NoError(t, model.LOG_DB.AutoMigrate(&model.Log{}))
 	require.NoError(t, model.DB.Model(user).Updates(map[string]any{"quota": 100000, "setting": `{"billing_preference":"wallet_only"}`}).Error)
 	require.NoError(t, model.DB.Model(token).Update("remain_quota", 3000).Error)
@@ -361,8 +375,14 @@ func newResponsesWSBillingTest(t *testing.T, expression string, handle func(*web
 	fixture := &responsesWSBillingTest{user: user, token: token, done: make(chan struct{}), upstreamDone: make(chan struct{}), httpDone: make(chan struct{}, 1)}
 	redisServer := miniredis.RunT(t)
 	redisClient := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
+	// LOCAL-ADAPT: 保存并恢复共享 common.RedisEnabled/common.RDB,避免本测试结束后
+	// 残留 RedisEnabled=true + 已关闭客户端,污染后续测试(redis: client is closed)。
+	savedRedisEnabled, savedRDB := common.RedisEnabled, common.RDB
 	common.RDB, common.RedisEnabled = redisClient, true
-	t.Cleanup(func() { require.NoError(t, redisClient.Close()) })
+	t.Cleanup(func() {
+		_ = redisClient.Close()
+		common.RedisEnabled, common.RDB = savedRedisEnabled, savedRDB
+	})
 	var upstreamClosed sync.Once
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !websocket.IsWebSocketUpgrade(r) {
@@ -509,6 +529,10 @@ func readResponsesWSTestEvent(t *testing.T, client *websocket.Conn) map[string]a
 
 func assertResponsesWSAccounting(t *testing.T, fixture *responsesWSBillingTest, expectedQuotas []int) {
 	t.Helper()
+	// LOCAL-ADAPT: 消费日志由全局异步 logWriteQueue 的 worker 落库(LOG_DB 每个
+	// 测试独立),closeAndWait 只保证网关 handler 与结算完成,不保证日志 worker
+	// 已排空。断言前等待队列排空,消除与异步写日志的竞态。
+	require.True(t, model.WaitLogWritesForTest(3*time.Second))
 	var logs []model.Log
 	require.NoError(t, model.LOG_DB.Where("type = ?", model.LogTypeConsume).Order("id").Find(&logs).Error)
 	require.Len(t, logs, len(expectedQuotas))

@@ -359,6 +359,10 @@ func TestTelegramOAuthBindingRejectsChangedAccountsAndDuplicateOwnership(t *test
 
 func TestTelegramOAuthConfigurationAndLegacyEndpoints(t *testing.T) {
 	fixture := setupTelegramOAuthTest(t)
+	// LOCAL-ADAPT: 测试进程不会执行 main.go 的启动播种,common.OptionMap 在单测里
+	// 默认是空/nil;UpdateOptionsBulk 的已知 key 白名单依赖 OptionMap 已播种(含
+	// TelegramBotToken/TelegramOAuthEnabled),这里显式 InitOptionMap 恢复启动语义。
+	model.InitOptionMap()
 	previousBotToken := common.TelegramBotToken
 	t.Cleanup(func() { common.TelegramBotToken = previousBotToken })
 	require.NoError(t, model.UpdateOptionsBulk(map[string]string{

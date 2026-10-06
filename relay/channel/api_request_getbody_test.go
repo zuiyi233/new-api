@@ -333,6 +333,26 @@ func writeH2TestResponse(framer *http2.Framer, streamID uint32) error {
 	return framer.WriteData(streamID, true, []byte(`{}`))
 }
 
+// closeH2Gracefully lets the peer consume the frames this side wrote before the
+// socket closes. An immediate Close on Windows can surface as a TCP RST that
+// replaces the h2-level retry semantics under test (wsarecv "aborted"/"forcibly
+// closed"), making the raw-server tests flaky. Half-close the write side and
+// drain the read side (bounded by a short deadline) so the FIN reaches the peer
+// cleanly and the peer's own close is what tears the socket down.
+func closeH2Gracefully(conn net.Conn) {
+	if tcp, ok := conn.(*net.TCPConn); ok {
+		_ = tcp.CloseWrite()
+	}
+	buf := make([]byte, 64)
+	for {
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if _, err := conn.Read(buf); err != nil {
+			break
+		}
+	}
+	_ = conn.Close()
+}
+
 func awaitH2ServerResult(t *testing.T, resultCh <-chan h2ServerResult) h2ServerResult {
 	t.Helper()
 	select {
@@ -379,6 +399,7 @@ func runResetOnFirstStreamServer(ln net.Listener, expectRetry bool) <-chan h2Ser
 					return
 				}
 				if !expectRetry {
+					closeH2Gracefully(conn)
 					break attempts
 				}
 				continue
@@ -387,6 +408,7 @@ func runResetOnFirstStreamServer(ln net.Listener, expectRetry bool) <-chan h2Ser
 			if err := writeH2TestResponse(framer, streamID); err != nil {
 				res.err = err
 			}
+			closeH2Gracefully(conn)
 			return
 		}
 	}()
@@ -398,6 +420,13 @@ func runGoAwayAfterFirstRequestServer(ln net.Listener) <-chan h2ServerResult {
 	go func() {
 		res := h2ServerResult{}
 		defer func() { resCh <- res }()
+
+		var firstConn net.Conn
+		defer func() {
+			if firstConn != nil {
+				firstConn.Close()
+			}
+		}()
 
 		for attempt := range 2 {
 			conn, framer, err := acceptH2TestConnection(ln)
@@ -416,16 +445,25 @@ func runGoAwayAfterFirstRequestServer(ln net.Listener) <-chan h2ServerResult {
 
 			if attempt == 0 {
 				err = framer.WriteGoAway(0, http2.ErrCodeNo, nil)
-				conn.Close()
 				if err != nil {
+					conn.Close()
 					res.err = err
 					return
 				}
+				// LOCAL-ADAPT 去 flake: 立即 Close 会让 Windows 在客户端处理
+				// GOAWAY 前以 TCP RST 中断在途流,go-h2 传输层因此放弃重试。
+				// 保持连接打开,让客户端按 RFC 9113 感知 GOAWAY 后自行在新连接
+				// 上重试;首个连接随后由客户端关闭,服务端在此统一收尾。
+				firstConn = conn
 				continue
 			}
 
 			err = writeH2TestResponse(framer, streamID)
-			conn.Close()
+			closeH2Gracefully(conn)
+			if firstConn != nil {
+				firstConn.Close()
+				firstConn = nil
+			}
 			if err != nil {
 				res.err = err
 			}

@@ -55,6 +55,16 @@ func setupTopUpControllerTestDB(t *testing.T) *gorm.DB {
 func TestTopUpRedeemFailureReturnsGenericMessage(t *testing.T) {
 	setupTopUpControllerTestDB(t)
 	confirmPaymentComplianceForTest(t)
+	// LOCAL-ADAPT: 单测进程内 i18n.Init()(sync.Once)一旦被其他测试触发,
+	// common.TranslateMessage 会被永久替换为 i18n.T,响应里的错误 message 由
+	// key("redeem.failed")变为已翻译文案。本测试断言 handler 始终回退到统一的
+	// i18n key,因此把翻译函数在同一测试内隔离为返回 key 的桩并保存/恢复原值,
+	// 避免依赖测试间的 i18n 全局状态时序。
+	previousTranslateMessage := common.TranslateMessage
+	common.TranslateMessage = func(_ *gin.Context, key string, _ ...map[string]any) string {
+		return key
+	}
+	t.Cleanup(func() { common.TranslateMessage = previousTranslateMessage })
 
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)

@@ -236,6 +236,13 @@ func DeleteRedemptionBatch(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	// LOCAL-ADAPT: 对齐上游 rc.41 操作审计(手动埋点+markAuditLogged 跳过兜底),
+	// 同时保留本地码中心操作日志。
+	recordManageAudit(c, "redemption.delete_batch", map[string]any{
+		"count":                    count,
+		"total":                    len(ids),
+		"requested_redemption_ids": ids,
+	})
 	recordCodeOperationLog(c, &model.CodeOperationLog{
 		CodeType:      model.CodeTypeRedemption,
 		OperationType: model.CodeOperationBatchDelete,

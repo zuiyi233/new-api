@@ -574,15 +574,15 @@ func TestManageUserQuotaConcurrentSnapshots(t *testing.T) {
 
 func TestManageUserQuotaCacheUsesCommittedIntegerDifference(t *testing.T) {
 	for _, tc := range []struct {
-		name, mode                               string
-		before, cached, value, after, wantCached int
-		failUpdate, failCache, missingCache      bool
+		name, mode                          string
+		before, cached, value, after        int
+		failUpdate, failCache, missingCache bool
 	}{
-		{name: "add_preserves_reservations", mode: "add", before: 1000, cached: 900, value: 500, after: 1500, wantCached: 1400},
-		{name: "subtract_preserves_reservations", mode: "subtract", before: 1000, cached: 900, value: 500, after: 500, wantCached: 400},
-		{name: "override_preserves_reservations", mode: "override", before: 1000, cached: 900, value: 2000, after: 2000, wantCached: 1900},
-		{name: "large_odd_difference", mode: "override", before: common.MaxWalletQuota - 1, cached: common.MaxWalletQuota - 1, value: -common.MaxWalletQuota, after: -common.MaxWalletQuota, wantCached: -common.MaxWalletQuota},
-		{name: "rollback_does_not_change_cache", mode: "subtract", before: 1000, cached: 900, value: 500, after: 1000, wantCached: 900, failUpdate: true},
+		{name: "add_commits_integer_difference", mode: "add", before: 1000, cached: 900, value: 500, after: 1500},
+		{name: "subtract_commits_integer_difference", mode: "subtract", before: 1000, cached: 900, value: 500, after: 500},
+		{name: "override_commits_integer_difference", mode: "override", before: 1000, cached: 900, value: 2000, after: 2000},
+		{name: "large_odd_difference", mode: "override", before: common.MaxWalletQuota - 1, cached: common.MaxWalletQuota - 1, value: -common.MaxWalletQuota, after: -common.MaxWalletQuota},
+		{name: "rollback_does_not_change_cache", mode: "subtract", before: 1000, cached: 900, value: 500, after: 1000, failUpdate: true},
 		{name: "cache_error_keeps_committed_change", mode: "add", before: 1000, value: 500, after: 1500, failCache: true},
 		{name: "missing_cache_is_not_partially_created", mode: "add", before: 1000, value: 500, after: 1500, missingCache: true},
 	} {
@@ -590,10 +590,13 @@ func TestManageUserQuotaCacheUsesCommittedIntegerDifference(t *testing.T) {
 			db := setupManageUserTestDB(t)
 			operator := createQuotaTestOperator(t, db, common.RoleRootUser)
 			server := miniredis.RunT(t)
-			oldRDB := common.RDB
+			savedRedisEnabled, savedRDB := common.RedisEnabled, common.RDB
 			common.RDB = redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
 			common.RedisEnabled = true
-			t.Cleanup(func() { _ = common.RDB.Close(); common.RDB = oldRDB })
+			t.Cleanup(func() {
+				_ = common.RDB.Close()
+				common.RedisEnabled, common.RDB = savedRedisEnabled, savedRDB
+			})
 			user := model.User{Username: "cached-quota", Quota: tc.before, AuthVersion: 1}
 			require.NoError(t, db.Create(&user).Error)
 			cache, err := model.GetUserCache(user.Id)
@@ -601,6 +604,16 @@ func TestManageUserQuotaCacheUsesCommittedIntegerDifference(t *testing.T) {
 			assert.Equal(t, tc.before, cache.Quota)
 			_, err = model.GetUserCache(operator.Id)
 			require.NoError(t, err)
+			// GetUserCache 缺失时经 gopool 异步水合发布 hash,此处等待其落盘,
+			// 消除与 server.Keys() 之间对异步缓存水合的竞态。
+			require.Eventually(t, func() bool {
+				for _, key := range server.Keys() {
+					if server.HGet(key, "Id") == strconv.Itoa(user.Id) && server.HGet(key, "Quota") != "" {
+						return true
+					}
+				}
+				return false
+			}, 5*time.Second, 20*time.Millisecond)
 			keys := server.Keys()
 			var quotaKey string
 			for _, key := range keys {
@@ -628,15 +641,26 @@ func TestManageUserQuotaCacheUsesCommittedIntegerDifference(t *testing.T) {
 			assert.Contains(t, recorder.Body.String(), fmt.Sprintf(`"success":%t`, !tc.failUpdate))
 			require.NoError(t, db.First(&user, user.Id).Error)
 			assert.Equal(t, tc.after, user.Quota)
-			if tc.missingCache {
-				// Log username lookup may hydrate the whole user after commit.
+			// LOCAL-ADAPT: 手动调额提交后缓存走 fence+DEL 失效(cacheIncrUserQuota →
+			// invalidateUserCacheForMutation),不做哈希增量;陈旧快照不得残留。因此:
+			//   - failUpdate: 事务回滚,缓存未被触碰,仍为请求前写入的 cached 值;
+			//   - failCache: Redis 故障,失效失败,缓存残留 cached 值(仅断言 DB 已提交);
+			//   - missingCache: 键已删,提交后仍缺失;
+			//   - 其余: 提交后键必须被删除(留待下次读取从 DB 水合)。
+			switch {
+			case tc.failUpdate:
+				assert.Equal(t, strconv.Itoa(tc.cached), server.HGet(quotaKey, "Quota"))
+			case tc.failCache:
+				// Committed DB change is the durable truth; cache invalidation
+				// failure only degrades hydration timing, never the account.
+			case tc.missingCache:
 				if server.Exists(quotaKey) {
 					assert.Equal(t, strconv.Itoa(user.Id), server.HGet(quotaKey, "Id"))
 					assert.NotEmpty(t, server.HGet(quotaKey, "CacheSchema"))
 					assert.Equal(t, strconv.Itoa(tc.after), server.HGet(quotaKey, "Quota"))
 				}
-			} else if !tc.failCache {
-				assert.Equal(t, strconv.Itoa(tc.wantCached), server.HGet(quotaKey, "Quota"))
+			default:
+				assert.Zero(t, server.Exists(quotaKey), "committed adjustment must fence-invalidate the user cache hash")
 			}
 		})
 	}

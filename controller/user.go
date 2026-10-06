@@ -224,10 +224,29 @@ func Register(c *gin.Context) {
 		return
 	}
 	var user model.User
-	err := common.DecodeJson(c.Request.Body, &user)
-	if err != nil {
+	// LOCAL-ADAPT: upstream 2035a82ae — 注册码（码中心-注册码）附加字段。
+	// 上游 rc.41 的 Register 入参直接解码到 model.User，本地注册码语义需要
+	// 单独捕获 registration_code 字段。
+	registrationCode := ""
+	bodyStorage, bodyErr := common.GetBodyStorage(c)
+	if bodyErr != nil {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
+	}
+	bodyBytes, bytesErr := bodyStorage.Bytes()
+	if bytesErr != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	if err := common.Unmarshal(bodyBytes, &user); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	var codePayload struct {
+		RegistrationCode string `json:"registration_code"`
+	}
+	if codeErr := common.Unmarshal(bodyBytes, &codePayload); codeErr == nil {
+		registrationCode = strings.TrimSpace(codePayload.RegistrationCode)
 	}
 	user.Username = strings.TrimSpace(user.Username)
 	user.Email = model.NormalizeEmail(user.Email)
@@ -237,6 +256,11 @@ func Register(c *gin.Context) {
 	}
 	if err := common.Validate.Struct(&user); err != nil {
 		common.ApiErrorI18n(c, i18n.MsgUserInputInvalid, map[string]any{"Error": err.Error()})
+		return
+	}
+	// LOCAL-ADAPT: upstream 2035a82ae — 强制注册码模式下注册码必填。
+	if common.RegistrationCodeRequired && registrationCode == "" {
+		common.ApiErrorMsg(c, "注册码不能为空")
 		return
 	}
 	if common.EmailVerificationEnabled {
@@ -283,13 +307,42 @@ func Register(c *gin.Context) {
 	if common.EmailVerificationEnabled {
 		cleanUser.Email = user.Email
 	}
-	if err := cleanUser.Insert(inviterId); err != nil {
-		if errors.Is(err, model.ErrEmailAlreadyTaken) {
-			common.ApiErrorI18n(c, i18n.MsgUserEmailAlreadyTaken)
+	// LOCAL-ADAPT: upstream 2035a82ae — 注册码校验/消耗 + IP 唯一性门控（码中心
+	// 注册码域）。仅当请求携带 registration_code 时走事务路径：校验码有效性、
+	// 校验 IP 未用过注册码、建用户、消耗码。普通注册保持上游路径不变。
+	if registrationCode != "" {
+		registerErr := model.DB.Transaction(func(tx *gorm.DB) error {
+			registrationCodeRow, err := model.ValidateRegistrationCodeTx(tx, registrationCode)
+			if err != nil {
+				return err
+			}
+			// 显式 IP 检查给出清晰错误；registration_code_usages.ip 的唯一索引
+			// 提供并发下的库级兜底。
+			if err := model.CheckIPAlreadyUsedRegistrationCodeTx(tx, c.ClientIP()); err != nil {
+				return err
+			}
+			if err := cleanUser.InsertWithTx(tx, inviterId); err != nil {
+				return err
+			}
+			return registrationCodeRow.ConsumeForUserTx(tx, cleanUser.Id, c.ClientIP(), "register")
+		})
+		if registerErr != nil {
+			if errors.Is(registerErr, model.ErrEmailAlreadyTaken) {
+				common.ApiErrorI18n(c, i18n.MsgUserEmailAlreadyTaken)
+				return
+			}
+			common.ApiError(c, registerErr)
 			return
 		}
-		common.ApiError(c, err)
-		return
+	} else {
+		if err := cleanUser.Insert(inviterId); err != nil {
+			if errors.Is(err, model.ErrEmailAlreadyTaken) {
+				common.ApiErrorI18n(c, i18n.MsgUserEmailAlreadyTaken)
+				return
+			}
+			common.ApiError(c, err)
+			return
+		}
 	}
 
 	// 获取插入后的用户ID
@@ -459,6 +512,17 @@ func GetAffCode(c *gin.Context) {
 		"data":    user.AffCode,
 	})
 	return
+}
+
+// GetSelfConcurrency 返回当前用户的并发额度快照（用户并发授予域）。
+// LOCAL-ADAPT: upstream 2035a82ae — restored from backup for the /self/concurrency route.
+func GetSelfConcurrency(c *gin.Context) {
+	snapshot, err := service.GetUserConcurrencySnapshot(c.GetInt("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, snapshot)
 }
 
 func GetSelf(c *gin.Context) {

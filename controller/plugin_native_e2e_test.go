@@ -75,7 +75,23 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	previousRedisEnabled := common.RedisEnabled
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, database.AutoMigrate(&model.User{}, &model.Channel{}, &model.Task{}, &model.Log{}))
+	// LOCAL-ADAPT: glebarez/sqlite 的 :memory: 库按连接各自独立,默认连接池
+	// 会在其它连接的私有内存库上报 no such table(轮询结算在后台 goroutine 中
+	// 跑)。收紧到单连接,让整个测试共享同一份内存 schema。
+	sqlDB, err := database.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	// LOCAL-ADAPT: 轮询终态差额结算是本地严格 receipt 语义(fail-closed)。
+	// 资金侧 SettleWalletQuotaAndAffiliate 依赖 affiliate receipt 表族,
+	// 用量侧 ApplyTaskUsageAdjustmentOnce 依赖 task_usage_adjustment_receipts;
+	// 与 service 包 TestMain 的本地结算表迁移集一致(见 service/task_billing_test.go)。
+	require.NoError(t, database.AutoMigrate(
+		&model.User{}, &model.Channel{}, &model.Task{}, &model.Log{},
+		&model.AffiliateRebateConsumeReceipt{},
+		&model.AffiliateRebatePendingTopup{},
+		&model.AffiliateRebateLedger{},
+		&model.TaskUsageAdjustmentReceipt{},
+	))
 	model.DB = database
 	model.LOG_DB = database
 	common.MemoryCacheEnabled = false
@@ -198,6 +214,12 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	assert.Equal(t, constant.TaskPlatform("kling"), persisted.Platform)
 	assert.Equal(t, "kling-private-1", persisted.PrivateData.UpstreamTaskID)
 	assert.Equal(t, model.TaskStatus(model.TaskStatusNotStart), persisted.Status)
+
+	// LOCAL-ADAPT: 实时提交路径在预扣 quota 的同时已累计 used_quota(严格 receipt
+	// 语义);测试 stub nativeRouteBilling.Reserve 只扣 quota 不记账,这里回填等额
+	// 已记账用量,使轮询终态退差在 ApplyTaskUsageAdjustmentOnce 严格收据下收敛
+	//(与 service/task_polling_test.go 的 seedTaskPreConsumedUsage 同理)。
+	require.NoError(t, database.Model(&model.User{}).Where("id = ?", 7).Update("used_quota", billing.preConsumed).Error)
 
 	previousAdaptorFactory := service.GetTaskAdaptorFunc
 	service.GetTaskAdaptorFunc = func(platform constant.TaskPlatform) service.TaskPollingAdaptor {
