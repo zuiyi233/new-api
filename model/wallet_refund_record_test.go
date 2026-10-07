@@ -114,14 +114,14 @@ func TestIdempotentIncreaseUserQuota_QuotaOverflowRollsBackReceipt(t *testing.T)
 	cleanup := setupWalletRefundTestDB(t)
 	defer cleanup()
 
-	user := createTestUserForRefund(t, common.MaxQuota)
+	user := createTestUserForRefund(t, common.MaxWalletQuota)
 
 	err := IdempotentIncreaseUserQuota("req-overflow", user.Id, 1)
 	require.Error(t, err)
 
 	var updated User
 	require.NoError(t, DB.First(&updated, user.Id).Error)
-	assert.Equal(t, common.MaxQuota, updated.Quota)
+	assert.Equal(t, common.MaxWalletQuota, updated.Quota)
 
 	var count int64
 	require.NoError(t, DB.Model(&WalletRefundRecord{}).Where("request_id = ?", "req-overflow").Count(&count).Error)
@@ -132,18 +132,41 @@ func TestIdempotentIncreaseUserQuota_QuotaNearMaxRollsBackReceipt(t *testing.T) 
 	cleanup := setupWalletRefundTestDB(t)
 	defer cleanup()
 
-	user := createTestUserForRefund(t, common.MaxQuota-50)
+	user := createTestUserForRefund(t, common.MaxWalletQuota-50)
 
 	err := IdempotentIncreaseUserQuota("req-near-max", user.Id, 51)
 	require.Error(t, err)
 
 	var updated User
 	require.NoError(t, DB.First(&updated, user.Id).Error)
-	assert.Equal(t, common.MaxQuota-50, updated.Quota)
+	assert.Equal(t, common.MaxWalletQuota-50, updated.Quota)
 
 	var count int64
 	require.NoError(t, DB.Model(&WalletRefundRecord{}).Where("request_id = ?", "req-near-max").Count(&count).Error)
 	assert.Zero(t, count)
+}
+
+// Regression for the 31-verify real-machine failure: a user balance above the
+// single-request int32 charge bound (MaxQuota) but below the wallet bound
+// (MaxWalletQuota) must still receive task-failure refunds. The update guard
+// previously used MaxQuota as the wallet ceiling, so any balance above ~2^31
+// made the refund UPDATE match zero rows and the refund failed ("affected
+// unexpected rows"), leaving the user charged despite the task failure.
+func TestIdempotentIncreaseUserQuota_RefundAboveMaxQuotaBoundSucceeds(t *testing.T) {
+	cleanup := setupWalletRefundTestDB(t)
+	defer cleanup()
+
+	user := createTestUserForRefund(t, common.MaxQuota+1000)
+
+	require.NoError(t, IdempotentIncreaseUserQuota("req-above-maxquota", user.Id, 50000))
+
+	var updated User
+	require.NoError(t, DB.First(&updated, user.Id).Error)
+	assert.Equal(t, common.MaxQuota+51000, updated.Quota)
+
+	var record WalletRefundRecord
+	require.NoError(t, DB.Where("request_id = ?", "req-above-maxquota").First(&record).Error)
+	assert.Equal(t, 50000, record.Amount)
 }
 
 func TestIdempotentIncreaseUserQuota_DuplicateRequestId(t *testing.T) {

@@ -97,7 +97,7 @@ func IdempotentIncreaseUserQuota(requestId string, userId int, amount int) error
 			return nil
 		}
 		result := tx.Model(&User{}).
-			Where("id = ? AND quota <= ?", userId, common.MaxQuota-amount).
+			Where("id = ? AND quota <= ?", userId, common.MaxWalletQuota-amount).
 			Update("quota", gorm.Expr("quota + ?", amount))
 		if result.Error != nil {
 			return result.Error
