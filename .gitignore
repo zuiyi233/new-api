@@ -78,3 +78,5 @@ new-api-src-*.tar.gz
 start-local.bat
 启动本地服务.bat
 .local-run/
+
+.local-run*
