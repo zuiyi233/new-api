@@ -745,6 +745,12 @@ func oidcTokenByRefreshToken(c *gin.Context, client *model.OIDCClient) {
 
 	existingToken, err := model.GetOIDCTokenByRefreshToken(refreshToken)
 	if err != nil {
+		if strings.Contains(err.Error(), "reuse") {
+			// LOCAL-ADAPT: RFC 6819 §5.2.2.3 — 已轮换旧 token 复用信号,令牌族已
+			// 吊销;按 OAuth 语义返回 400 invalid_grant,仅提示复用,不泄露内部细节。
+			writeOAuthError(c, http.StatusBadRequest, "invalid_grant", "refresh token reuse detected")
+			return
+		}
 		writeOAuthError(c, http.StatusBadRequest, "invalid_grant", "invalid refresh_token")
 		return
 	}

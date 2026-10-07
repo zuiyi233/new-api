@@ -84,18 +84,21 @@ func (OIDCAuthorizationCode) TableName() string {
 
 // OIDCToken stores hashed access/refresh tokens and their lifecycle.
 type OIDCToken struct {
-	Id                    int        `json:"id" gorm:"primaryKey"`
-	ClientID              string     `json:"client_id" gorm:"type:varchar(128);not null;index"`
-	UserID                int        `json:"user_id" gorm:"not null;index"`
-	Subject               string     `json:"subject" gorm:"type:varchar(128);default:''"`
-	Scope                 string     `json:"scope" gorm:"type:text"`
-	AccessTokenHash       string     `json:"-" gorm:"column:access_token_hash;type:varchar(128);not null;uniqueIndex"`
-	RefreshTokenHash      string     `json:"-" gorm:"column:refresh_token_hash;type:varchar(128);index"`
-	AccessTokenExpiresAt  time.Time  `json:"access_token_expires_at" gorm:"index"`
-	RefreshTokenExpiresAt *time.Time `json:"refresh_token_expires_at,omitempty" gorm:"index"`
-	RevokedAt             *time.Time `json:"revoked_at,omitempty" gorm:"index"`
-	CreatedAt             time.Time  `json:"created_at"`
-	UpdatedAt             time.Time  `json:"updated_at"`
+	Id               int    `json:"id" gorm:"primaryKey"`
+	ClientID         string `json:"client_id" gorm:"type:varchar(128);not null;index"`
+	UserID           int    `json:"user_id" gorm:"not null;index"`
+	Subject          string `json:"subject" gorm:"type:varchar(128);default:''"`
+	Scope            string `json:"scope" gorm:"type:text"`
+	AccessTokenHash  string `json:"-" gorm:"column:access_token_hash;type:varchar(128);not null;uniqueIndex"`
+	RefreshTokenHash string `json:"-" gorm:"column:refresh_token_hash;type:varchar(128);index"`
+	// LOCAL-ADAPT: 上一次轮换前的 refresh hash(RFC 6819 复用检测)。轮换是原地
+	// 更新,旧 hash 被覆盖;保留一代用于识别"已轮换 token 被复用"并吊销令牌族。
+	PreviousRefreshTokenHash string     `json:"-" gorm:"column:previous_refresh_token_hash;type:varchar(128)"`
+	AccessTokenExpiresAt     time.Time  `json:"access_token_expires_at" gorm:"index"`
+	RefreshTokenExpiresAt    *time.Time `json:"refresh_token_expires_at,omitempty" gorm:"index"`
+	RevokedAt                *time.Time `json:"revoked_at,omitempty" gorm:"index"`
+	CreatedAt                time.Time  `json:"created_at"`
+	UpdatedAt                time.Time  `json:"updated_at"`
 }
 
 func (OIDCToken) TableName() string {
@@ -716,6 +719,19 @@ func GetOIDCTokenByRefreshToken(refreshToken string) (*OIDCToken, error) {
 
 	var token OIDCToken
 	if err := DB.Where("refresh_token_hash = ? AND revoked_at IS NULL", hashOIDCValue(clean)).First(&token).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			// LOCAL-ADAPT: RFC 6819 §5.2.2.3 — 轮换是原地更新,旧 refresh hash 已被
+			// 覆盖;按 previous_refresh_token_hash 找到持有旧 hash 的令牌族。旧 token
+			// 再次出现即为复用信号,吊销整个令牌族(同 client+user 的 有效 token),
+			// 防止轮换竞态下攻击者持有的 token 继续有效。首版旧行该列为空串,自然不命中。
+			var reused OIDCToken
+			if err2 := DB.Where("previous_refresh_token_hash = ? AND revoked_at IS NULL", hashOIDCValue(clean)).First(&reused).Error; err2 == nil {
+				DB.Model(&OIDCToken{}).
+					Where("client_id = ? AND user_id = ? AND revoked_at IS NULL", reused.ClientID, reused.UserID).
+					Update("revoked_at", time.Now())
+				return nil, errors.New("refresh token reuse detected: token family revoked")
+			}
+		}
 		return nil, err
 	}
 	if token.RefreshTokenExpiresAt != nil && time.Now().After(*token.RefreshTokenExpiresAt) {
@@ -815,14 +831,17 @@ func RotateRefreshToken(refreshToken string, input *CreateOIDCTokenInput) (*OIDC
 		}
 
 		updates := map[string]any{
-			"client_id":                clientID,
-			"user_id":                  userID,
-			"subject":                  subject,
-			"scope":                    scope,
-			"access_token_hash":        newAccessHash,
-			"refresh_token_hash":       newRefreshHash,
-			"access_token_expires_at":  accessExpiresAt,
-			"refresh_token_expires_at": refreshExpiresAt,
+			"client_id":          clientID,
+			"user_id":            userID,
+			"subject":            subject,
+			"scope":              scope,
+			"access_token_hash":  newAccessHash,
+			"refresh_token_hash": newRefreshHash,
+			// LOCAL-ADAPT: RFC 6819 §5.2.2.3 — 轮换原地更新会覆盖旧 refresh hash,
+			// 将旧 hash 保留一代,使复用检测能按 previous_refresh_token_hash 找到令牌族。
+			"previous_refresh_token_hash": currentRefreshHash,
+			"access_token_expires_at":     accessExpiresAt,
+			"refresh_token_expires_at":    refreshExpiresAt,
 		}
 		result := tx.Model(&OIDCToken{}).
 			Where("id = ? AND refresh_token_hash = ? AND revoked_at IS NULL", latest.Id, currentRefreshHash).
@@ -840,6 +859,7 @@ func RotateRefreshToken(refreshToken string, input *CreateOIDCTokenInput) (*OIDC
 		latest.Scope = scope
 		latest.AccessTokenHash = newAccessHash
 		latest.RefreshTokenHash = newRefreshHash
+		latest.PreviousRefreshTokenHash = currentRefreshHash
 		latest.AccessTokenExpiresAt = accessExpiresAt
 		latest.RefreshTokenExpiresAt = &refreshExpiresAt
 		updated = latest
