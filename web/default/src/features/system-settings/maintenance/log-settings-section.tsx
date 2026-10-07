@@ -55,7 +55,7 @@ import {
   getChatLogConfig,
   updateChatLogConfig,
 } from '@/features/usage-logs/chat-logs'
-import { deleteLogsBefore } from '../api'
+import { startLogCleanupTask } from '../api'
 import {
   SettingsControlGroup,
   SettingsForm,
@@ -367,16 +367,13 @@ export function LogSettingsSection({
 
     setIsCleaning(true)
     try {
-      const res = await deleteLogsBefore(purgeTimestamp)
+      // LOCAL-ADAPT: rc.41 以异步 system task 承担日志清理，返回任务对象而非删除条数；
+      // 进度到“系统任务”页查看。
+      const res = await startLogCleanupTask(purgeTimestamp)
       if (!res.success) {
         throw new Error(res.message || t('Failed to clean logs'))
       }
-      const count = res.data ?? 0
-      toast.success(
-        count > 0
-          ? t('Cleaned {{count}} logs', { count })
-          : t('No matching logs to clean')
-      )
+      toast.success(t('Log cleanup task created'))
     } catch (error) {
       const message =
         error instanceof Error ? error.message : t('Failed to clean logs')

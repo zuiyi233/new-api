@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { api } from '@/lib/api'
+import { api, type ApiRequestConfig } from '@/lib/api'
 import type { PermissionCatalog } from '@/lib/admin-permissions'
 import type { CustomOAuthBinding } from '@/lib/oauth'
 import type {
@@ -105,12 +105,27 @@ export async function getUser(id: number): Promise<ApiResponse<User>> {
 }
 
 /**
+ * Axios config for an admin user write. rc.41 step-up proof: when securityProof
+ * is present it is forwarded as X-Security-Proof (single-use, scope-bound);
+ * skipErrorHandler lets the caller's verification flow surface the 403.
+ */
+function adminWriteConfig(securityProof?: string): ApiRequestConfig {
+  return {
+    headers: securityProof ? { 'X-Security-Proof': securityProof } : undefined,
+    skipErrorHandler: true,
+  }
+}
+
+/**
  * Create a new user
+ * securityProof is required by the backend only when creating an admin/member-grade
+ * account (scope admin.user.create); pass the proof obtained from POST /api/verify.
  */
 export async function createUser(
-  data: UserFormData
+  data: UserFormData,
+  securityProof?: string
 ): Promise<ApiResponse<User>> {
-  const res = await api.post('/api/user/', data)
+  const res = await api.post('/api/user/', data, adminWriteConfig(securityProof))
   return res.data
 }
 
@@ -118,28 +133,46 @@ export async function createUser(
  * Update an existing user
  */
 export async function updateUser(
-  data: UserFormData & { id: number }
+  data: UserFormData & { id: number },
+  securityProof?: string
 ): Promise<ApiResponse<Partial<User>>> {
-  const res = await api.put('/api/user/', data)
+  const res = await api.put(
+    '/api/user/',
+    data,
+    adminWriteConfig(securityProof)
+  )
   return res.data
 }
 
 /**
- * Delete a single user (hard delete)
+ * Delete a single user (hard delete).
+ * Requires proof scope admin.user.delete when the target allows it.
  */
-export async function deleteUser(id: number): Promise<ApiResponse> {
-  const res = await api.delete(`/api/user/${id}/`)
+export async function deleteUser(
+  id: number,
+  securityProof?: string
+): Promise<ApiResponse> {
+  const res = await api.delete(
+    `/api/user/${id}/`,
+    adminWriteConfig(securityProof)
+  )
   return res.data
 }
 
 /**
- * Manage user (promote, demote, enable, disable, delete)
+ * Manage user (promote, demote, enable, disable, delete).
+ * Requires proof scope admin.user.manage (or admin.user.delete when action is delete).
  */
 export async function manageUser(
   id: number,
-  action: ManageUserAction
+  action: ManageUserAction,
+  securityProof?: string
 ): Promise<ApiResponse<Partial<User>>> {
-  const res = await api.post('/api/user/manage', { id, action })
+  const res = await api.post(
+    '/api/user/manage',
+    { id, action },
+    adminWriteConfig(securityProof)
+  )
   return res.data
 }
 
@@ -174,18 +207,31 @@ export async function grantUserMakeupCards(
 }
 
 /**
- * Reset user's Passkey registration
+ * Reset user's Passkey registration (requires proof scope admin.user.passkey.reset)
  */
-export async function resetUserPasskey(id: number): Promise<ApiResponse> {
-  const res = await api.delete(`/api/user/${id}/reset_passkey`)
+export async function resetUserPasskey(
+  id: number,
+  securityProof?: string
+): Promise<ApiResponse> {
+  const res = await api.delete(
+    `/api/user/${id}/reset_passkey`,
+    adminWriteConfig(securityProof)
+  )
   return res.data
 }
 
 /**
  * Reset user's Two-Factor Authentication setup
+ * (requires proof scope admin.user.2fa.disable)
  */
-export async function resetUserTwoFA(id: number): Promise<ApiResponse> {
-  const res = await api.delete(`/api/user/${id}/2fa`)
+export async function resetUserTwoFA(
+  id: number,
+  securityProof?: string
+): Promise<ApiResponse> {
+  const res = await api.delete(
+    `/api/user/${id}/2fa`,
+    adminWriteConfig(securityProof)
+  )
   return res.data
 }
 
@@ -225,12 +271,17 @@ export async function getUserOAuthBindings(
 
 /**
  * Clear a user's built-in binding (admin)
+ * (requires proof scope admin.user.binding.clear)
  */
 export async function adminClearUserBinding(
   userId: number,
-  bindingType: string
+  bindingType: string,
+  securityProof?: string
 ): Promise<ApiResponse> {
-  const res = await api.delete(`/api/user/${userId}/bindings/${bindingType}`)
+  const res = await api.delete(
+    `/api/user/${userId}/bindings/${bindingType}`,
+    adminWriteConfig(securityProof)
+  )
   return res.data
 }
 

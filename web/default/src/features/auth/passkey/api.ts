@@ -67,21 +67,37 @@ export async function finishPasskeyLogin(
   return res.data
 }
 
-export async function beginPasskeyVerification(): Promise<
-  ApiResponse<PasskeyOptionsPayload>
-> {
+export async function beginPasskeyVerification(options?: {
+  scope?: string
+  context?: Record<string, unknown>
+}): Promise<ApiResponse<PasskeyOptionsPayload>> {
+  // LOCAL-ADAPT: step-up passkey 验证必须携带目标操作的 scope/context，
+  // 后端据此签发绑定该操作的 proof（见 controller/passkey.go PasskeyVerifyBegin）。
   const res = await api.post<ApiResponse<PasskeyOptionsPayload>>(
-    '/api/user/passkey/verify/begin'
+    '/api/user/passkey/verify/begin',
+    options ?? {}
   )
   return res.data
 }
 
 export async function finishPasskeyVerification(
   payload: Record<string, unknown>
-): Promise<ApiResponse> {
-  const res = await api.post<ApiResponse>(
-    '/api/user/passkey/verify/finish',
-    payload
-  )
+): Promise<
+  ApiResponse<{
+    proof_token?: string
+    expires_at?: number
+    method?: string
+    scope?: string
+  }>
+> {
+  // LOCAL-ADAPT: step-up passkey 完成即签发票据（后端不再走 /api/verify）。
+  const res = await api.post<
+    ApiResponse<{
+      proof_token?: string
+      expires_at?: number
+      method?: string
+      scope?: string
+    }>
+  >('/api/user/passkey/verify/finish', payload)
   return res.data
 }

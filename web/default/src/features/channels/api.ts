@@ -180,6 +180,25 @@ export async function testChannel(
 /**
  * Update channel balance
  */
+/**
+ * LOCAL-ADAPT: 上游 rc.41 把渠道状态变更从通用更新剥离——UpdateChannel 拒绝
+ * body 携带 status,启停必须走专用端点 POST /api/channel/:id/status。
+ */
+export async function updateChannelStatus(
+  id: number,
+  status: number
+): Promise<{ success: boolean; message?: string; data?: boolean }> {
+  const res = await api.post(
+    `/api/channel/${id}/status`,
+    { status },
+    channelActionConfig()
+  )
+  return res.data
+}
+
+/**
+ * Get channel balance
+ */
 export async function updateChannelBalance(
   id: number
 ): Promise<ChannelBalanceResponse> {
@@ -247,17 +266,22 @@ export async function deleteDisabledChannels(): Promise<{
 }
 
 /**
- * Get channel key (requires 2FA verification)
+ * Get channel key (requires step-up secure verification).
+ * securityProof is the single-use proof from POST /api/verify, forwarded in the
+ * X-Security-Proof header (backend consumes it via SecureVerificationRequired).
  */
 export async function getChannelKey(
   id: number,
-  code?: string
+  securityProof?: string
 ): Promise<{ success: boolean; message?: string; data?: { key: string } }> {
-  const payload = code ? { code } : undefined
   const res = await api.post(
     `/api/channel/${id}/key`,
-    payload,
-    channelActionConfig()
+    undefined,
+    channelActionConfig({
+      headers: securityProof
+        ? { 'X-Security-Proof': securityProof }
+        : undefined,
+    })
   )
   return res.data
 }

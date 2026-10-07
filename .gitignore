@@ -73,3 +73,8 @@ new-api-local-deploy-*.tar.gz
 new-api-local-deploy-*.sha256
 new-api-local-latest-*.txt
 new-api-src-*.tar.gz
+
+# local launcher scripts/logs
+start-local.bat
+启动本地服务.bat
+.local-run/

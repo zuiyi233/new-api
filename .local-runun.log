@@ -1,0 +1,28 @@
+[SYS] 2026/10/07 - 02:26:59 | initializing token encoders 
+[SYS] 2026/10/07 - 02:26:59 | token encoders initialized 
+[SYS] 2026/10/07 - 02:26:59 | SQL_DSN not set, using SQLite as database 
+[SYS] 2026/10/07 - 02:26:59 | database migration started 
+
+2026/10/07 02:26:59 [32mgithub.com/glebarez/sqlite@v1.11.0/migrator.go:342
+[0m[33m[0.000ms] [34;1m[rows:1][0m SELECT * FROM PRAGMA_index_list("options")
+[SYS] 2026/10/07 - 02:27:00 | system is already initialized at: 2026-04-27 05:21:52 +0800 CST 
+[SYS] 2026/10/07 - 02:27:00 | REDIS_CONN_STRING not set, Redis is not enabled 
+[SYS] 2026/10/07 - 02:27:00 | i18n initialized with languages: zh-CN, zh-TW, en 
+[SYS] 2026/10/07 - 02:27:00 | Loaded 0 custom OAuth providers 
+[SYS] 2026/10/07 - 02:27:00 | New API v1.0.0-rc.41-local-rebuild.20261007 started 
+[SYS] 2026/10/07 - 02:27:00 | 正在更新数据看板数据... 
+[SYS] 2026/10/07 - 02:27:00 | 保存数据看板数据成功，共保存0条数据 
+[INFO] 2026/10/07 - 02:27:00 | SYSTEM | subscription quota reset task started: tick=1m0s 
+[INFO] 2026/10/07 - 02:27:00 | SYSTEM | codex credential auto-refresh task started: tick=10m0s threshold=24h0m0s 
+[INFO] 2026/10/07 - 02:27:00 | SYSTEM | system task runner started: runner=DESKTOP-52C700N-2Wy9bQ9O idle_interval=15s 
+
+  [33mWarning: Refresh cookie is not secure and refresh/logout Origin validation is disabled. Please set SESSION_COOKIE_SECURE=true in production.[0m
+
+
+  [32mNew API v1.0.0-rc.41-local-rebuild.20261007[0m  ready in 358 ms
+
+  ➜  [1mLocal:[0m   http://localhost:3000/
+  ➜  [1mNetwork:[0m http://172.22.22.6:3000/
+  ➜  [1mNetwork:[0m http://172.30.0.1:3000/
+
+[GIN] 2026/10/07 - 02:27:08 | api | 202610061827083806396008268d9d6dDCjZHBv | 200 |       507.9µs |       127.0.0.1 |     GET /api/status

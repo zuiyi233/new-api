@@ -38,13 +38,10 @@ export function isVerificationRequiredError(
   const code = axiosError.response?.data?.code
   if (!code) return false
 
-  const verificationCodes = new Set([
-    'VERIFICATION_REQUIRED',
-    'VERIFICATION_EXPIRED',
-    'VERIFICATION_INVALID',
-  ])
-
-  return verificationCodes.has(code)
+  // Backend step-up proof errors use the SECURITY_* prefix
+  // (SECURITY_PROOF_REQUIRED / EXPIRED / INVALID / SCOPE_MISMATCH / ...).
+  // Legacy VERIFICATION_* codes are kept for compatibility.
+  return code.startsWith('SECURITY_') || code.startsWith('VERIFICATION_')
 }
 
 /**

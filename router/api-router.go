@@ -32,6 +32,10 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/notice", controller.GetNotice)
 		apiRouter.GET("/user-agreement", controller.GetUserAgreement)
 		apiRouter.GET("/privacy-policy", controller.GetPrivacyPolicy)
+		// LOCAL-ADAPT: 法律文本端点自 backup/pre-rebuild-20261004 恢复。
+		apiRouter.GET("/refund-policy", controller.GetRefundPolicy)
+		apiRouter.GET("/usage-policy", controller.GetUsagePolicy)
+		apiRouter.GET("/service-specific-terms", controller.GetServiceSpecificTerms)
 		apiRouter.GET("/about", controller.GetAbout)
 		//apiRouter.GET("/midjourney", controller.GetMidjourney)
 		apiRouter.GET("/home_page_content", controller.GetHomePageContent)
@@ -168,6 +172,10 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.DELETE("/:id/oauth/bindings/:provider_id", controller.UnbindCustomOAuthByAdmin)
 				adminRoute.DELETE("/:id/bindings/:binding_type", controller.AdminClearUserBinding)
 				adminRoute.GET("/:id", controller.GetUser)
+				// LOCAL-ADAPT: 用户产品权益管理自 backup/pre-rebuild-20261004 恢复。
+				adminRoute.GET("/:id/entitlements", controller.GetUserEntitlementsByAdmin)
+				adminRoute.POST("/:id/entitlements", controller.AddUserEntitlementByAdmin)
+				adminRoute.PUT("/:id/entitlements", controller.UpdateUserEntitlementByAdmin)
 				adminRoute.POST("/", controller.CreateUser)
 				adminRoute.POST("/manage", controller.ManageUser)
 				adminRoute.PUT("/", controller.UpdateUser)
@@ -452,6 +460,16 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/self", middleware.UserAuth(), controller.GetUserLogs)
 		logRoute.GET("/self/search", middleware.UserAuth(), middleware.SearchRateLimit(), controller.SearchUserLogs)
 
+		// LOCAL-ADAPT: chat-log 配置接口自 backup/pre-rebuild-20261004 恢复。
+		chatLogRoute := apiRouter.Group("/chat-log")
+		chatLogRoute.Use(middleware.AdminAuth())
+		chatLogRoute.Use(middleware.CriticalRateLimit())
+		{
+			chatLogRoute.GET("/", controller.GetChatLogs)
+			chatLogRoute.GET("/config", controller.GetChatLogConfig)
+			chatLogRoute.POST("/config", controller.UpdateChatLogConfig)
+		}
+
 		systemTaskRoute := apiRouter.Group("/system-task")
 		systemTaskRoute.Use(middleware.RootAuth())
 		{
@@ -460,6 +478,9 @@ func SetApiRouter(router *gin.Engine) {
 			systemTaskRoute.DELETE("/history", controller.DeleteSystemTaskHistory)
 			systemTaskRoute.GET("/current", controller.GetCurrentSystemTask)
 			systemTaskRoute.GET("/:task_id", controller.GetSystemTask)
+			// LOCAL-ADAPT: retry/cancel 自 backup/pre-rebuild-20261004 恢复。
+			systemTaskRoute.POST("/:task_id/retry", controller.RetrySystemTask)
+			systemTaskRoute.POST("/:task_id/cancel", controller.CancelSystemTask)
 		}
 		systemInfoRoute := apiRouter.Group("/system-info")
 		systemInfoRoute.Use(middleware.RootAuth())
@@ -504,6 +525,15 @@ func SetApiRouter(router *gin.Engine) {
 			taskRoute.GET("/self", middleware.UserAuth(), controller.GetUserTask)
 			taskRoute.GET("", middleware.AdminAuth(), controller.GetAllTask)
 			taskRoute.GET("/:task_id/artifacts", middleware.UserAuth(), controller.GetDashboardTaskArtifacts)
+
+			// LOCAL-ADAPT: 结算补偿告警（abandoned 状态运维）自 backup/pre-rebuild-20261004 恢复。
+			taskBillingAlertRoute := taskRoute.Group("/billing-settle-alerts")
+			taskBillingAlertRoute.Use(middleware.AdminAuth())
+			{
+				taskBillingAlertRoute.GET("/", controller.GetTaskBillingSettleAlerts)
+				taskBillingAlertRoute.POST("/:id/retry", controller.RetryTaskBillingSettleAlert)
+				taskBillingAlertRoute.POST("/:id/ack", controller.AckTaskBillingSettleAlert)
+			}
 		}
 
 		vendorRoute := apiRouter.Group("/vendors")

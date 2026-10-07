@@ -64,17 +64,32 @@ export async function checkVerificationMethods(): Promise<VerificationMethods> {
 }
 
 /**
- * Execute a verification flow based on the method type.
+ * Result of a completed secure verification: the single-use proof token that
+ * must be attached to the protected request via the X-Security-Proof header.
+ */
+export interface SecurityProofResult {
+  proof_token: string
+  expires_at: number
+  method: VerificationMethod
+  scope: string
+}
+
+/**
+ * Execute a verification flow based on the method type. `scope` and `context`
+ * bind the issued proof to the target sensitive operation; the calling code
+ * must replay the same values when the proof header is consumed.
  */
 export async function verify(
   method: VerificationMethod,
-  code?: string
-): Promise<void> {
+  code?: string,
+  scope?: string,
+  context?: Record<string, unknown>
+): Promise<SecurityProofResult> {
   switch (method) {
     case '2fa':
-      return verifyTwoFA(code)
+      return verifyTwoFA(code, scope, context)
     case 'passkey':
-      return verifyPasskey()
+      return verifyPasskey(scope, context)
     default:
       throw new Error(`Unsupported verification method: ${method}`)
   }
@@ -83,7 +98,11 @@ export async function verify(
 /**
  * Perform 2FA verification flow.
  */
-async function verifyTwoFA(code?: string | null): Promise<void> {
+async function verifyTwoFA(
+  code?: string | null,
+  scope?: string,
+  context?: Record<string, unknown>
+): Promise<SecurityProofResult> {
   const trimmed = code?.trim()
   if (!trimmed) {
     throw new Error('Please enter the verification code or backup code')
@@ -91,24 +110,32 @@ async function verifyTwoFA(code?: string | null): Promise<void> {
 
   const res = await api.post('/api/verify', {
     method: '2fa',
+    scope,
+    context,
     code: trimmed,
   })
 
   if (!res.data?.success) {
     throw new Error(res.data?.message || 'Verification failed')
   }
+  return res.data?.data as SecurityProofResult
 }
 
 /**
- * Perform Passkey verification flow.
+ * Perform Passkey verification flow. The credential assertion
+ * (begin/finish passkey verification) issues the proof directly; the trailing
+ * /api/verify round-trip is only used for factor types completed by that endpoint.
  */
-async function verifyPasskey(): Promise<void> {
+async function verifyPasskey(
+  scope?: string,
+  context?: Record<string, unknown>
+): Promise<SecurityProofResult> {
   if (typeof navigator === 'undefined' || !navigator.credentials) {
     throw new Error('Passkey verification is not supported in this environment')
   }
 
   try {
-    const beginResponse = await beginPasskeyVerification()
+    const beginResponse = await beginPasskeyVerification({ scope, context })
     if (!beginResponse.success) {
       throw new Error(beginResponse.message || 'Failed to start verification')
     }
@@ -135,15 +162,11 @@ async function verifyPasskey(): Promise<void> {
       throw new Error(finishResponse.message || 'Passkey verification failed')
     }
 
-    const verifyResponse = await api.post('/api/verify', {
-      method: 'passkey',
-    })
-
-    if (!verifyResponse.data?.success) {
-      throw new Error(
-        verifyResponse.data?.message || 'Failed to complete verification'
-      )
+    const proof = finishResponse.data as SecurityProofResult | undefined
+    if (!proof?.proof_token) {
+      throw new Error('Failed to complete verification')
     }
+    return proof
   } catch (error: unknown) {
     if (error instanceof DOMException && error.name === 'NotAllowedError') {
       throw new Error('Passkey verification was cancelled or timed out', {

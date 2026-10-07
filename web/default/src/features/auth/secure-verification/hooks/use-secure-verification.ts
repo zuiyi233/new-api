@@ -32,7 +32,9 @@ import type {
   VerificationMethods,
 } from '../types'
 
-type ApiCall = (() => Promise<unknown>) | null
+// LOCAL-ADAPT: apiCall 接收验证后签发的 single-use proof token，调用方须将其
+// 附在受保护请求的 X-Security-Proof 头中（消费者与签发者的 scope/context 必须一致）。
+type ApiCall = ((proofToken: string) => Promise<unknown>) | null
 
 interface InternalState extends SecureVerificationState {
   apiCall: ApiCall
@@ -51,6 +53,8 @@ const initialState: InternalState = {
   title: undefined,
   description: undefined,
   apiCall: null,
+  scope: undefined,
+  context: undefined,
 }
 
 export function useSecureVerification(
@@ -79,10 +83,10 @@ export function useSecureVerification(
 
   const startVerification = useCallback(
     async (
-      apiCall: () => Promise<unknown>,
+      apiCall: ApiCall,
       config: StartVerificationOptions = {}
     ) => {
-      const { preferredMethod, title, description } = config
+      const { preferredMethod, title, description, scope, context } = config
       const availableMethods = await fetchVerificationMethods()
 
       if (!availableMethods.has2FA && !availableMethods.hasPasskey) {
@@ -114,6 +118,8 @@ export function useSecureVerification(
         method: defaultMethod,
         title,
         description,
+        scope,
+        context,
       }))
       setOpen(true)
       return true
@@ -137,8 +143,14 @@ export function useSecureVerification(
       setState((prev) => ({ ...prev, loading: true }))
 
       try {
-        await verify(actualMethod, code ?? state.code)
-        const result = await state.apiCall()
+        // 签发绑定当前操作（scope/context）的 proof，再执行目标调用。
+        const proof = await verify(
+          actualMethod,
+          code ?? state.code,
+          state.scope,
+          state.context
+        )
+        const result = await state.apiCall(proof.proof_token)
 
         if (successMessage) {
           toast.success(successMessage)

@@ -441,6 +441,28 @@ func ReleaseSystemTaskLock(taskID string, lockedBy string) error {
 	return result.Error
 }
 
+// CancelPendingSystemTask 取消一个尚未开始的任务（仅 pending）：置为 failed，
+// 释放 active_key，释放可能已占用的 per-type 锁。返回是否发生了取消。
+// LOCAL-ADAPT: 自 backup/pre-rebuild-20261004 恢复（配套 /api/system-task/:id/cancel）。
+func CancelPendingSystemTask(taskID string, reason string) (bool, error) {
+	result := DB.Model(&SystemTask{}).
+		Where("task_id = ? AND status = ?", taskID, SystemTaskStatusPending).
+		Updates(map[string]any{
+			"status":     SystemTaskStatusFailed,
+			"active_key": nil,
+			"error":      reason,
+			"updated_at": common.GetTimestamp(),
+		})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return false, nil
+	}
+	_ = DB.Where("task_id = ?", taskID).Delete(&SystemTaskLock{})
+	return true, nil
+}
+
 func FinishSystemTask(taskID string, lockedBy string, status SystemTaskStatus, resultPayload any, errorMessage string) error {
 	resultText, err := marshalSystemTaskJSON(resultPayload)
 	if err != nil {

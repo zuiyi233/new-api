@@ -947,7 +947,10 @@ export function transformFormDataToUpdatePayload(
     weight: formData.weight ?? 0,
     test_model: formData.test_model || null,
     auto_ban: formData.auto_ban ?? 1,
-    status: formData.status,
+    // LOCAL-ADAPT: 上游 rc.41 的 UpdateChannel 显式拒绝 body 携带 status
+    // (controller/channel.go:1134 → "无效的参数")，启停必须走专用端点
+    // POST /api/channel/:id/status；编辑表单不暴露 status 控件，故从更新
+    // payload 中剥离该字段，避免编辑任意渠道都报"无效的参数"。
     status_code_mapping: formData.status_code_mapping || null,
     tag: formData.tag || null,
     remark: formData.remark || '',

@@ -45,8 +45,10 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { SecureVerificationDialog } from '@/features/auth/secure-verification'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
 import { manageUser, resetUserPasskey, resetUserTwoFA } from '../api'
+import { useSecureUserWrite } from '../hooks/use-secure-user-write'
 import {
   USER_STATUS,
   USER_ROLE,
@@ -68,6 +70,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const { t } = useTranslation()
   const user = row.original
   const { setOpen, setCurrentRow, triggerRefresh } = useUsers()
+  const verification = useSecureUserWrite()
   const [resetPasskeyOpen, setResetPasskeyOpen] = useState(false)
   const [resetTwoFAOpen, setResetTwoFAOpen] = useState(false)
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false)
@@ -87,15 +90,29 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
   const handleManage = async (action: Exclude<ManageUserAction, 'delete'>) => {
     try {
-      const result = await manageUser(user.id, action)
-      if (result.success) {
-        toast.success(t(getUserActionMessage(action)))
-        triggerRefresh()
-      } else {
-        toast.error(
-          result.message || t('Failed to {{action}} user', { action })
-        )
-      }
+      // LOCAL-ADAPT: rc.41 对用户管理写操作强制 step-up proof（scope 绑定
+      // user_id+action）。由 useSecureUserWrite 在 403 时拉起验证并回放请求。
+      await verification.runWithProof(
+        (proof) =>
+          manageUser(user.id, action, proof).then((result) => {
+            if (result.success) {
+              toast.success(t(getUserActionMessage(action)))
+              triggerRefresh()
+            } else {
+              toast.error(
+                result.message || t('Failed to {{action}} user', { action })
+              )
+            }
+            return result
+          }),
+        {
+          scope: 'admin.user.manage',
+          context: { user_id: user.id, action },
+          preferredMethod: '2fa',
+          title: t('Security verification'),
+          description: t('Confirm your identity to manage this user.'),
+        }
+      )
     } catch (_error) {
       toast.error(t(ERROR_MESSAGES.UNEXPECTED))
     }
@@ -103,13 +120,25 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
   const handleResetPasskey = async () => {
     try {
-      const result = await resetUserPasskey(user.id)
-      if (result.success) {
-        toast.success(t('Passkey reset successfully'))
-        triggerRefresh()
-      } else {
-        toast.error(result.message || t('Failed to reset Passkey'))
-      }
+      await verification.runWithProof(
+        (proof) =>
+          resetUserPasskey(user.id, proof).then((result) => {
+            if (result.success) {
+              toast.success(t('Passkey reset successfully'))
+              triggerRefresh()
+            } else {
+              toast.error(result.message || t('Failed to reset Passkey'))
+            }
+            return result
+          }),
+        {
+          scope: 'admin.user.passkey.reset',
+          context: { user_id: user.id },
+          preferredMethod: '2fa',
+          title: t('Security verification'),
+          description: t('Confirm your identity to reset this user Passkey.'),
+        }
+      )
     } catch (_error) {
       toast.error(t(ERROR_MESSAGES.UNEXPECTED))
     } finally {
@@ -119,13 +148,25 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
   const handleResetTwoFA = async () => {
     try {
-      const result = await resetUserTwoFA(user.id)
-      if (result.success) {
-        toast.success(t('Two-factor authentication reset'))
-        triggerRefresh()
-      } else {
-        toast.error(result.message || t('Failed to reset 2FA'))
-      }
+      await verification.runWithProof(
+        (proof) =>
+          resetUserTwoFA(user.id, proof).then((result) => {
+            if (result.success) {
+              toast.success(t('Two-factor authentication reset'))
+              triggerRefresh()
+            } else {
+              toast.error(result.message || t('Failed to reset 2FA'))
+            }
+            return result
+          }),
+        {
+          scope: 'admin.user.2fa.disable',
+          context: { user_id: user.id },
+          preferredMethod: '2fa',
+          title: t('Security verification'),
+          description: t('Confirm your identity to reset this user 2FA setup.'),
+        }
+      )
     } catch (_error) {
       toast.error(t(ERROR_MESSAGES.UNEXPECTED))
     } finally {
@@ -338,6 +379,24 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         userId={user.id}
         username={user.username}
         onSuccess={triggerRefresh}
+      />
+
+      {/* LOCAL-ADAPT: 用户管理敏感写操作的 step-up 验证对话框（proof 签发）。 */}
+      <SecureVerificationDialog
+        open={verification.open}
+        onOpenChange={(open) => {
+          if (!open) {
+            verification.cancel()
+          }
+        }}
+        methods={verification.methods}
+        state={verification.state}
+        onVerify={async (method, code) => {
+          await verification.executeVerification(method, code)
+        }}
+        onCancel={verification.cancel}
+        onCodeChange={verification.setCode}
+        onMethodChange={verification.switchMethod}
       />
     </div>
   )

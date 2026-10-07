@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 import type {
   ConfirmPaymentComplianceResponse,
-  DeleteLogsResponse,
   FetchUpstreamRatiosRequest,
   SystemOptionsResponse,
   SystemTaskListResponse,
@@ -69,10 +68,15 @@ export async function confirmPaymentCompliance() {
   return res.data
 }
 
-export async function deleteLogsBefore(targetTimestamp: number) {
-  const res = await api.delete<DeleteLogsResponse>('/api/log/', {
-    params: { target_timestamp: targetTimestamp },
-  })
+export async function startLogCleanupTask(targetTimestamp: number) {
+  // LOCAL-ADAPT: 上游 rc.41 以异步 system task 承担日志清理
+  // （POST /api/system-task/log-cleanup），取代 backup 时期的同步
+  // DELETE /api/log/?target_timestamp= 端点（重建后 404）。
+  const res = await api.post<SystemTaskMutationResponse>(
+    '/api/system-task/log-cleanup',
+    undefined,
+    { params: { target_timestamp: targetTimestamp } }
+  )
   return res.data
 }
 

@@ -843,14 +843,16 @@ export function ChannelMutateDrawer({
     }
   }
 
-  const fetchChannelKey = useCallback(async () => {
+  // LOCAL-ADAPT: proof 参数为 step-up 验证签发的 single-use token，
+  // 转发到 X-Security-Proof 头供后端 SecureVerificationRequired 消费。
+  const fetchChannelKey = useCallback(async (proofToken?: string) => {
     if (!channelId) {
       throw new Error('Channel is not selected')
     }
 
     setIsChannelKeyLoading(true)
     try {
-      const res = await getChannelKey(channelId)
+      const res = await getChannelKey(channelId, proofToken)
       if (!res.success) {
         throw new Error(res.message || t('Failed to fetch channel key'))
       }
@@ -870,6 +872,7 @@ export function ChannelMutateDrawer({
     try {
       await withVerification(fetchChannelKey, {
         preferredMethod: 'passkey',
+        scope: 'channel.key.read',
         title: 'Verify to view channel key',
         description:
           'Use Passkey or 2FA to confirm your identity before revealing this channel key.',

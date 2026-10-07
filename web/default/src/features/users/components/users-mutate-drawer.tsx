@@ -82,6 +82,9 @@ import {
   transformUserToFormDefaults,
 } from '../lib'
 import { type User } from '../types'
+import { SecureVerificationDialog } from '@/features/auth/secure-verification'
+import { useSecureUserWrite } from '../hooks/use-secure-user-write'
+import { USER_ROLE } from '../constants'
 import { UserQuotaDialog } from './user-quota-dialog'
 import { useUsers } from './users-provider'
 
@@ -102,6 +105,7 @@ export function UsersMutateDrawer({
   const currentUser = useAuthStore((s) => s.auth.user)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [quotaDialogOpen, setQuotaDialogOpen] = useState(false)
+  const verification = useSecureUserWrite()
 
   // Fetch groups
   const { data: groupsData } = useQuery({
@@ -168,25 +172,55 @@ export function UsersMutateDrawer({
         permissionCatalog,
         canEditAdminPermissions
       )
-      const result = isUpdate
-        ? await updateUser(payload as typeof payload & { id: number })
-        : await createUser(payload)
 
-      if (result.success) {
-        toast.success(
-          isUpdate
-            ? t(SUCCESS_MESSAGES.USER_UPDATED)
-            : t(SUCCESS_MESSAGES.USER_CREATED)
-        )
-        onOpenChange(false)
-        triggerRefresh()
+      // LOCAL-ADAPT: rc.41 对建管理员号/改密/改管理员权限矩阵强制 step-up proof。
+      // 先无 proof 尝试，403 时由 useSecureUserWrite 拉起验证并按 scope 重放。
+      const requiresProof =
+        (isUpdate &&
+          Boolean(payload.password || payload.admin_permissions !== undefined)) ||
+        (!isUpdate && (payload.role ?? 0) >= USER_ROLE.ADMIN)
+
+      const runWrite = async (proof: string) => {
+        const result = isUpdate
+          ? await updateUser(
+              payload as typeof payload & { id: number },
+              proof
+            )
+          : await createUser(payload, proof)
+
+        if (result.success) {
+          toast.success(
+            isUpdate
+              ? t(SUCCESS_MESSAGES.USER_UPDATED)
+              : t(SUCCESS_MESSAGES.USER_CREATED)
+          )
+          onOpenChange(false)
+          triggerRefresh()
+        } else {
+          toast.error(
+            result.message ||
+              (isUpdate
+                ? t(ERROR_MESSAGES.UPDATE_FAILED)
+                : t(ERROR_MESSAGES.CREATE_FAILED))
+          )
+        }
+        return result
+      }
+
+      if (requiresProof) {
+        await verification.runWithProof(runWrite, {
+          scope: isUpdate ? 'admin.user.update' : 'admin.user.create',
+          context: isUpdate
+            ? { user_id: currentRow?.id ?? 0 }
+            : { role: payload.role ?? 0 },
+          preferredMethod: '2fa',
+          title: t('Security verification'),
+          description: isUpdate
+            ? t('Confirm your identity to update this user.')
+            : t('Confirm your identity to create this user.'),
+        })
       } else {
-        toast.error(
-          result.message ||
-            (isUpdate
-              ? t(ERROR_MESSAGES.UPDATE_FAILED)
-              : t(ERROR_MESSAGES.CREATE_FAILED))
-        )
+        await runWrite('')
       }
     } catch (_error) {
       toast.error(t(ERROR_MESSAGES.UNEXPECTED))
@@ -586,6 +620,24 @@ export function UsersMutateDrawer({
           onSuccess={refreshUserData}
         />
       )}
+
+      {/* LOCAL-ADAPT: 建号/改密/改权限的 step-up 验证对话框（proof 签发）。 */}
+      <SecureVerificationDialog
+        open={verification.open}
+        onOpenChange={(open) => {
+          if (!open) {
+            verification.cancel()
+          }
+        }}
+        methods={verification.methods}
+        state={verification.state}
+        onVerify={async (method, code) => {
+          await verification.executeVerification(method, code)
+        }}
+        onCancel={verification.cancel}
+        onCodeChange={verification.setCode}
+        onMethodChange={verification.switchMethod}
+      />
     </>
   )
 }

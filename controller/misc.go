@@ -111,21 +111,24 @@ func GetStatus(c *gin.Context) {
 		"HeaderNavModules":    common.OptionMap["HeaderNavModules"],
 		"SidebarModulesAdmin": common.OptionMap["SidebarModulesAdmin"],
 
-		"oidc_enabled":                system_setting.GetOIDCSettings().Enabled,
-		"oidc_client_id":              system_setting.GetOIDCSettings().ClientId,
-		"oidc_authorization_endpoint": system_setting.GetOIDCSettings().AuthorizationEndpoint,
-		"oidc_display_name":           system_setting.GetOIDCSettings().GetEffectiveDisplayName(),
-		"passkey_login":               passkeySetting.Enabled,
-		"passkey_display_name":        passkeySetting.RPDisplayName,
-		"passkey_rp_id":               passkeySetting.EffectiveRPID(),
-		"passkey_rp_ids":              passkeySetting.RelyingPartyIDs(),
-		"passkey_allow_insecure":      passkeySetting.AllowInsecureOrigin,
-		"passkey_user_verification":   passkeySetting.UserVerification,
-		"passkey_attachment":          passkeySetting.AttachmentPreference,
-		"setup":                       constant.Setup,
-		"user_agreement_enabled":      legalSetting.UserAgreement != "",
-		"privacy_policy_enabled":      legalSetting.PrivacyPolicy != "",
-		"checkin_enabled":             operation_setting.GetCheckinSetting().Enabled,
+		"oidc_enabled":                   system_setting.GetOIDCSettings().Enabled,
+		"oidc_client_id":                 system_setting.GetOIDCSettings().ClientId,
+		"oidc_authorization_endpoint":    system_setting.GetOIDCSettings().AuthorizationEndpoint,
+		"oidc_display_name":              system_setting.GetOIDCSettings().GetEffectiveDisplayName(),
+		"passkey_login":                  passkeySetting.Enabled,
+		"passkey_display_name":           passkeySetting.RPDisplayName,
+		"passkey_rp_id":                  passkeySetting.EffectiveRPID(),
+		"passkey_rp_ids":                 passkeySetting.RelyingPartyIDs(),
+		"passkey_allow_insecure":         passkeySetting.AllowInsecureOrigin,
+		"passkey_user_verification":      passkeySetting.UserVerification,
+		"passkey_attachment":             passkeySetting.AttachmentPreference,
+		"setup":                          constant.Setup,
+		"user_agreement_enabled":         legalSetting.UserAgreement != "",
+		"privacy_policy_enabled":         legalSetting.PrivacyPolicy != "",
+		"refund_policy_enabled":          legalSetting.RefundPolicy != "",
+		"usage_policy_enabled":           legalSetting.UsagePolicy != "",
+		"service_specific_terms_enabled": legalSetting.ServiceSpecificTerms != "",
+		"checkin_enabled":                operation_setting.GetCheckinSetting().Enabled,
 	}
 
 	// 根据启用状态注入可选内容
@@ -195,6 +198,20 @@ func GetUserAgreement(c *gin.Context) {
 
 func GetPrivacyPolicy(c *gin.Context) {
 	serveRevalidatedJSON(c, system_setting.GetLegalSettings().PrivacyPolicy)
+}
+
+// LOCAL-ADAPT: 以下三组法律文本端点自 backup/pre-rebuild-20261004 恢复，
+// 与 rc.41 既有 user-agreement/privacy-policy 保持同一弱 ETag 304 语义。
+func GetRefundPolicy(c *gin.Context) {
+	serveRevalidatedJSON(c, system_setting.GetLegalSettings().RefundPolicy)
+}
+
+func GetUsagePolicy(c *gin.Context) {
+	serveRevalidatedJSON(c, system_setting.GetLegalSettings().UsagePolicy)
+}
+
+func GetServiceSpecificTerms(c *gin.Context) {
+	serveRevalidatedJSON(c, system_setting.GetLegalSettings().ServiceSpecificTerms)
 }
 
 func GetMidjourney(c *gin.Context) {

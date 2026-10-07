@@ -29,29 +29,47 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { SecureVerificationDialog } from '@/features/auth/secure-verification'
 import { deleteUser } from '../api'
 import { ERROR_MESSAGES } from '../constants'
 import { getUserActionMessage } from '../lib'
+import { useSecureUserWrite } from '../hooks/use-secure-user-write'
 import { useUsers } from './users-provider'
 
 export function UsersDeleteDialog() {
   const { t } = useTranslation()
   const { open, setOpen, currentRow, triggerRefresh } = useUsers()
   const [isDeleting, setIsDeleting] = useState(false)
+  const verification = useSecureUserWrite()
+  const userId = currentRow?.id
 
   const handleDelete = async () => {
-    if (!currentRow) return
+    if (!userId) return
 
     setIsDeleting(true)
     try {
-      const result = await deleteUser(currentRow.id)
-      if (result.success) {
-        toast.success(t(getUserActionMessage('delete')))
-        setOpen(null)
-        triggerRefresh()
-      } else {
-        toast.error(result.message || t(ERROR_MESSAGES.DELETE_FAILED))
-      }
+      // LOCAL-ADAPT: rc.41 删除用户强制 step-up proof（scope admin.user.delete，
+      // context 绑定 user_id）；403 时自动拉起验证并携带 proof 重放。
+      await verification.runWithProof(
+        (proof) =>
+          deleteUser(userId, proof).then((result) => {
+            if (result.success) {
+              toast.success(t(getUserActionMessage('delete')))
+              setOpen(null)
+              triggerRefresh()
+            } else {
+              toast.error(result.message || t(ERROR_MESSAGES.DELETE_FAILED))
+            }
+            return result
+          }),
+        {
+          scope: 'admin.user.delete',
+          context: { user_id: userId },
+          preferredMethod: '2fa',
+          title: t('Security verification'),
+          description: t('Confirm your identity to delete this user.'),
+        }
+      )
     } catch (_error) {
       toast.error(t(ERROR_MESSAGES.UNEXPECTED))
     } finally {
@@ -86,6 +104,24 @@ export function UsersDeleteDialog() {
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
+
+      {/* LOCAL-ADAPT: 删除操作的 step-up 验证对话框（proof 签发）。 */}
+      <SecureVerificationDialog
+        open={verification.open}
+        onOpenChange={(open) => {
+          if (!open) {
+            verification.cancel()
+          }
+        }}
+        methods={verification.methods}
+        state={verification.state}
+        onVerify={async (method, code) => {
+          await verification.executeVerification(method, code)
+        }}
+        onCancel={verification.cancel}
+        onCodeChange={verification.setCode}
+        onMethodChange={verification.switchMethod}
+      />
     </AlertDialog>
   )
 }

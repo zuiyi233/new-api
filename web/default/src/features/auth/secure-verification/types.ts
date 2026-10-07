@@ -30,6 +30,9 @@ export interface SecureVerificationState {
   code: string
   title?: string
   description?: string
+  // LOCAL-ADAPT: step-up proof 的 scope/context 绑定，签发与消费必须一致。
+  scope?: string
+  context?: Record<string, unknown>
 }
 
 export interface UseSecureVerificationOptions {
@@ -43,4 +46,7 @@ export interface StartVerificationOptions {
   preferredMethod?: VerificationMethod
   title?: string
   description?: string
+  // LOCAL-ADAPT: 目标敏感操作的验证 scope（如 admin.user.manage）与绑定上下文。
+  scope?: string
+  context?: Record<string, unknown>
 }

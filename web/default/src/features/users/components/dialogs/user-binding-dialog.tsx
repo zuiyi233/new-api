@@ -46,6 +46,7 @@ import {
 } from '@/components/ui/tooltip'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
+import { SecureVerificationDialog } from '@/features/auth/secure-verification'
 import { StatusBadge } from '@/components/status-badge'
 import {
   indexCustomOAuthBindings,
@@ -58,6 +59,7 @@ import {
   adminClearUserBinding,
   adminUnbindCustomOAuth,
 } from '../../api'
+import { useSecureUserWrite } from '../../hooks/use-secure-user-write'
 import type { User } from '../../types'
 
 interface Props {
@@ -172,6 +174,7 @@ export function UserBindingDialog(props: Props) {
   const [showBoundOnly, setShowBoundOnly] = useState(true)
   const [unbindTarget, setUnbindTarget] = useState<BindingItem | null>(null)
   const [unbinding, setUnbinding] = useState(false)
+  const verification = useSecureUserWrite()
   const { data: statusInfo, isLoading: statusLoading } = useQuery({
     ...statusQueryOptions,
     enabled: props.open && !!props.userId,
@@ -282,23 +285,41 @@ export function UserBindingDialog(props: Props) {
     if (!unbindTarget || !props.userId) return
     setUnbinding(true)
     try {
-      let res
-      if (unbindTarget.type === 'builtin') {
-        res = await adminClearUserBinding(props.userId, unbindTarget.key)
-      } else if (unbindTarget.providerId) {
-        res = await adminUnbindCustomOAuth(
-          props.userId,
-          unbindTarget.providerId
-        )
+      const target = unbindTarget
+      const finishUnbind = async (res?: { success?: boolean; message?: string }) => {
+        if (res?.success) {
+          toast.success(t('Unbound {{provider}}', { provider: target.label }))
+          await fetchData()
+          props.onUnbindSuccess?.()
+        } else {
+          toast.error(res?.message || t('Unbind failed'))
+        }
       }
-      if (res?.success) {
-        toast.success(
-          t('Unbound {{provider}}', { provider: unbindTarget.label })
+      if (target.type === 'builtin') {
+        // LOCAL-ADAPT: rc.41 解绑内置绑定强制 step-up proof
+        // （scope admin.user.binding.clear，context 绑定 user_id + binding_type）。
+        await verification.runWithProof(
+          (proof) =>
+            adminClearUserBinding(props.userId!, target.key, proof).then(
+              (res) => {
+                void finishUnbind(res)
+                return res
+              }
+            ),
+          {
+            scope: 'admin.user.binding.clear',
+            context: { user_id: props.userId, binding_type: target.key },
+            preferredMethod: '2fa',
+            title: t('Security verification'),
+            description: t('Confirm your identity to unbind this account.'),
+          }
         )
-        await fetchData()
-        props.onUnbindSuccess?.()
-      } else {
-        toast.error(res?.message || t('Unbind failed'))
+      } else if (target.providerId) {
+        const res = await adminUnbindCustomOAuth(
+          props.userId,
+          target.providerId
+        )
+        await finishUnbind(res)
       }
     } catch {
       toast.error(t('Unbind failed'))
@@ -444,6 +465,24 @@ export function UserBindingDialog(props: Props) {
         destructive
         handleConfirm={handleUnbind}
         isLoading={unbinding}
+      />
+
+      {/* LOCAL-ADAPT: 解绑操作的 step-up 验证对话框（proof 签发）。 */}
+      <SecureVerificationDialog
+        open={verification.open}
+        onOpenChange={(open) => {
+          if (!open) {
+            verification.cancel()
+          }
+        }}
+        methods={verification.methods}
+        state={verification.state}
+        onVerify={async (method, code) => {
+          await verification.executeVerification(method, code)
+        }}
+        onCancel={verification.cancel}
+        onCodeChange={verification.setCode}
+        onMethodChange={verification.switchMethod}
       />
     </>
   )

@@ -37,9 +37,11 @@ export async function deleteStaleSystemInstances() {
 }
 
 export async function deleteStaleSystemInstance(nodeName: string) {
+  // LOCAL-ADAPT: 上游 rc.41 的删除单实例路由为
+  // DELETE /api/system-info/instances/:node_name（路径参数），
+  // 旧前端用 query 参数 ?node_name= 会命中 404。
   const res = await api.delete<SystemInstanceDeleteResponse>(
-    '/api/system-info/instances',
-    { params: { node_name: nodeName } }
+    `/api/system-info/instances/${encodeURIComponent(nodeName)}`
   )
   return res.data
 }
