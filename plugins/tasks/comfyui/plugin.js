@@ -69,10 +69,11 @@ export const meta = {
     en: "Local ComfyUI audio, video, and image generation",
     zh: "本地 ComfyUI 音频、视频与图像生成",
   },
-  version: "1.0.0",
+  version: "1.0.1",
   author: { name: "QuantumNous" },
-  // Default upstream for type-61 channels; loopback addresses are allowed.
-  baseUrl: "http://127.0.0.1:8188",
+  // No default baseUrl: the administrator must set the channel Base URL
+  // explicitly. A loopback default would silently point at the gateway host
+  // itself when ComfyUI actually runs on another server.
   models: [MUSIC_MODEL, VIDEO_MODEL, IMAGE_MODEL],
   fetchMode: "per_task",
   usageSchema: COMBO_USAGE_SCHEMA,
@@ -470,6 +471,17 @@ function chosenModel(ctx, canonical) {
   return model;
 }
 
+// Stock ComfyUI performs no authentication, so the header is omitted when the
+// channel key is empty. When ComfyUI sits behind an authenticating reverse
+// proxy on another server, the administrator fills the channel key and it
+// travels as a Bearer credential on every submit, poll, and artifact request.
+function comfyHeaders(ctx, extra) {
+  const headers = Object.assign({}, extra);
+  const key = trimmed(ctx.apiKey);
+  if (key) headers.Authorization = "Bearer " + key;
+  return headers;
+}
+
 export function buildSubmitRequest(ctx) {
   const req = ctx.requestBody || {};
   const model = canonicalModel(ctx);
@@ -481,9 +493,7 @@ export function buildSubmitRequest(ctx) {
   return {
     url: ctx.baseUrl + "/prompt",
     method: "POST",
-    // ComfyUI has no authentication; a Bearer header built from an empty key
-    // would be sent, so only the JSON content type is present.
-    headers: { "Content-Type": "application/json" },
+    headers: comfyHeaders(ctx, { "Content-Type": "application/json" }),
     body: { prompt: workflow, client_id: CLIENT_ID_PREFIX + utils.uuid() },
   };
 }
@@ -509,7 +519,7 @@ export function buildQueryRequest(ctx) {
   return {
     url: ctx.baseUrl + "/history/" + encodeURIComponent(ctx.taskId),
     method: "GET",
-    headers: { Accept: "application/json" },
+    headers: comfyHeaders(ctx, { Accept: "application/json" }),
   };
 }
 
@@ -668,6 +678,7 @@ export function buildContentRequest(ctx) {
   return {
     url: viewURL(ctx.baseUrl, file),
     method: ctx.clientRequest.method,
+    headers: comfyHeaders(ctx, {}),
   };
 }
 

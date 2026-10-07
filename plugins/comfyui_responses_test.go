@@ -71,9 +71,11 @@ func TestComfyUIManifestAndBindings(t *testing.T) {
 	t.Run("declares the documented manifest", func(t *testing.T) {
 		assert.Equal(t, "comfyui", plugin.Meta.Key)
 		assert.Equal(t, "ComfyUI", plugin.Meta.Name)
-		assert.Equal(t, "1.0.0", plugin.Meta.Version)
+		assert.Equal(t, "1.0.1", plugin.Meta.Version)
 		assert.Equal(t, "per_task", plugin.Meta.FetchMode)
-		assert.Equal(t, comfyUIBaseURL, plugin.Meta.BaseURL)
+		// No default base URL: the channel must point at the real ComfyUI
+		// server explicitly instead of silently targeting the gateway host.
+		assert.Empty(t, plugin.Meta.BaseURL)
 		assert.ElementsMatch(t, []string{comfyUIMusicModel, comfyUIVideoModel, comfyUIImageModel}, plugin.Meta.Models)
 		protocols := make([]string, 0, len(plugin.Meta.Protocols))
 		for _, claim := range plugin.Meta.Protocols {
@@ -397,6 +399,30 @@ func TestComfyUIArtifactsAndContent(t *testing.T) {
 		}
 		descriptor := callComfyUIRaw(t, plugin, "buildContentRequest", contentCtx).(map[string]any)
 		assert.Equal(t, comfyUIBaseURL+"/view?filename=video_00001_.mp4&subfolder=recon&type=output", descriptor["url"])
+	})
+
+	t.Run("sends the channel key as a Bearer credential only when set", func(t *testing.T) {
+		const channelKey = "reverse-proxy-secret"
+		keyedSubmit := comfyUIMusicSubmitContext(map[string]any{"model": comfyUIMusicModel, "lyrics": "x", "max_duration": 60})
+		keyedSubmit["apiKey"] = channelKey
+		submit := callComfyUIRaw(t, plugin, "buildSubmitRequest", keyedSubmit).(map[string]any)
+		submitHeaders, ok := submit["headers"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "Bearer "+channelKey, submitHeaders["Authorization"])
+
+		query := callComfyUIRaw(t, plugin, "buildQueryRequest", map[string]any{
+			"baseUrl": comfyUIBaseURL, "apiKey": channelKey, "taskId": "prompt-1",
+		}).(map[string]any)
+		assert.Equal(t, "Bearer "+channelKey, query["headers"].(map[string]any)["Authorization"])
+
+		content := callComfyUIRaw(t, plugin, "buildContentRequest", map[string]any{
+			"baseUrl": comfyUIBaseURL, "apiKey": channelKey, "artifactKey": "image-0",
+			"clientRequest": map[string]any{"method": "GET"},
+			"data": map[string]any{"files": []any{
+				map[string]any{"filename": "a.png", "subfolder": "newapi", "type": "output", "kind": "image"},
+			}},
+		}).(map[string]any)
+		assert.Equal(t, "Bearer "+channelKey, content["headers"].(map[string]any)["Authorization"])
 	})
 
 	t.Run("rejects an unknown artifact key", func(t *testing.T) {
