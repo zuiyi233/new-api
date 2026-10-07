@@ -2136,6 +2136,7 @@ func ApplyTaskTokenDeltaWithReceipt(requestId string, userId int, tokenId int, t
 	var preRemain, preUsed int64
 	cacheTokenKey := tokenKey
 	cacheDelta := false
+	exhausted := false // LOCAL-ADAPT: 结算时令牌余额耗尽(扣到 0 并禁用)
 	if delta != 0 && common.RedisEnabled {
 		snap, snapErr := loadTokenQuotaSnapshot(tokenId)
 		if snapErr != nil {
@@ -2228,7 +2229,36 @@ func ApplyTaskTokenDeltaWithReceipt(requestId string, userId int, tokenId int, t
 				return result.Error
 			}
 			if result.RowsAffected == 0 {
-				return errors.New("task token quota adjustment did not affect a token")
+				// LOCAL-ADAPT: 预扣只按输入估算(输出消耗可能远超预扣),非
+				// unlimited 令牌余额不足以覆盖本次实际消费时,按"余额耗尽"处理:
+				// remain 归零、used 记实际消费(超出部分由用户余额兜底,用户维度
+				// 已在 funding 结算中扣除)、令牌置 exhausted 使额度管控闭环。
+				// 上游以"扣成负数+下次拒绝"达成同一目标,与本地 fail-closed
+				// (余额不可扣负)不兼容;直接报错会造成令牌记账永久漂移。
+				result = tx.Model(&Token{}).
+					Where("id = ? AND user_id = ? AND status = ?", tokenId, userId, common.TokenStatusEnabled).
+					Updates(map[string]interface{}{
+						"remain_quota":  0,
+						"used_quota":    gorm.Expr("used_quota + ?", amount),
+						"status":        common.TokenStatusExhausted,
+						"accessed_time": common.GetTimestamp(),
+					})
+				if result.Error != nil {
+					return result.Error
+				}
+				if result.RowsAffected == 0 {
+					return errors.New("task token quota adjustment did not affect a token")
+				}
+				exhausted = true
+				applied = true
+				record.Status = "settled"
+				record.SettlementDelta = int64(delta)
+				record.SettlementActual = actualQuota
+				if err := tx.Save(&record).Error; err != nil {
+					return err
+				}
+				common.SysLog(fmt.Sprintf("token quota exhausted during settlement (token_id=%d, user_id=%d, consume=%d): token disabled", tokenId, userId, amount))
+				return nil
 			}
 			applied = true
 		}
@@ -2240,7 +2270,13 @@ func ApplyTaskTokenDeltaWithReceipt(requestId string, userId int, tokenId int, t
 		return err
 	}
 
-	if applied && cacheDelta {
+	if exhausted {
+		// LOCAL-ADAPT: 令牌已耗尽禁用,缓存同步不走 CAS 增量(会算出负余额),
+		// 直接失效由下次读取从 DB 水合。
+		if cacheErr := invalidateTokenCacheForMutation(cacheTokenKey); cacheErr != nil {
+			common.SysLog("failed to invalidate exhausted token cache: " + cacheErr.Error())
+		}
+	} else if applied && cacheDelta {
 		amount := int64(delta)
 		if amount < 0 {
 			amount = -amount
