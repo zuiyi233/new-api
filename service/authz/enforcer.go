@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/casbin/casbin/v2"
 	casbinmodel "github.com/casbin/casbin/v2/model"
 	"gorm.io/gorm"
@@ -31,6 +32,14 @@ m = r.sub == p.sub && r.obj == p.obj && r.act == p.act && p.eft == "allow"
 `
 
 func Init(db *gorm.DB) error {
+	// A slave node starts before the master's migration has created casbin_rule
+	// on the shared database (slave InitDB skips migrateDB by design). LoadPolicy
+	// below would otherwise fail with 1146 and make the node crash-loop until the
+	// master's migration lands. AutoMigrate is idempotent: when the master already
+	// created the table it is a no-op.
+	if err := db.AutoMigrate(&model.CasbinRule{}); err != nil {
+		return err
+	}
 	if common.IsMasterNode {
 		if err := seedBuiltInRoles(db); err != nil {
 			return err

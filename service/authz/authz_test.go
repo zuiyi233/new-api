@@ -77,6 +77,30 @@ func TestInitOnSlaveOnlyLoadsPolicies(t *testing.T) {
 	assert.False(t, Can(2, common.RoleAdminUser, ChannelRead))
 }
 
+// Regression for the production 31 deploy: a slave node starts before the
+// master's migration has created casbin_rule (slaves skip migrateDB by design),
+// and authz.Init used to LoadPolicy against the missing table, FatalLog and
+// crash-loop until the master's migration landed. Init must create the table
+// idempotently so the slave comes up cleanly.
+func TestInitOnSlaveMissingCasbinTableCreatesIt(t *testing.T) {
+	wasMaster := common.IsMasterNode
+	common.IsMasterNode = false
+	t.Cleanup(func() {
+		common.IsMasterNode = wasMaster
+	})
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	// Deliberately do NOT migrate CasbinRule: simulate a DB the master has not
+	// migrated yet.
+
+	require.NoError(t, Init(db))
+
+	var policyCount int64
+	require.NoError(t, db.Model(&model.CasbinRule{}).Count(&policyCount).Error)
+	assert.Zero(t, policyCount)
+	assert.False(t, Can(2, common.RoleAdminUser, ChannelRead))
+}
+
 func TestLegacyScopedPoliciesDoNotExpandPermissions(t *testing.T) {
 	for _, master := range []bool{true, false} {
 		name := "master"
