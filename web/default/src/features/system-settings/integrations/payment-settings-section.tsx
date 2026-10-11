@@ -25,6 +25,7 @@ import { Code2, Eye, ShieldAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
 import {
   Alert,
   AlertAction,
@@ -755,7 +756,9 @@ export function PaymentSettingsSection({
         return
       }
 
-      const reason = typeof body?.data === 'string' ? body.data : undefined
+      const reason =
+        getPaymentErrorTranslation(body) ??
+        (typeof body?.data === 'string' ? body.data : undefined)
       toast.error(
         reason
           ? `${t('Waffo Pancake save failed')}: ${reason}`

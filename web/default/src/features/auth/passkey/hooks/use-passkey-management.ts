@@ -31,6 +31,7 @@ import {
   finishPasskeyRegistration,
   getPasskeyStatus,
 } from '../api'
+import { getServerMessage } from '@/lib/server-error-message'
 import type { PasskeyStatus } from '../types'
 
 interface UsePasskeyManagementOptions {
@@ -57,7 +58,9 @@ export function usePasskeyManagement(
         onStatusChange?.(res.data ?? null)
       } else {
         setStatus(null)
-        toast.error(res.message || i18next.t('Failed to load Passkey status'))
+        toast.error(
+          getServerMessage(res) || i18next.t('Failed to load Passkey status')
+        )
       }
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -94,7 +97,7 @@ export function usePasskeyManagement(
       const beginResponse = await beginPasskeyRegistration()
       if (!beginResponse.success) {
         toast.error(
-          beginResponse.message ||
+          getServerMessage(beginResponse) ||
             i18next.t('Failed to start Passkey registration')
         )
         return false
@@ -121,7 +124,8 @@ export function usePasskeyManagement(
       const finishResponse = await finishPasskeyRegistration(attestation)
       if (!finishResponse.success) {
         toast.error(
-          finishResponse.message || i18next.t('Failed to register Passkey')
+          getServerMessage(finishResponse) ||
+            i18next.t('Failed to register Passkey')
         )
         return false
       }
@@ -152,7 +156,9 @@ export function usePasskeyManagement(
     try {
       const res = await deletePasskey()
       if (!res.success) {
-        toast.error(res.message || i18next.t('Failed to remove Passkey'))
+        toast.error(
+          getServerMessage(res) || i18next.t('Failed to remove Passkey')
+        )
         return false
       }
 

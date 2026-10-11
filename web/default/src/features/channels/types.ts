@@ -145,10 +145,12 @@ export interface AdvancedCustomRouteAuth {
 export type AdvancedCustomConverter =
   | 'none'
   | 'anthropic_messages_to_openai_chat_completions'
+  | 'claude_messages_to_openai_responses'
   | 'openai_chat_completions_to_anthropic_messages'
   | 'openai_chat_completions_to_openai_responses'
   | 'openai_responses_to_openai_chat_completions'
   | 'gemini_generate_content_to_openai_chat_completions'
+  | 'gemini_generate_content_to_openai_responses'
   | 'openai_chat_completions_to_gemini_generate_content'
 
 export type AdvancedCustomAuthType = 'none' | 'header' | 'query'

@@ -22,6 +22,7 @@ import { Loader2, RefreshCw, Trash2, Download, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { getCommonHeaders } from '@/lib/api'
+import { getServerMessage } from '@/lib/server-error-message'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -114,8 +115,8 @@ export function OllamaModelsDialog({
           })
           if (payloadLive?.success) {
             normalized = normalizeOllamaModels(payloadLive.data)
-          } else if (payloadLive?.message) {
-            lastErr = String(payloadLive.message)
+          } else {
+            lastErr = getServerMessage(payloadLive) || ''
           }
         } catch (err: unknown) {
           lastErr = err instanceof Error ? err.message : ''
@@ -129,7 +130,7 @@ export function OllamaModelsDialog({
           normalized = normalizeOllamaModels(payload.data)
           lastErr = ''
         } else {
-          lastErr = String(payload?.message || '')
+          lastErr = getServerMessage(payload) || ''
         }
       }
 

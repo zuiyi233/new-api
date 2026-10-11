@@ -24,6 +24,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
+  getPaymentErrorTranslation,
+} from '@/features/wallet/lib/payment'
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -162,7 +165,9 @@ export function WaffoPancakeSettingsSection({
         ) {
           stores = (body.data as { stores: CatalogStore[] }).stores ?? []
         } else {
-          const reason = typeof body?.data === 'string' ? body.data : undefined
+          const reason =
+            getPaymentErrorTranslation(body) ??
+            (typeof body?.data === 'string' ? body.data : undefined)
           toast.error(
             reason
               ? `${t('Credentials verification failed')}: ${reason}`
@@ -325,6 +330,7 @@ export function WaffoPancakeSettingsSection({
       }
       const reason =
         errData?.error ??
+        getPaymentErrorTranslation(body) ??
         (typeof body?.data === 'string' ? body.data : undefined)
       toast.error(
         reason ? `${t('Creation failed')}: ${reason}` : t('Creation failed')

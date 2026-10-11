@@ -29,6 +29,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import dayjs from '@/lib/dayjs'
+import { getServerMessage } from '@/lib/server-error-message'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
@@ -385,7 +386,7 @@ export function CodexUsageDialog({
 
   const errorMessage =
     response?.success === false
-      ? response?.message?.trim() || t('Failed to fetch usage')
+      ? getServerMessage(response)?.trim() || t('Failed to fetch usage')
       : ''
 
   const rawJsonText = useMemo(() => {

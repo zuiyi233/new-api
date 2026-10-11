@@ -20,7 +20,9 @@ For commercial licensing, please contact support@quantumnous.com
 import { useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Zap } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { formatTimestampToDate, formatTokens } from '@/lib/format'
+import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import {
   Tooltip,
@@ -208,7 +210,11 @@ export function createFailReasonColumn<T>(config: {
       <DataTableColumnHeader column={column} title={headerLabel} />
     ),
     cell: function FailReasonCell({ row }) {
-      const failReason = row.getValue(accessorKey) as string
+      const { t } = useTranslation()
+      const failReason = translateServerText(
+        t,
+        row.getValue(accessorKey) as string
+      )
       const [dialogOpen, setDialogOpen] = useState(false)
 
       if (!failReason) {

@@ -14,6 +14,13 @@
   "Does not check healthy channels. It only rechecks auto-disabled channels and restores them after they recover.": "Does not check healthy channels. It only rechecks auto-disabled channels and restores them after they recover.",
   "Periodically checks all channels except manually disabled ones to detect failures and recover channels automatically.": "Periodically checks all channels except manually disabled ones to detect failures and recover channels automatically.",
   "How frequently the system checks auto-disabled channels for recovery": "How frequently the system checks auto-disabled channels for recovery",
+  "Confirm your identity to manage this user.": "Confirm your identity to manage this user.",
+  "Confirm your identity to reset this user Passkey.": "Confirm your identity to reset this user Passkey.",
+  "Confirm your identity to reset this user 2FA setup.": "Confirm your identity to reset this user 2FA setup.",
+  "Confirm your identity to delete this user.": "Confirm your identity to delete this user.",
+  "Confirm your identity to update this user.": "Confirm your identity to update this user.",
+  "Confirm your identity to create this user.": "Confirm your identity to create this user.",
+  "Confirm your identity to unbind this account.": "Confirm your identity to unbind this account.",
   "Applying a preset replaces the plan configuration but does not save it. You can refine the values before submitting.": "Applying a preset replaces the plan configuration but does not save it. You can refine the values before submitting.",
   "This announcement will be removed from the list.": "This announcement will be removed from the list.",
   "A user whose spending today is {{min}} to {{max}} matches this tier.": "A user whose spending today is {{min}} to {{max}} matches this tier.",
@@ -242,5 +249,7 @@
   "The model that was requested": "The model that was requested",
   "The upstream channel that served the requests": "The upstream channel that served the requests",
   "The user group applied to the requests": "The user group applied to the requests",
-  "The user who made the requests": "The user who made the requests"
+  "The user who made the requests": "The user who made the requests",
+  "This will delete all <strong>used</strong>, <strong>disabled</strong>, and <strong>expired</strong> redemption codes.": "This will delete all <strong>used</strong>, <strong>disabled</strong>, and <strong>expired</strong> redemption codes.",
+  "Type <username/> to confirm": "Type <username/> to confirm"
 }

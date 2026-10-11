@@ -20,6 +20,7 @@ import { useState, useEffect, useCallback } from 'react'
 import i18next from 'i18next'
 import { toast } from 'sonner'
 import { getSelf } from '@/lib/api'
+import { getServerMessage } from '@/lib/server-error-message'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { getAffiliateCode, transferAffiliateQuota } from '../api'
 import { generateAffiliateLink } from '../lib'
@@ -66,12 +67,14 @@ export function useAffiliate() {
       const response = await transferAffiliateQuota({ quota })
 
       if (response.success) {
-        toast.success(response.message || i18next.t('Transfer successful'))
+        toast.success(
+          getServerMessage(response) || i18next.t('Transfer successful')
+        )
         await getSelf()
         return true
       }
 
-      toast.error(response.message || i18next.t('Transfer failed'))
+      toast.error(getServerMessage(response) || i18next.t('Transfer failed'))
       return false
     } catch (_error) {
       toast.error(i18next.t('Transfer failed'))

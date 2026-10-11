@@ -46,6 +46,7 @@ import {
   modelGroupSelectorLayoutClasses,
   scrollSelectedOptionIntoView,
 } from './model-group-selector-layout'
+import { formatGroupDetail } from './model-group-detail'
 
 interface ModelOption {
   label: string
@@ -57,7 +58,7 @@ interface ModelOption {
 interface GroupOption {
   label: string
   value: string
-  ratio?: number
+  ratio?: number | string
   desc?: string
   description?: string
 }
@@ -424,13 +425,7 @@ export const GroupSelector: React.FC<GroupSelectorProps> = React.memo(
                     </span>
                     {(group.desc || group.description) && (
                       <div className='text-muted-foreground truncate text-[9px] leading-tight'>
-                        {group.desc || group.description}
-                        {group.ratio && (
-                          <>
-                            {' · '}
-                            {t('Ratio: {{value}}', { value: group.ratio })}
-                          </>
-                        )}
+                        {formatGroupDetail(group, t)}
                       </div>
                     )}
                   </div>
@@ -486,15 +481,7 @@ export const GroupSelector: React.FC<GroupSelectorProps> = React.memo(
                           </span>
                           {(group.desc || group.description) && (
                             <div className='text-muted-foreground mt-0.5 text-xs'>
-                              {group.desc || group.description}
-                              {group.ratio && (
-                                <>
-                                  {' · '}
-                                  {t('Ratio: {{value}}', {
-                                    value: group.ratio,
-                                  })}
-                                </>
-                              )}
+                              {formatGroupDetail(group, t)}
                             </div>
                           )}
                         </div>

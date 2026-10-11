@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import axios, { type AxiosRequestConfig } from 'axios'
 import { t } from 'i18next'
 import { toast } from 'sonner'
+import { getServerMessage } from '@/lib/server-error-message'
 import { useAuthStore, type AuthBundle } from '@/stores/auth-store'
 
 declare module 'axios' {
@@ -179,7 +180,7 @@ api.interceptors.response.use(
     ) {
       if (!response.data.success) {
         // Show error toast for business failures
-        const msg = response.data.message || t('Request failed')
+        const msg = getServerMessage(response.data) || t('Request failed')
         toast.error(msg)
       }
     }
@@ -237,7 +238,9 @@ api.interceptors.response.use(
     } else if (!skip) {
       // Other errors: show error message from response or default
       const msg =
-        error?.response?.data?.message || error?.message || t('Request failed')
+        getServerMessage(error?.response?.data) ||
+        error?.message ||
+        t('Request failed')
       toast.error(msg)
     }
     return Promise.reject(error)

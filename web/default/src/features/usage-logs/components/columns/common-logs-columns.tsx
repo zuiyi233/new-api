@@ -43,6 +43,8 @@ import {
   parseLogOther,
   isViolationFeeLog,
   renderAuditContent,
+  renderLogContent,
+  logTokenName,
   formatRequestRuleSummary,
 } from '../../lib/format'
 import {
@@ -118,10 +120,11 @@ function buildTypeDetailSegments(
     return [{ text: log.content, danger: true }]
   }
 
-  // Audit (type=3) and login (type=7) logs: render localized content from the
-  // structured op descriptor instead of the raw (English-fallback) content.
-  if (log.type === 3 || log.type === 7) {
-    const text = renderAuditContent(other, t)
+  // Top-up, audit, and login logs can carry a localized operation descriptor.
+  // When no op template matches, fall back to structured content_parts that
+  // follow the viewer's language.
+  if (log.type === 1 || log.type === 3 || log.type === 7) {
+    const text = renderAuditContent(other, t) ?? renderLogContent(other, t)
     return text ? [{ text }] : []
   }
 
@@ -508,7 +511,7 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
       const log = row.original
       if (!isDisplayableLogType(log.type)) return null
 
-      const tokenName = log.token_name
+      const tokenName = logTokenName(log, t)
       if (!tokenName) return null
 
       const other = parseLogOther(log.other)
@@ -531,7 +534,7 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
                 <StatusBadge
                   label={displayName}
                   icon={KeyRound}
-                  copyText={sensitiveVisible ? tokenName : undefined}
+                  copyText={sensitiveVisible ? log.token_name : undefined}
                   size='sm'
                   showDot={false}
                   className='border-border/60 bg-muted/30 text-foreground h-6 max-w-full gap-1.5 overflow-hidden rounded-md border px-2 py-0.5 [font-family:var(--font-body)]'

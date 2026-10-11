@@ -35,6 +35,7 @@ import {
   formatTimestampToDate,
   formatQuota as formatQuotaValue,
 } from '@/lib/format'
+import { translateServerText } from '@/lib/server-error-message'
 import { truncateText } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -934,7 +935,8 @@ export function useChannelsColumns(): ColumnDef<Channel>[] {
                     <div className='space-y-1 text-xs'>
                       {statusReason && (
                         <div className='wrap-anywhere'>
-                          {t('Reason:')} {statusReason}
+                          {t('Reason:')}{' '}
+                          {translateServerText(t, statusReason)}
                         </div>
                       )}
                       {statusTime && (

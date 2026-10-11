@@ -22,11 +22,28 @@ import {
   DEFAULT_PAYMENT_TYPE,
   DEFAULT_MIN_TOPUP,
 } from '../constants'
+import { getServerMessage } from '@/lib/server-error-message'
 import type { PresetAmount, TopupInfo } from '../types'
 
 // ============================================================================
 // Payment Processing Functions
 // ============================================================================
+
+/**
+ * Payment endpoints answer errors as {"message": "error", "data": text}. When
+ * the response also carries a message_key, this is its translation; callers
+ * fall back to the text they already read.
+ */
+export function getPaymentErrorTranslation(
+  response: unknown
+): string | undefined {
+  if (!response || typeof response !== 'object') return undefined
+  const body = response as Record<string, unknown>
+  if (typeof body.message_key !== 'string' || !body.message_key) {
+    return undefined
+  }
+  return getServerMessage(body)
+}
 
 /**
  * Check if browser is Safari
