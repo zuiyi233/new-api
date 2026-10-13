@@ -153,29 +153,30 @@ func tokenCacheFields(token Token) map[string]interface{} {
 		allowIps = *token.AllowIps
 	}
 	return map[string]interface{}{
-		"Id":                 token.Id,
-		"UserId":             token.UserId,
-		"Status":             token.Status,
-		"Name":               token.Name,
-		"CreatedTime":        token.CreatedTime,
-		"AccessedTime":       token.AccessedTime,
-		"ExpiredTime":        token.ExpiredTime,
-		"UnlimitedQuota":     strconv.FormatBool(token.UnlimitedQuota),
-		"ModelLimitsEnabled": strconv.FormatBool(token.ModelLimitsEnabled),
-		"ModelLimits":        token.ModelLimits,
-		"AllowIps":           allowIps,
-		"Group":              token.Group,
-		"CrossGroupRetry":    strconv.FormatBool(token.CrossGroupRetry),
-		"AutoGroups":         token.AutoGroups,
-		"RemainQuota":        token.RemainQuota,
-		"UsedQuota":          token.UsedQuota,
+		"Id":                  token.Id,
+		"UserId":              token.UserId,
+		"Status":              token.Status,
+		"Name":                token.Name,
+		"CreatedTime":         token.CreatedTime,
+		"AccessedTime":        token.AccessedTime,
+		"ExpiredTime":         token.ExpiredTime,
+		"UnlimitedQuota":      strconv.FormatBool(token.UnlimitedQuota),
+		"ModelLimitsEnabled":  strconv.FormatBool(token.ModelLimitsEnabled),
+		"ModelLimits":         token.ModelLimits,
+		"AllowIps":            allowIps,
+		"Group":               token.Group,
+		"CrossGroupRetry":     strconv.FormatBool(token.CrossGroupRetry),
+		"AutoGroups":          token.AutoGroups,
+		"RemainQuota":         token.RemainQuota,
+		"UsedQuota":           token.UsedQuota,
+		"AllowUserQuotaQuery": strconv.FormatBool(token.AllowUserQuotaQuery),
 	}
 }
 
 var tokenCacheRequiredFields = [...]string{
 	"Id", "UserId", "Status", "Name", "CreatedTime", "AccessedTime", "ExpiredTime",
 	"UnlimitedQuota", "ModelLimitsEnabled", "ModelLimits", "AllowIps", "Group",
-	"CrossGroupRetry", "AutoGroups", "RemainQuota", "UsedQuota",
+	"CrossGroupRetry", "AutoGroups", "RemainQuota", "UsedQuota", "AllowUserQuotaQuery",
 }
 
 // tokenCacheQuotaValuesUsable validates the fields used by quota mutations.

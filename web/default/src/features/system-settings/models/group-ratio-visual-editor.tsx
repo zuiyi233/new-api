@@ -800,8 +800,8 @@ function GroupPricingTable({
       index += 1
       name = `group_${index}`
     }
+    // 新加的定价分组置顶展示，方便用户接着输入新分组。
     emitRows([
-      ...rows,
       {
         _id: createGroupPricingId(),
         name,
@@ -809,6 +809,7 @@ function GroupPricingTable({
         selectable: true,
         description: '',
       },
+      ...rows,
     ])
   }, [emitRows, rows])
 

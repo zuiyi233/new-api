@@ -16,16 +16,31 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useAuthStore } from '@/stores/auth-store'
 import { STORAGE_KEYS } from '../constants'
 import type { PlaygroundConfig, ParameterEnabled, Message } from '../types'
 import { sanitizeMessagesOnLoad } from './message-utils'
 
 /**
+ * Playground 数据按登录用户隔离（旧版本存到固定浏览器键下，切换账号会串历史）。
+ * 旧全局数据没有归属者，一律删除而不是分给下一个登录的账号。
+ */
+function getUserStorageKey(key: string): string | null {
+  for (const legacyKey of Object.values(STORAGE_KEYS)) {
+    localStorage.removeItem(legacyKey)
+  }
+  const userId = useAuthStore.getState().auth.user?.id
+  return userId == null ? null : `${key}:${userId}`
+}
+
+/**
  * Load playground config from localStorage
  */
 export function loadConfig(): Partial<PlaygroundConfig> {
+  const key = getUserStorageKey(STORAGE_KEYS.CONFIG)
+  if (!key) return {}
   try {
-    const saved = localStorage.getItem(STORAGE_KEYS.CONFIG)
+    const saved = localStorage.getItem(key)
     if (saved) {
       return JSON.parse(saved)
     }
@@ -40,8 +55,10 @@ export function loadConfig(): Partial<PlaygroundConfig> {
  * Save playground config to localStorage
  */
 export function saveConfig(config: Partial<PlaygroundConfig>): void {
+  const key = getUserStorageKey(STORAGE_KEYS.CONFIG)
+  if (!key) return
   try {
-    localStorage.setItem(STORAGE_KEYS.CONFIG, JSON.stringify(config))
+    localStorage.setItem(key, JSON.stringify(config))
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Failed to save config:', error)
@@ -52,8 +69,10 @@ export function saveConfig(config: Partial<PlaygroundConfig>): void {
  * Load parameter enabled state from localStorage
  */
 export function loadParameterEnabled(): Partial<ParameterEnabled> {
+  const key = getUserStorageKey(STORAGE_KEYS.PARAMETER_ENABLED)
+  if (!key) return {}
   try {
-    const saved = localStorage.getItem(STORAGE_KEYS.PARAMETER_ENABLED)
+    const saved = localStorage.getItem(key)
     if (saved) {
       return JSON.parse(saved)
     }
@@ -70,11 +89,10 @@ export function loadParameterEnabled(): Partial<ParameterEnabled> {
 export function saveParameterEnabled(
   parameterEnabled: Partial<ParameterEnabled>
 ): void {
+  const key = getUserStorageKey(STORAGE_KEYS.PARAMETER_ENABLED)
+  if (!key) return
   try {
-    localStorage.setItem(
-      STORAGE_KEYS.PARAMETER_ENABLED,
-      JSON.stringify(parameterEnabled)
-    )
+    localStorage.setItem(key, JSON.stringify(parameterEnabled))
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Failed to save parameter enabled:', error)
@@ -85,8 +103,10 @@ export function saveParameterEnabled(
  * Load messages from localStorage
  */
 export function loadMessages(): Message[] | null {
+  const key = getUserStorageKey(STORAGE_KEYS.MESSAGES)
+  if (!key) return null
   try {
-    const saved = localStorage.getItem(STORAGE_KEYS.MESSAGES)
+    const saved = localStorage.getItem(key)
     if (saved) {
       const parsed: unknown = JSON.parse(saved)
       if (!Array.isArray(parsed)) {
@@ -110,8 +130,10 @@ export function loadMessages(): Message[] | null {
  * Save messages to localStorage
  */
 export function saveMessages(messages: Message[]): void {
+  const key = getUserStorageKey(STORAGE_KEYS.MESSAGES)
+  if (!key) return
   try {
-    localStorage.setItem(STORAGE_KEYS.MESSAGES, JSON.stringify(messages))
+    localStorage.setItem(key, JSON.stringify(messages))
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Failed to save messages:', error)
@@ -119,13 +141,14 @@ export function saveMessages(messages: Message[]): void {
 }
 
 /**
- * Clear all playground data
+ * Clear the signed-in user's playground data
  */
 export function clearPlaygroundData(): void {
   try {
-    localStorage.removeItem(STORAGE_KEYS.CONFIG)
-    localStorage.removeItem(STORAGE_KEYS.PARAMETER_ENABLED)
-    localStorage.removeItem(STORAGE_KEYS.MESSAGES)
+    for (const baseKey of Object.values(STORAGE_KEYS)) {
+      const key = getUserStorageKey(baseKey)
+      if (key) localStorage.removeItem(key)
+    }
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Failed to clear playground data:', error)

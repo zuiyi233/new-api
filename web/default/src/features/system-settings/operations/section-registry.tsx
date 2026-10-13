@@ -116,10 +116,16 @@ const OPERATIONS_SECTIONS = [
     titleKey: 'Log settings',
     build: (settings: OperationsSettings) => (
       <LogSettingsSection
-        defaultEnabled={Boolean(settings.LogConsumeEnabled)}
-        defaultConsumeGroups={settings.LogConsumeGroups}
-        defaultChatGroups={settings.ChatLogGroups}
-        userUsableGroups={settings.UserUsableGroups}
+        defaultValues={{
+          LogConsumeEnabled: Boolean(settings.LogConsumeEnabled),
+          LogConsumeGroups: settings.LogConsumeGroups,
+          ChatLogGroups: settings.ChatLogGroups,
+          UserUsableGroups: settings.UserUsableGroups,
+          'log_setting.user_export_enabled':
+            settings['log_setting.user_export_enabled'] ?? true,
+          'log_setting.max_range_days':
+            settings['log_setting.max_range_days'] ?? 365,
+        }}
       />
     ),
   },

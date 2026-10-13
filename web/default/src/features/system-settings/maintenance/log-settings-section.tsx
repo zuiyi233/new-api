@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import * as z from 'zod'
@@ -25,17 +25,6 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { ExternalLink } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { formatTimestampToDate } from '@/lib/format'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -43,69 +32,56 @@ import {
   FormControl,
   FormDescription,
   FormField,
+  FormItem,
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
-import { DateTimePicker } from '@/components/datetime-picker'
 import { MultiSelect } from '@/components/multi-select'
 import { getChannels } from '@/features/channels/api'
 import {
   getChatLogConfig,
   updateChatLogConfig,
 } from '@/features/usage-logs/chat-logs'
-import { startLogCleanupTask } from '../api'
 import {
   SettingsControlGroup,
   SettingsForm,
+  SettingsFormGrid,
   SettingsSwitchContent,
   SettingsSwitchItem,
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { safeNumberFieldProps } from '../utils/numeric-field'
+import { HistoryLogCleanup } from './history-log-cleanup'
 
 const logSettingsSchema = z.object({
   LogConsumeEnabled: z.boolean(),
   LogConsumeGroups: z.string(),
   ChatLogGroups: z.string(),
+  log_setting: z.object({
+    user_export_enabled: z.boolean(),
+    max_range_days: z.number().int().min(1),
+  }),
 })
 
 type LogSettingsFormValues = z.infer<typeof logSettingsSchema>
 
 type LogSettingsSectionProps = {
-  defaultEnabled: boolean
-  defaultConsumeGroups: string
-  defaultChatGroups: string
-  userUsableGroups: string
+  defaultValues: {
+    LogConsumeEnabled: boolean
+    LogConsumeGroups: string
+    ChatLogGroups: string
+    UserUsableGroups: string
+    'log_setting.user_export_enabled': boolean
+    'log_setting.max_range_days': number
+  }
 }
 
-const HOURS_IN_DAY = 24
 const LOG_DISABLED_SENTINEL = '__none__'
-
-const getDateHoursAgo = (hours: number) => {
-  const date = new Date()
-  date.setHours(date.getHours() - hours)
-  return date
-}
-
-const getDateDaysAgo = (days: number) => getDateHoursAgo(days * HOURS_IN_DAY)
-
-const quickSelectOptions = [
-  {
-    label: '24 hours ago',
-    getValue: () => getDateHoursAgo(24),
-  },
-  {
-    label: '7 days ago',
-    getValue: () => getDateDaysAgo(7),
-  },
-  {
-    label: '30 days ago',
-    getValue: () => getDateDaysAgo(30),
-  },
-]
 
 function parseStringArray(value: string) {
   try {
@@ -168,29 +144,30 @@ function groupsForChatLogConfig(value: string) {
   return parseStringArray(value)
 }
 
-export function LogSettingsSection({
-  defaultEnabled,
-  defaultConsumeGroups,
-  defaultChatGroups,
-  userUsableGroups,
-}: LogSettingsSectionProps) {
+export function LogSettingsSection(props: LogSettingsSectionProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const updateOption = useUpdateOption()
+  const recordingTitleId = useId()
+  const searchTitleId = useId()
+  const formDefaults = useMemo<LogSettingsFormValues>(
+    () => ({
+      LogConsumeEnabled: props.defaultValues.LogConsumeEnabled,
+      LogConsumeGroups: props.defaultValues.LogConsumeGroups,
+      ChatLogGroups: props.defaultValues.ChatLogGroups,
+      log_setting: {
+        user_export_enabled:
+          props.defaultValues['log_setting.user_export_enabled'],
+        max_range_days: props.defaultValues['log_setting.max_range_days'],
+      },
+    }),
+    [props.defaultValues]
+  )
   const form = useForm<LogSettingsFormValues>({
     resolver: zodResolver(logSettingsSchema),
-    defaultValues: {
-      LogConsumeEnabled: defaultEnabled,
-      LogConsumeGroups: defaultConsumeGroups,
-      ChatLogGroups: defaultChatGroups,
-    },
+    defaultValues: formDefaults,
   })
 
-  const [purgeDate, setPurgeDate] = useState<Date | undefined>(() =>
-    getDateDaysAgo(30)
-  )
-  const [isCleaning, setIsCleaning] = useState(false)
-  const [showConfirmDialog, setShowConfirmDialog] = useState(false)
   const [newGroupName, setNewGroupName] = useState('')
   const [chatChannels, setChatChannels] = useState<number[]>([])
   const [defaultChatChannels, setDefaultChatChannels] = useState<number[]>([])
@@ -207,12 +184,8 @@ export function LogSettingsSection({
   })
 
   useEffect(() => {
-    form.reset({
-      LogConsumeEnabled: defaultEnabled,
-      LogConsumeGroups: defaultConsumeGroups,
-      ChatLogGroups: defaultChatGroups,
-    })
-  }, [defaultChatGroups, defaultConsumeGroups, defaultEnabled, form])
+    form.reset(formDefaults)
+  }, [formDefaults, form])
 
   useEffect(() => {
     if (!chatLogConfigQuery.data?.success) return
@@ -220,16 +193,6 @@ export function LogSettingsSection({
     setChatChannels(channels)
     setDefaultChatChannels(channels)
   }, [chatLogConfigQuery.data])
-
-  const purgeTimestamp = useMemo(() => {
-    if (!purgeDate) return null
-    return Math.floor(purgeDate.getTime() / 1000)
-  }, [purgeDate])
-
-  const formattedPurgeDate = useMemo(() => {
-    if (!purgeDate) return ''
-    return formatTimestampToDate(purgeDate.getTime(), 'milliseconds')
-  }, [purgeDate])
 
   const consumeGroupsValue = form.watch('LogConsumeGroups')
   const chatGroupsValue = form.watch('ChatLogGroups')
@@ -243,11 +206,11 @@ export function LogSettingsSection({
   const groupOptions = useMemo(
     () =>
       normalizeGroupList([
-        ...parseGroupNames(userUsableGroups),
+        ...parseGroupNames(props.defaultValues.UserUsableGroups),
         ...consumeGroups.filter((group) => group !== LOG_DISABLED_SENTINEL),
         ...chatGroups.filter((group) => group !== LOG_DISABLED_SENTINEL),
       ]),
-    [chatGroups, consumeGroups, userUsableGroups]
+    [chatGroups, consumeGroups, props.defaultValues.UserUsableGroups]
   )
   const consumeAll = consumeGroups.length === 0
   const chatAll = chatGroups.length === 0
@@ -295,21 +258,39 @@ export function LogSettingsSection({
   const onSubmit = async (values: LogSettingsFormValues) => {
     const channelsChanged =
       JSON.stringify(chatChannels) !== JSON.stringify(defaultChatChannels)
-    const chatGroupsChanged = values.ChatLogGroups !== defaultChatGroups
+    const chatGroupsChanged = values.ChatLogGroups !== formDefaults.ChatLogGroups
     const updates = [
       {
         key: 'LogConsumeEnabled',
         value: values.LogConsumeEnabled,
-        changed: values.LogConsumeEnabled !== defaultEnabled,
+        changed: values.LogConsumeEnabled !== formDefaults.LogConsumeEnabled,
       },
       {
         key: 'LogConsumeGroups',
         value: values.LogConsumeGroups,
-        changed: values.LogConsumeGroups !== defaultConsumeGroups,
+        changed: values.LogConsumeGroups !== formDefaults.LogConsumeGroups,
+      },
+      {
+        key: 'log_setting.user_export_enabled',
+        value: values.log_setting.user_export_enabled,
+        changed:
+          values.log_setting.user_export_enabled !==
+          formDefaults.log_setting.user_export_enabled,
+      },
+      {
+        key: 'log_setting.max_range_days',
+        value: values.log_setting.max_range_days,
+        changed:
+          values.log_setting.max_range_days !==
+          formDefaults.log_setting.max_range_days,
       },
     ]
 
-    if (!updates.some((update) => update.changed) && !channelsChanged && !chatGroupsChanged) {
+    if (
+      !updates.some((update) => update.changed) &&
+      !channelsChanged &&
+      !chatGroupsChanged
+    ) {
       toast.info(t('No changes to save'))
       return
     }
@@ -350,41 +331,8 @@ export function LogSettingsSection({
     }
   }
 
-  const handleRequestCleanLogs = () => {
-    if (!purgeTimestamp) {
-      toast.error(t('Please select a cleanup time first'))
-      return
-    }
-
-    setShowConfirmDialog(true)
-  }
-
-  const handleCleanLogs = async () => {
-    if (!purgeTimestamp) {
-      toast.error(t('Please select a cleanup time first'))
-      return
-    }
-
-    setIsCleaning(true)
-    try {
-      // LOCAL-ADAPT: rc.41 以异步 system task 承担日志清理，返回任务对象而非删除条数；
-      // 进度到“系统任务”页查看。
-      const res = await startLogCleanupTask(purgeTimestamp)
-      if (!res.success) {
-        throw new Error(res.message || t('Failed to clean logs'))
-      }
-      toast.success(t('Log cleanup task created'))
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : t('Failed to clean logs')
-      toast.error(message)
-    } finally {
-      setIsCleaning(false)
-    }
-  }
-
   return (
-    <SettingsSection title={t('Log settings')}>
+    <SettingsSection title={t('Log settings')} className='gap-6'>
       <Form {...form}>
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
           <SettingsPageFormActions
@@ -392,283 +340,311 @@ export function LogSettingsSection({
             isSaving={updateOption.isPending || isSavingChatConfig}
             saveLabel={t('Save log settings')}
           />
-          <FormField
-            control={form.control}
-            name='LogConsumeEnabled'
-            render={({ field }) => (
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <FormLabel>{t('Consumption log master switch')}</FormLabel>
-                  <FormDescription>
-                    {t('When enabled, consumption logs can be written by group.')}
-                  </FormDescription>
-                </SettingsSwitchContent>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-                <FormMessage />
-              </SettingsSwitchItem>
-            )}
-          />
 
-          <SettingsControlGroup className='space-y-4'>
-            <div className='flex flex-wrap items-start justify-between gap-3'>
-              <div>
-                <h4 className='text-sm font-medium'>{t('Chat log groups')}</h4>
-                <p className='text-muted-foreground text-sm'>
-                  {t(
-                    'Choose which groups write chat logs. Users cannot see this.'
-                  )}
-                </p>
-              </div>
-              <div className='flex flex-wrap items-center gap-2'>
-                <Badge variant={chatLogEnabled ? 'default' : 'secondary'}>
-                  {chatLogEnabled
-                    ? t('Chat log recording enabled')
-                    : t('Chat log recording disabled')}
-                </Badge>
-                <Button
-                  type='button'
-                  variant='outline'
-                  size='sm'
-                  render={
-                    <Link to='/usage-logs/$section' params={{ section: 'chat' }} />
-                  }
-                >
-                  {t('View chat logs')}
-                  <ExternalLink className='size-3.5' />
-                </Button>
-              </div>
-            </div>
-
-            <div className='flex flex-wrap gap-2'>
-              <Button
-                type='button'
-                variant={chatAll ? 'default' : 'outline'}
-                size='sm'
-                onClick={() => setGroupValue('ChatLogGroups', '[]')}
-              >
-                {t('Enable all chat logs')}
-              </Button>
-              <Button
-                type='button'
-                variant='outline'
-                size='sm'
-                onClick={() => closeAllGroups('ChatLogGroups')}
-              >
-                {t('Disable all chat logs')}
-              </Button>
-              <Button
-                type='button'
-                variant={consumeAll ? 'default' : 'outline'}
-                size='sm'
-                onClick={() => setGroupValue('LogConsumeGroups', '[]')}
-              >
-                {t('Enable all consumption logs')}
-              </Button>
-              <Button
-                type='button'
-                variant='outline'
-                size='sm'
-                onClick={() => closeAllGroups('LogConsumeGroups')}
-              >
-                {t('Disable all consumption logs')}
-              </Button>
-            </div>
-
-            <div className='rounded-lg border'>
-              <div className='text-muted-foreground grid grid-cols-[1fr_auto_auto] gap-3 border-b px-3 py-2 text-xs font-medium'>
-                <span>{t('Group')}</span>
-                <span>{t('Chat logs')}</span>
-                <span>{t('Consumption logs')}</span>
-              </div>
-              {groupOptions.map((group) => {
-                const chatEnabled = chatAll || chatGroups.includes(group)
-                const consumeEnabled =
-                  consumeAll || consumeGroups.includes(group)
-                return (
-                  <div
-                    key={group}
-                    className='grid grid-cols-[1fr_auto_auto] items-center gap-3 border-b px-3 py-3 last:border-b-0'
-                  >
-                    <div>
-                      <div className='font-mono text-sm font-medium'>
-                        {group}
-                      </div>
-                      <div className='text-muted-foreground text-xs'>
-                        {chatEnabled ? t('Chat logs on') : t('Chat logs off')}
-                        {' / '}
-                        {consumeEnabled
-                          ? t('Consumption logs on')
-                          : t('Consumption logs off')}
-                      </div>
-                    </div>
+          <div
+            role='group'
+            aria-labelledby={recordingTitleId}
+            className='flex min-w-0 flex-col gap-4'
+          >
+            <h4 id={recordingTitleId} className='font-medium'>
+              {t('Log recording')}
+            </h4>
+            <FormField
+              control={form.control}
+              name='LogConsumeEnabled'
+              render={({ field }) => (
+                <SettingsSwitchItem>
+                  <SettingsSwitchContent>
+                    <FormLabel>{t('Consumption log master switch')}</FormLabel>
+                    <FormDescription>
+                      {t('When enabled, consumption logs can be written by group.')}
+                    </FormDescription>
+                  </SettingsSwitchContent>
+                  <FormControl>
                     <Switch
-                      checked={chatEnabled}
-                      onCheckedChange={(checked) => {
-                        const current = form.getValues('ChatLogGroups')
-                        const next = chatAll
-                          ? checked
-                            ? '[]'
-                            : stringifyGroups(
-                                groupOptions.filter((item) => item !== group)
-                              )
-                          : updateGroupSelection(current, group, checked)
-                        setGroupValue('ChatLogGroups', next)
-                      }}
-                      aria-label={t('{{group}} chat logs', { group })}
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
                     />
-                    <Switch
-                      checked={consumeEnabled}
-                      onCheckedChange={(checked) => {
-                        const current = form.getValues('LogConsumeGroups')
-                        const next = consumeAll
-                          ? checked
-                            ? '[]'
-                            : stringifyGroups(
-                                groupOptions.filter((item) => item !== group)
-                              )
-                          : updateGroupSelection(current, group, checked)
-                        setGroupValue('LogConsumeGroups', next)
-                      }}
-                      aria-label={t('{{group}} consumption logs', { group })}
-                    />
-                  </div>
-                )
-              })}
-              {groupOptions.length === 0 && (
-                <div className='text-muted-foreground px-3 py-4 text-sm'>
-                  {t('No groups yet. Add one manually.')}
-                </div>
+                  </FormControl>
+                  <FormMessage />
+                </SettingsSwitchItem>
               )}
-            </div>
+            />
 
-            <div className='flex flex-col gap-2 sm:flex-row'>
-              <Input
-                value={newGroupName}
-                onChange={(event) => setNewGroupName(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    addManualGroup()
-                  }
-                }}
-                placeholder={t('Enter group name')}
-              />
-              <Button type='button' variant='outline' onClick={addManualGroup}>
-                {t('Add and enable chat logs')}
-              </Button>
-            </div>
-
-            <div className='space-y-2'>
-              <div>
-                <h4 className='text-sm font-medium'>{t('Chat log channels')}</h4>
-                <p className='text-muted-foreground text-sm'>
-                  {t(
-                    'Choose which channels write chat logs. Empty selection records all channels when chat logging is enabled.'
-                  )}
-                </p>
+            <SettingsControlGroup className='space-y-4'>
+              <div className='flex flex-wrap items-start justify-between gap-3'>
+                <div>
+                  <h4 className='text-sm font-medium'>{t('Chat log groups')}</h4>
+                  <p className='text-muted-foreground text-sm'>
+                    {t(
+                      'Choose which groups write chat logs. Users cannot see this.'
+                    )}
+                  </p>
+                </div>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <Badge variant={chatLogEnabled ? 'default' : 'secondary'}>
+                    {chatLogEnabled
+                      ? t('Chat log recording enabled')
+                      : t('Chat log recording disabled')}
+                  </Badge>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    render={
+                      <Link
+                        to='/usage-logs/$section'
+                        params={{ section: 'chat' }}
+                      />
+                    }
+                  >
+                    {t('View chat logs')}
+                    <ExternalLink className='size-3.5' />
+                  </Button>
+                </div>
               </div>
+
               <div className='flex flex-wrap gap-2'>
                 <Button
                   type='button'
-                  variant={chatChannelsAll ? 'default' : 'outline'}
+                  variant={chatAll ? 'default' : 'outline'}
                   size='sm'
-                  onClick={() => setChatChannels([])}
+                  onClick={() => setGroupValue('ChatLogGroups', '[]')}
                 >
-                  {t('Enable all chat log channels')}
+                  {t('Enable all chat logs')}
                 </Button>
-              </div>
-              <MultiSelect
-                options={channelOptions}
-                selected={chatChannels.map(String)}
-                onChange={(values) =>
-                  setChatChannels(
-                    normalizeChannelIds(
-                      values.map((value) => Number.parseInt(value, 10))
-                    )
-                  )
-                }
-                placeholder={t('Select channels for chat logs')}
-                emptyText={t('No matching channels')}
-                allowCreate
-                createLabel={t('Add channel ID "{{value}}"')}
-              />
-              <p className='text-muted-foreground text-xs'>
-                {chatChannelsAll
-                  ? t('All channels are included by channel filter (empty list).')
-                  : t('{{count}} channel(s) selected for chat logs', {
-                      count: chatChannels.length,
-                    })}
-              </p>
-            </div>
-
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'When no groups are selected, all groups are enabled by default; after disabling all, the corresponding logs are not written.'
-              )}
-            </p>
-          </SettingsControlGroup>
-
-          <SettingsControlGroup className='space-y-3'>
-            <div>
-              <h4 className='text-sm font-medium'>{t('Clean history logs')}</h4>
-              <p className='text-muted-foreground text-sm'>
-                {t('Delete logs before the selected time.')}
-              </p>
-            </div>
-            <DateTimePicker value={purgeDate} onChange={setPurgeDate} />
-            <div className='flex flex-wrap gap-3'>
-              {quickSelectOptions.map((option) => (
                 <Button
-                  key={option.label}
                   type='button'
                   variant='outline'
-                  onClick={() => setPurgeDate(option.getValue())}
+                  size='sm'
+                  onClick={() => closeAllGroups('ChatLogGroups')}
                 >
-                  {t(option.label)}
+                  {t('Disable all chat logs')}
                 </Button>
-              ))}
-              <Button
-                type='button'
-                variant='destructive'
-                onClick={handleRequestCleanLogs}
-                disabled={isCleaning}
-              >
-                {isCleaning ? t('Cleaning...') : t('Clean logs')}
-              </Button>
-            </div>
-          </SettingsControlGroup>
+                <Button
+                  type='button'
+                  variant={consumeAll ? 'default' : 'outline'}
+                  size='sm'
+                  onClick={() => setGroupValue('LogConsumeGroups', '[]')}
+                >
+                  {t('Enable all consumption logs')}
+                </Button>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={() => closeAllGroups('LogConsumeGroups')}
+                >
+                  {t('Disable all consumption logs')}
+                </Button>
+              </div>
+
+              <div className='rounded-lg border'>
+                <div className='text-muted-foreground grid grid-cols-[1fr_auto_auto] gap-3 border-b px-3 py-2 text-xs font-medium'>
+                  <span>{t('Group')}</span>
+                  <span>{t('Chat logs')}</span>
+                  <span>{t('Consumption logs')}</span>
+                </div>
+                {groupOptions.map((group) => {
+                  const chatEnabled = chatAll || chatGroups.includes(group)
+                  const consumeEnabled =
+                    consumeAll || consumeGroups.includes(group)
+                  return (
+                    <div
+                      key={group}
+                      className='grid grid-cols-[1fr_auto_auto] items-center gap-3 border-b px-3 py-3 last:border-b-0'
+                    >
+                      <div>
+                        <div className='font-mono text-sm font-medium'>
+                          {group}
+                        </div>
+                        <div className='text-muted-foreground text-xs'>
+                          {chatEnabled
+                            ? t('Chat logs on')
+                            : t('Chat logs off')}
+                          {' / '}
+                          {consumeEnabled
+                            ? t('Consumption logs on')
+                            : t('Consumption logs off')}
+                        </div>
+                      </div>
+                      <Switch
+                        checked={chatEnabled}
+                        onCheckedChange={(checked) => {
+                          const current = form.getValues('ChatLogGroups')
+                          const next = chatAll
+                            ? checked
+                              ? '[]'
+                              : stringifyGroups(
+                                  groupOptions.filter((item) => item !== group)
+                                )
+                            : updateGroupSelection(current, group, checked)
+                          setGroupValue('ChatLogGroups', next)
+                        }}
+                        aria-label={t('{{group}} chat logs', { group })}
+                      />
+                      <Switch
+                        checked={consumeEnabled}
+                        onCheckedChange={(checked) => {
+                          const current = form.getValues('LogConsumeGroups')
+                          const next = consumeAll
+                            ? checked
+                              ? '[]'
+                              : stringifyGroups(
+                                  groupOptions.filter((item) => item !== group)
+                                )
+                            : updateGroupSelection(current, group, checked)
+                          setGroupValue('LogConsumeGroups', next)
+                        }}
+                        aria-label={t('{{group}} consumption logs', { group })}
+                      />
+                    </div>
+                  )
+                })}
+                {groupOptions.length === 0 && (
+                  <div className='text-muted-foreground px-3 py-4 text-sm'>
+                    {t('No groups yet. Add one manually.')}
+                  </div>
+                )}
+              </div>
+
+              <div className='flex flex-col gap-2 sm:flex-row'>
+                <Input
+                  value={newGroupName}
+                  onChange={(event) => setNewGroupName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      addManualGroup()
+                    }
+                  }}
+                  placeholder={t('Enter group name')}
+                />
+                <Button type='button' variant='outline' onClick={addManualGroup}>
+                  {t('Add and enable chat logs')}
+                </Button>
+              </div>
+
+              <div className='space-y-2'>
+                <div>
+                  <h4 className='text-sm font-medium'>
+                    {t('Chat log channels')}
+                  </h4>
+                  <p className='text-muted-foreground text-sm'>
+                    {t(
+                      'Choose which channels write chat logs. Empty selection records all channels when chat logging is enabled.'
+                    )}
+                  </p>
+                </div>
+                <div className='flex flex-wrap gap-2'>
+                  <Button
+                    type='button'
+                    variant={chatChannelsAll ? 'default' : 'outline'}
+                    size='sm'
+                    onClick={() => setChatChannels([])}
+                  >
+                    {t('Enable all chat log channels')}
+                  </Button>
+                </div>
+                <MultiSelect
+                  options={channelOptions}
+                  selected={chatChannels.map(String)}
+                  onChange={(values) =>
+                    setChatChannels(
+                      normalizeChannelIds(
+                        values.map((value) => Number.parseInt(value, 10))
+                      )
+                    )
+                  }
+                  placeholder={t('Select channels for chat logs')}
+                  emptyText={t('No matching channels')}
+                  allowCreate
+                  createLabel={t('Add channel ID "{{value}}"')}
+                />
+                <p className='text-muted-foreground text-xs'>
+                  {chatChannelsAll
+                    ? t(
+                        'All channels are included by channel filter (empty list).'
+                      )
+                    : t('{{count}} channel(s) selected for chat logs', {
+                        count: chatChannels.length,
+                      })}
+                </p>
+              </div>
+
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'When no groups are selected, all groups are enabled by default; after disabling all, the corresponding logs are not written.'
+                )}
+              </p>
+            </SettingsControlGroup>
+          </div>
+
+          <Separator />
+
+          <div
+            role='group'
+            aria-labelledby={searchTitleId}
+            className='flex min-w-0 flex-col gap-4'
+          >
+            <h4 id={searchTitleId} className='font-medium'>
+              {t('Log search and export')}
+            </h4>
+            <SettingsFormGrid>
+              <FormField
+                control={form.control}
+                name='log_setting.user_export_enabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Allow users to export logs')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Users can download their own logs from the usage log page. Administrators can always export.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </SettingsSwitchItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='log_setting.max_range_days'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Longest log time range (days)')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min={1}
+                        step={1}
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'The longest time range a user can view at once in the logs and on the dashboard, and the longest range any export can cover.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </SettingsFormGrid>
+          </div>
         </SettingsForm>
       </Form>
-      <AlertDialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('Confirm log cleanup')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {formattedPurgeDate
-                ? t('Logs before {{date}} will be permanently deleted.', {
-                    date: formattedPurgeDate,
-                  })
-                : t(
-                    'Logs before the selected time will be permanently deleted.'
-                  )}{' '}
-              {t('This action cannot be undone.')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isCleaning}>
-              {t('Cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction onClick={handleCleanLogs} disabled={isCleaning}>
-              {isCleaning ? t('Cleaning...') : t('Delete logs')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+
+      <Separator />
+
+      <HistoryLogCleanup />
     </SettingsSection>
   )
 }

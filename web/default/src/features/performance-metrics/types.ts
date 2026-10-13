@@ -24,6 +24,11 @@ export type PerformanceSeriesPoint = {
   avg_tps: number
 }
 
+export type SuccessRatePoint = {
+  ts: number
+  success_rate: number
+}
+
 export type PerformanceGroup = {
   group: string
   avg_ttft_ms: number
@@ -48,7 +53,7 @@ export type PerfModelSummary = {
   avg_latency_ms: number
   success_rate: number
   avg_tps: number
-  recent_success_rates?: number[]
+  recent_success_series?: SuccessRatePoint[]
   request_count?: number
 }
 
@@ -57,5 +62,6 @@ export type PerfSummaryAllData = {
   message?: string
   data: {
     models: PerfModelSummary[]
+    recent_success_series?: Record<string, SuccessRatePoint[]>
   }
 }

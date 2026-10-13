@@ -216,16 +216,22 @@ function buildTypeDetailSegments(
       }
     } else if (tieredState?.status === 'unmatched') {
       // Expression parsed but matched_tier is missing/unknown for this
-      // request: "no tier matched", distinct from the parse-failure state.
+      // request: keep the recorded tier label when present, otherwise a
+      // neutral fallback — never guess prices for an unknown tier.
       segments.push({
-        text: `${t('Dynamic Pricing')} · ${t('No matching results')}`,
+        text: `${t('Dynamic Pricing')} · ${
+          other.matched_tier || t('Special billing expression')
+        }`,
         muted: true,
       })
     } else if (tieredState?.status === 'unparsable') {
-      // expr_b64 missing/corrupt/unparseable: a trace-fallback state that
-      // must never be shown as "no rules matched this request".
+      // expr_b64 missing/corrupt/unparseable: preserve the recorded tier
+      // label, falling back to a neutral description, and never guess
+      // prices from a broken expression.
       segments.push({
-        text: `${t('Dynamic Pricing')} · ${t('Unable to parse structured pricing')}`,
+        text: `${t('Dynamic Pricing')} · ${
+          other.matched_tier || t('Special billing expression')
+        }`,
         muted: true,
       })
     }

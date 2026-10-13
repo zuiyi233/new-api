@@ -20,17 +20,20 @@ import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { getSuccessRateDotClass } from '@/features/performance-metrics/lib/format'
+import type { SuccessRatePoint } from '@/features/performance-metrics/types'
 
 export type ModelPerfBadgeData = {
   avg_latency_ms: number
   success_rate: number
   avg_tps: number
-  recent_success_rates?: number[]
+  recent_success_series?: SuccessRatePoint[]
 }
 
 export interface ModelPerfBadgeProps extends React.HTMLAttributes<HTMLDivElement> {
   perf: ModelPerfBadgeData | undefined
 }
+
+const STATUS_SAMPLE_LIMIT = 3
 
 function formatCompactNumber(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '—'
@@ -60,15 +63,21 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
 
   const { avg_latency_ms, avg_tps, success_rate } = props.perf
 
-  const recentRates =
-    props.perf.recent_success_rates?.filter((rate) => Number.isFinite(rate)) ??
-    []
-  const statusRates =
-    recentRates.length > 0 ? recentRates.slice(-3) : [success_rate]
-  const statusBars = [
-    ...Array(Math.max(0, 3 - statusRates.length)).fill(null),
-    ...statusRates,
-  ].slice(-3)
+  // 只渲染有效采样点，按时间排序取最近一批；无灰块占位。
+  const statusSamples = (props.perf.recent_success_series ?? [])
+    .filter(
+      (point) =>
+        Number.isFinite(point.ts) &&
+        Number.isFinite(point.success_rate) &&
+        point.success_rate >= 0 &&
+        point.success_rate <= 100
+    )
+    .sort((a, b) => a.ts - b.ts)
+    .slice(-STATUS_SAMPLE_LIMIT)
+  const hasStatusSamples = statusSamples.length > 0
+  const statusLabel = hasStatusSamples
+    ? t('Success rate')
+    : t('No performance data available')
 
   return (
     <div
@@ -94,29 +103,39 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
         </div>
       </div>
       <div
-        title={`${t('Success rate')}: ${success_rate.toFixed(1)}%`}
+        title={
+          Number.isFinite(success_rate)
+            ? `${t('Success rate')}: ${success_rate.toFixed(1)}%`
+            : statusLabel
+        }
         className='min-w-0'
       >
         <div className='text-muted-foreground/55 truncate text-[10px] leading-4'>
           {t('Status short')}
         </div>
         <div className='flex h-4 items-center justify-end gap-0.5'>
-          {statusBars.map((rate, index) => (
+          {hasStatusSamples ? (
+            statusSamples.map((sample, index) => (
+              <span
+                key={`${sample.ts}-${index}`}
+                aria-hidden
+                className={cn(
+                  'w-1 rounded-full',
+                  index === 0 && 'h-2',
+                  index === 1 && 'h-2.5',
+                  index === 2 && 'h-3',
+                  getSuccessRateDotClass(sample.success_rate)
+                )}
+              />
+            ))
+          ) : (
             <span
-              key={`${index}-${rate ?? 'empty'}`}
-              className={cn(
-                'w-1 rounded-full',
-                index === 0 && 'h-2',
-                index === 1 && 'h-2.5',
-                index === 2 && 'h-3',
-                rate == null
-                  ? index === 0
-                    ? 'bg-muted-foreground/10'
-                    : 'bg-muted-foreground/15'
-                  : getSuccessRateDotClass(rate)
-              )}
-            />
-          ))}
+              aria-hidden
+              className='text-muted-foreground/55 text-[10px] leading-4'
+            >
+              —
+            </span>
+          )}
         </div>
       </div>
     </div>

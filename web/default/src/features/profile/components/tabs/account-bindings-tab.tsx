@@ -19,9 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 import { useEffect, useMemo, useState, useCallback } from 'react'
 import { Mail, Shield, Send, Link2, Unlink } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { SiGithub, SiWechat, SiLinux } from 'react-icons/si'
 import { toast } from 'sonner'
-import { IconDiscord } from '@/assets/brand-icons'
+import {
+  IconDiscord,
+  IconGithub,
+  IconLinuxDo,
+  IconWeChat,
+} from '@/assets/brand-icons'
 import {
   handleGitHubOAuth,
   handleOIDCOAuth,
@@ -169,7 +173,7 @@ export function AccountBindingsTab({
       {
         id: 'wechat',
         label: t('WeChat'),
-        icon: SiWechat as React.ComponentType<{ className?: string }>,
+        icon: IconWeChat,
         value: undefined,
         isBound: Boolean(
           (profile as unknown as Record<string, unknown>).wechat_id
@@ -180,7 +184,7 @@ export function AccountBindingsTab({
       {
         id: 'github',
         label: t('GitHub'),
-        icon: SiGithub,
+        icon: IconGithub,
         value: (profile as unknown as Record<string, unknown>).github_id as
           | string
           | undefined,
@@ -247,7 +251,7 @@ export function AccountBindingsTab({
       {
         id: 'linuxdo',
         label: t('LinuxDO'),
-        icon: SiLinux as React.ComponentType<{ className?: string }>,
+        icon: IconLinuxDo,
         value: (profile as unknown as Record<string, unknown>).linux_do_id as
           | string
           | undefined,

@@ -292,6 +292,9 @@ func validateOptionValue(key string, value string) error {
 	if key == operation_setting.ChannelTestConcurrencyOptionKey {
 		return operation_setting.ValidateChannelTestConcurrency(value)
 	}
+	if key == operation_setting.LogMaxRangeDaysOptionKey {
+		return operation_setting.ValidateLogMaxRangeDays(value)
+	}
 	if key == "MaxTokenAutoGroups" {
 		return setting.ValidateMaxTokenAutoGroups(value)
 	}
@@ -902,6 +905,7 @@ func validateInviteQuotaOptionValue(key, value string) error {
 //  3. 通用 UpdateOption 处理器 switch 显式处理的遗留键（theme.frontend /
 //     discord.enabled / oidc.enabled）——它们有专属校验与持久化语义，但既
 //     不在 GlobalConfig 注册表也不是前端直写播种键，白名单需放行到 switch。
+//
 // controller 层的 UpdateOption 与模型层 UpdateOptionsBulk 用它阻止未知 key 建行。
 func IsKnownOptionKey(key string) bool {
 	key = strings.TrimSpace(key)

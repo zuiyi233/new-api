@@ -102,20 +102,32 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </code>
         </span>
       )
-    } else if (dynamicSummary.primaryEntries.length > 0) {
+    } else if (
+      dynamicSummary.primaryEntries.length > 0 ||
+      dynamicSummary.secondaryEntries.some(
+        (entry) => entry.field === 'cacheReadPrice'
+      )
+    ) {
       priceSummary = (
         <>
-          {dynamicSummary.primaryEntries.map((entry) => (
-            <span
-              key={entry.key}
-              className='text-muted-foreground whitespace-nowrap'
-            >
-              {t(entry.shortLabel)}{' '}
-              <span className='text-foreground font-mono font-semibold'>
-                {entry.formatted}
+          {[
+            dynamicSummary.primaryEntries,
+            dynamicSummary.secondaryEntries.filter(
+              (entry) => entry.field === 'cacheReadPrice'
+            ),
+          ]
+            .flat()
+            .map((entry) => (
+              <span
+                key={entry.key}
+                className='text-muted-foreground whitespace-nowrap'
+              >
+                {t(entry.shortLabel)}{' '}
+                <span className='text-foreground font-mono font-semibold'>
+                  {entry.formatted}
+                </span>
               </span>
-            </span>
-          ))}
+            ))}
         </>
       )
     } else {
