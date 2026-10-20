@@ -1,6 +1,13 @@
 package plugins_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	builtinplugins "github.com/QuantumNous/new-api/plugins"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
 
 func TestViduResponsesProtocol(t *testing.T) {
 	testVideoResponsesProtocol(t, videoResponsesTestCase{
@@ -28,4 +35,28 @@ func TestViduResponsesProtocol(t *testing.T) {
 		wantSubmitUsageKeys: []string{"duration", "resolution"},
 		wantVendorName:      "vidu",
 	})
+}
+
+// metadata carries Vidu's other fields but cannot replace the model, duration
+// or resolution the request is billed for.
+// LOCAL-ADAPT: upstream bfdad293c (vendor model/duration/resolution values
+// replaced with synthetic ones; the contract being guarded is unchanged).
+func TestViduMetadataCannotChangeWhatIsBilled(t *testing.T) {
+	source, err := builtinplugins.Source("vidu")
+	require.NoError(t, err)
+	plugin, err := jsplugin.NewRegistry().RegisterFactory(source, jsplugin.Options{Key: "vidu"})
+	require.NoError(t, err)
+	ctx := map[string]any{"baseUrl": "https://api.vidu.example", "apiKey": "vendor-key", "model": "vidu-fake-1", "upstreamModel": "vidu-fake-1",
+		"requestBody": map[string]any{"model": "vidu-fake-1", "prompt": "p", "duration": 6, "resolution": "640x480",
+			"metadata": map[string]any{"model": "vidu-fake-2", "duration": 9, "resolution": "1600x900", "seed": 7}}}
+	descriptor, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
+	require.NoError(t, err)
+	usage, err := plugin.Engine.Call(t.Context(), "extractUsage", ctx)
+	require.NoError(t, err)
+	body := decodePluginValue(t, descriptor)["body"].(map[string]any)
+	assert.Equal(t, map[string]any{"duration": float64(6), "resolution": "360p"}, decodePluginValue(t, usage))
+	assert.Equal(t, "vidu-fake-1", body["model"])
+	assert.Equal(t, float64(6), body["duration"])
+	assert.Equal(t, "360p", body["resolution"])
+	assert.Equal(t, float64(7), body["seed"])
 }
