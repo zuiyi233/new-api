@@ -347,3 +347,38 @@ const (
 	MsgCustomOAuthBindingNotFound   = "custom_oauth.binding_not_found"
 	MsgCustomOAuthProviderIdInvalid = "custom_oauth.provider_id_field_invalid"
 )
+
+// Email binding and account security mails, in the account owner's language
+// LOCAL-ADAPT: upstream 6461f084f
+const (
+	MsgEmailBindingSubject     = "email.binding.subject"
+	MsgEmailBindingNewIntro    = "email.binding.new_intro"
+	MsgEmailBindingOldIntro    = "email.binding.old_intro"
+	MsgEmailBindingCode        = "email.binding.code"
+	MsgEmailBindingNewValidity = "email.binding.new_validity"
+	MsgEmailBindingOldValidity = "email.binding.old_validity"
+
+	MsgEmailSecurityNoticeSubject = "email.security_notice.subject"
+	MsgEmailSecurityNoticeChanged = "email.security_notice.changed"
+	MsgEmailSecurityNoticeAdvice  = "email.security_notice.advice"
+
+	MsgSecurityEventPasswordUpdated      = "email.security_event.password_updated"
+	MsgSecurityEventEmailChangeRequested = "email.security_event.email_change_requested"
+	MsgSecurityEventEmailChanged         = "email.security_event.email_changed"
+	MsgSecurityEventEmailConfirmed       = "email.security_event.email_confirmed"
+	MsgSecurityEventLoginLinked          = "email.security_event.login_linked"
+	MsgSecurityEventLoginUnlinked        = "email.security_event.login_unlinked"
+	MsgSecurityEventWeChatLinked         = "email.security_event.wechat_linked"
+)
+
+// Channel notices sent to administrators who receive them and to model update
+// watchers
+// LOCAL-ADAPT: upstream 6461f084f
+const (
+	MsgChannelNotifyDisabledSubject = "channel.notify_disabled_subject"
+	MsgChannelNotifyDisabledContent = "channel.notify_disabled_content"
+	MsgChannelNotifyEnabledSubject  = "channel.notify_enabled_subject"
+	MsgChannelNotifyEnabledContent  = "channel.notify_enabled_content"
+	MsgChannelTestCompletedSubject  = "channel.test_completed_subject"
+	MsgChannelTestCompletedContent  = "channel.test_completed_content"
+)

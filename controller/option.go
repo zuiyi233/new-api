@@ -792,7 +792,7 @@ func GetOptions(c *gin.Context) {
 	optionValues := make(map[string]string)
 	common.OptionMapRWMutex.Lock()
 	for k, v := range common.OptionMap {
-		if k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" {
+		if k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == "ResendKeyConfigured" {
 			continue
 		}
 		value := common.Interface2String(v)
@@ -820,6 +820,12 @@ func GetOptions(c *gin.Context) {
 			optionValues[k] = value
 		}
 	}
+	// LOCAL-ADAPT: upstream 32e587406 — resend 密钥是否已配置为派生只读项，
+	// 不暴露密钥本身。
+	options = append(options, &model.Option{
+		Key:   "ResendKeyConfigured",
+		Value: strconv.FormatBool(strings.TrimSpace(common.OptionMap["ResendApiKey"]) != ""),
+	})
 	common.OptionMapRWMutex.Unlock()
 	// Display the same effective expressions used by pricing and settlement,
 	// including built-in defaults absent from persisted administrator options.

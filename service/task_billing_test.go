@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -44,6 +45,12 @@ func TestMain(m *testing.M) {
 	common.RedisEnabled = false
 	common.BatchUpdateEnabled = false
 	common.LogConsumeEnabled = true
+
+	// LOCAL-ADAPT: upstream 6461f084f — 通道/账号通知经 i18n 渲染，service 测试
+	// 需要加载内嵌语言包（本地 TestMain 此前未调用 Init）。
+	if err := i18n.Init(); err != nil {
+		panic("failed to load locales: " + err.Error())
+	}
 
 	// LOCAL-ADAPT: model 包的保留字列名(commonKeyCol/commonGroupCol 等)由私有
 	// initCol() 初始化,service 测试无法直接调用;经 InitLogDB() 的 LOG_SQL_DSN
