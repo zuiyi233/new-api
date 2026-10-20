@@ -61,6 +61,8 @@ function DataTableRowInner<TData>({
 
   return (
     <TableRow
+      // LOCAL-ADAPT: upstream 5e9595190 — 拖拽排序按稳定行 id 定位 DOM 行。
+      data-sortable-id={row.id}
       data-state={isSelected ? 'selected' : undefined}
       className={className}
       {...rowProps}

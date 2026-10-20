@@ -845,26 +845,29 @@ export function ChannelMutateDrawer({
 
   // LOCAL-ADAPT: proof 参数为 step-up 验证签发的 single-use token，
   // 转发到 X-Security-Proof 头供后端 SecureVerificationRequired 消费。
-  const fetchChannelKey = useCallback(async (proofToken?: string) => {
-    if (!channelId) {
-      throw new Error('Channel is not selected')
-    }
-
-    setIsChannelKeyLoading(true)
-    try {
-      const res = await getChannelKey(channelId, proofToken)
-      if (!res.success) {
-        throw new Error(res.message || t('Failed to fetch channel key'))
+  const fetchChannelKey = useCallback(
+    async (proofToken?: string) => {
+      if (!channelId) {
+        throw new Error('Channel is not selected')
       }
 
-      const keyValue = res.data?.key ?? ''
-      setChannelKey(keyValue)
-      toast.success(t('Channel key unlocked'))
-      return res
-    } finally {
-      setIsChannelKeyLoading(false)
-    }
-  }, [channelId, t])
+      setIsChannelKeyLoading(true)
+      try {
+        const res = await getChannelKey(channelId, proofToken)
+        if (!res.success) {
+          throw new Error(res.message || t('Failed to fetch channel key'))
+        }
+
+        const keyValue = res.data?.key ?? ''
+        setChannelKey(keyValue)
+        toast.success(t('Channel key unlocked'))
+        return res
+      } finally {
+        setIsChannelKeyLoading(false)
+      }
+    },
+    [channelId, t]
+  )
 
   const handleRevealKey = useCallback(async () => {
     if (!channelId) return
@@ -1550,52 +1553,101 @@ export function ChannelMutateDrawer({
 
                     {/* AWS (type 33) */}
                     {currentType === 33 && (
-                      <FormField
-                        control={form.control}
-                        name='aws_key_type'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('AWS Key Format')}</FormLabel>
-                            <Select
-                              items={[
-                                {
-                                  value: 'ak_sk',
-                                  label: t('AccessKey / SecretAccessKey'),
-                                },
-                                { value: 'api_key', label: t('API Key') },
-                              ]}
-                              onValueChange={field.onChange}
-                              value={field.value}
-                            >
-                              <FormControl>
-                                <SelectTrigger>
-                                  <SelectValue
-                                    placeholder={t('Select key format')}
-                                  />
-                                </SelectTrigger>
-                              </FormControl>
-                              <SelectContent alignItemWithTrigger={false}>
-                                <SelectGroup>
-                                  <SelectItem value='ak_sk'>
-                                    {t('AccessKey / SecretAccessKey')}
-                                  </SelectItem>
-                                  <SelectItem value='api_key'>
-                                    {t('API Key')}
-                                  </SelectItem>
-                                </SelectGroup>
-                              </SelectContent>
-                            </Select>
-                            <FormDescription>
-                              {field.value === 'api_key'
-                                ? t('API Key mode: use APIKey|Region')
-                                : t(
-                                    'AK/SK mode: use AccessKey|SecretAccessKey|Region'
-                                  )}
-                            </FormDescription>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
+                      <>
+                        {/* LOCAL-ADAPT: upstream d03220473 — Mantle 为 opt-in，
+                            既有渠道继续走 InvokeModel。 */}
+                        <FormField
+                          control={form.control}
+                          name='aws_api_type'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('AWS API')}</FormLabel>
+                              <Select
+                                items={[
+                                  {
+                                    value: 'invoke_model',
+                                    label: t('InvokeModel (legacy)'),
+                                  },
+                                  {
+                                    value: 'mantle',
+                                    label: t('Mantle (Messages API)'),
+                                  },
+                                ]}
+                                onValueChange={field.onChange}
+                                value={field.value ?? 'invoke_model'}
+                              >
+                                <FormControl>
+                                  <SelectTrigger>
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                </FormControl>
+                                <SelectContent alignItemWithTrigger={false}>
+                                  <SelectGroup>
+                                    <SelectItem value='invoke_model'>
+                                      {t('InvokeModel (legacy)')}
+                                    </SelectItem>
+                                    <SelectItem value='mantle'>
+                                      {t('Mantle (Messages API)')}
+                                    </SelectItem>
+                                  </SelectGroup>
+                                </SelectContent>
+                              </Select>
+                              <FormDescription>
+                                {t(
+                                  'Use Mantle for supported Claude models and automatic prompt caching. Keep InvokeModel for older models and Amazon Nova.'
+                                )}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                        <FormField
+                          control={form.control}
+                          name='aws_key_type'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('AWS Key Format')}</FormLabel>
+                              <Select
+                                items={[
+                                  {
+                                    value: 'ak_sk',
+                                    label: t('AccessKey / SecretAccessKey'),
+                                  },
+                                  { value: 'api_key', label: t('API Key') },
+                                ]}
+                                onValueChange={field.onChange}
+                                value={field.value}
+                              >
+                                <FormControl>
+                                  <SelectTrigger>
+                                    <SelectValue
+                                      placeholder={t('Select key format')}
+                                    />
+                                  </SelectTrigger>
+                                </FormControl>
+                                <SelectContent alignItemWithTrigger={false}>
+                                  <SelectGroup>
+                                    <SelectItem value='ak_sk'>
+                                      {t('AccessKey / SecretAccessKey')}
+                                    </SelectItem>
+                                    <SelectItem value='api_key'>
+                                      {t('API Key')}
+                                    </SelectItem>
+                                  </SelectGroup>
+                                </SelectContent>
+                              </Select>
+                              <FormDescription>
+                                {field.value === 'api_key'
+                                  ? t('API Key mode: use APIKey|Region')
+                                  : t(
+                                      'AK/SK mode: use AccessKey|SecretAccessKey|Region'
+                                    )}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </>
                     )}
 
                     {/* AI Proxy Library (type 21) */}
@@ -1765,6 +1817,33 @@ export function ChannelMutateDrawer({
                             </FormItem>
                           )}
                         />
+                        {/* LOCAL-ADAPT: upstream a0bf6a8a4 — api_key 模式没有
+                            project 时官方端点会 404；留空保留 express 形态。 */}
+                        {vertexKeyType === 'api_key' && (
+                          <FormField
+                            control={form.control}
+                            name='vertex_project_id'
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>
+                                  {t('Vertex AI Project ID')}
+                                </FormLabel>
+                                <FormControl>
+                                  <Input
+                                    placeholder={t('e.g., my-project-123')}
+                                    {...field}
+                                  />
+                                </FormControl>
+                                <FormDescription>
+                                  {t(
+                                    'Optional. Without it, Google picks the region; with it, requests go to the deployment region below.'
+                                  )}
+                                </FormDescription>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        )}
                         {vertexKeyType === 'json' && (
                           <FormItem>
                             <FormLabel>

@@ -70,8 +70,11 @@ export function useStreamRequest() {
           const delta = chunk.choices?.[0]?.delta
 
           if (delta) {
-            if (delta.reasoning_content) {
-              onUpdate('reasoning', delta.reasoning_content)
+            // LOCAL-ADAPT: upstream c9179d38b — reasoning 是 reasoning_content
+            // 的等价字段，部分上游只发前者。
+            const reasoning = delta.reasoning_content ?? delta.reasoning
+            if (reasoning) {
+              onUpdate('reasoning', reasoning)
             }
             if (delta.content) {
               onUpdate('content', delta.content)

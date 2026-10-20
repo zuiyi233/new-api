@@ -58,8 +58,9 @@ export function stripTrailingZeros(formatted: string): string {
  *
  * Returns NaN when the required ratio field is missing/null so callers can
  * skip rendering that price type.
+ * LOCAL-ADAPT: upstream c9f7b6208 — 导出供价格排序复用。
  */
-function calculateTokenPrice(
+export function calculateTokenPrice(
   model: PricingModel,
   type: PriceType,
   ratio: number

@@ -17,7 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { api, type ApiRequestConfig } from '@/lib/api'
+import { getServerMessage } from '@/lib/server-error-message'
 import { getGroups as getUserGroups } from '@/features/users/api'
+import type { PriorityMove, PriorityOrder } from './lib/channel-priority-order'
 import type {
   AddChannelRequest,
   BatchDeleteParams,
@@ -45,6 +47,40 @@ const channelActionConfig = (
   skipBusinessError: true,
   skipErrorHandler: true,
 })
+
+// LOCAL-ADAPT: upstream 5e9595190 — 优先级接口需要把业务失败（revision 冲突、
+// 非法移动）抛给调用方回滚，而不是只弹一个全局 toast。
+function requirePriorityOrder(res: {
+  data: { success: boolean; message?: string; data?: PriorityOrder }
+}): PriorityOrder {
+  if (!res.data.success || !res.data.data) {
+    throw new Error(getServerMessage(res.data) || 'Request failed')
+  }
+  return res.data.data
+}
+
+export async function getChannelPriorityOrder(): Promise<PriorityOrder> {
+  const res = await api.get<{
+    success: boolean
+    message?: string
+    data: PriorityOrder
+  }>(
+    '/api/channel/priority/order',
+    channelActionConfig({ disableDuplicate: true })
+  )
+  return requirePriorityOrder(res)
+}
+
+export async function reorderChannelPriority(
+  move: PriorityMove
+): Promise<PriorityOrder> {
+  const res = await api.post<{
+    success: boolean
+    message?: string
+    data: PriorityOrder
+  }>('/api/channel/priority/reorder', move, channelActionConfig())
+  return requirePriorityOrder(res)
+}
 
 export type CodexUsageResponse = {
   success: boolean

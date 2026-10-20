@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { createContext, useContext, useEffect, useState } from 'react'
-import { CommandMenu } from '@/components/command-menu'
 
 type SearchContextType = {
   open: boolean
@@ -45,9 +44,10 @@ export function SearchProvider({ children }: SearchProviderProps) {
   }, [])
 
   return (
+    // LOCAL-ADAPT: upstream 908f94d65 — 搜索弹窗改由 AuthenticatedLayout 渲染，
+    // 断开 search-provider ↔ command-menu 的循环依赖。
     <SearchContext.Provider value={{ open, setOpen }}>
       {children}
-      <CommandMenu />
     </SearchContext.Provider>
   )
 }

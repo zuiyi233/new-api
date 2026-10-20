@@ -43,6 +43,7 @@ import {
   type RequestRuleTrace,
   type TierCondition,
 } from '../lib/billing-expr'
+import { shouldShowFixedPrice } from '../lib/dynamic-price'
 
 type DynamicPricingBreakdownProps = {
   billingExpr: string | null | undefined
@@ -210,6 +211,20 @@ export function DynamicPricingBreakdown({
   const mobileTierKeyOccurrences = new Map<string, number>()
   const requestRuleKeyOccurrences = new Map<string, number>()
 
+  // LOCAL-ADAPT: upstream 5a59d6915 — 按次固定价整组全为 0 而其它价格维度已
+  // 设置时，该 0 价维度属于未启用的定价，不显示（$0 会误读为免费项）。匹配
+  // 态（usage-log 详情）保留 0 价展示，因为那是本次请求的真实计费。
+  const isMatchedRequestContext = matchedBillingUnit === 'request'
+  const hasFixedPriceTier =
+    hasTiers &&
+    (isMatchedRequestContext
+      ? tiers.some((tier) => tier.billingUnit === 'request')
+      : tiers.some((tier) => shouldShowFixedPrice(tiers, tier)))
+  const showFixedCell = (tier: ParsedTier) =>
+    isMatchedRequestContext
+      ? tier.billingUnit === 'request' && Number.isFinite(tier.fixedPrice)
+      : shouldShowFixedPrice(tiers, tier)
+
   // Request-rule traces come from the settlement run (other.request_rules) and
   // are the durable truth for matched/unmatched. They must be rendered even
   // when the expression is missing or fails to parse.
@@ -233,7 +248,7 @@ export function DynamicPricingBreakdown({
                 isMatched && 'border-emerald-500/40 bg-emerald-500/10'
               )}
             >
-              <span className='text-foreground break-all text-sm'>
+              <span className='text-foreground text-sm break-all'>
                 {describeGroup(group, t)}
               </span>
               <Badge
@@ -295,12 +310,9 @@ export function DynamicPricingBreakdown({
   })
   // Fixed per-request tiers (upstream 064ed943e): show a "Price per request"
   // column when any tier uses tier(name, fixed(amount)), including explicit
-  // fixed(0). Token column headers gain a /1M suffix to disambiguate units.
-  const hasFixedPriceTier =
-    hasTiers &&
-    (tiers.some((tier) => tier.billingUnit === 'request') ||
-      matchedBillingUnit === 'request')
-
+  // fixed(0). LOCAL-ADAPT: upstream 5a59d6915 — an unused zero fixed price is
+  // hidden while another price is set; matched requests and fully-free models
+  // keep their zero. Token column headers gain a /1M suffix to disambiguate.
   return (
     <section className='min-w-0 py-3 sm:py-4'>
       <div className='mb-3 flex items-start gap-2 sm:mb-4'>
@@ -388,8 +400,7 @@ export function DynamicPricingBreakdown({
                           {t('Price per request')}
                         </div>
                         <div className='truncate font-mono text-sm font-semibold'>
-                          {tier.billingUnit === 'request' &&
-                          Number.isFinite(Number(tier.fixedPrice))
+                          {showFixedCell(tier)
                             ? `${symbol}${(Number(tier.fixedPrice) * rate).toFixed(4)}`
                             : '-'}
                         </div>
@@ -482,19 +493,14 @@ export function DynamicPricingBreakdown({
                       className:
                         'text-muted-foreground py-2 text-right font-medium',
                       cellClassName: 'py-2.5 text-right align-top font-mono',
-                      cell: (tier: ParsedTier) => {
-                        const fixed =
-                          tier.billingUnit === 'request'
-                            ? Number(tier.fixedPrice)
-                            : Number.NaN
-                        return Number.isFinite(fixed) ? (
+                      cell: (tier: ParsedTier) =>
+                        showFixedCell(tier) ? (
                           <span className='font-semibold'>
-                            {`${symbol}${(fixed * rate).toFixed(4)}`}
+                            {`${symbol}${(Number(tier.fixedPrice) * rate).toFixed(4)}`}
                           </span>
                         ) : (
                           '-'
-                        )
-                      },
+                        ),
                     },
                   ]
                 : []),

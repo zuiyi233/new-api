@@ -113,3 +113,38 @@ describe('categorizeModels grouping', () => {
     })
   })
 })
+
+// LOCAL-ADAPT: upstream f92c57650 — Cloudflare clef + NVIDIA model families.
+describe('getModelCategory Cloudflare and NVIDIA families', () => {
+  test('clef is Cloudflare', () => {
+    assert.equal(getModelCategory('clef'), 'Cloudflare')
+  })
+
+  test('@hf/clef-streaming is Cloudflare', () => {
+    assert.equal(getModelCategory('@hf/clef-streaming'), 'Cloudflare')
+  })
+
+  test('nv-embed-qa-4 is NVIDIA', () => {
+    assert.equal(getModelCategory('nv-embed-qa-4'), 'NVIDIA')
+  })
+
+  test('nv-rerank-4b-v3 is NVIDIA', () => {
+    assert.equal(getModelCategory('nv-rerank-4b-v3'), 'NVIDIA')
+  })
+
+  test('riva-translate is NVIDIA', () => {
+    assert.equal(getModelCategory('riva-translate'), 'NVIDIA')
+  })
+
+  test('parakeet-tdt-0.6b-v2 is NVIDIA', () => {
+    assert.equal(getModelCategory('parakeet-tdt-0.6b-v2'), 'NVIDIA')
+  })
+
+  test('canary-1b-flash is NVIDIA', () => {
+    assert.equal(getModelCategory('canary-1b-flash'), 'NVIDIA')
+  })
+
+  test('nemoretriever-embed-mis-v1.5 is NVIDIA', () => {
+    assert.equal(getModelCategory('nemoretriever-embed-mis-v1.5'), 'NVIDIA')
+  })
+})

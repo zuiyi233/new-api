@@ -800,7 +800,8 @@ function GroupPricingTable({
       index += 1
       name = `group_${index}`
     }
-    // 新加的定价分组置顶展示，方便用户接着输入新分组。
+    // LOCAL-ADAPT: upstream b4be2a784 — 新加的定价分组插到列表最前面，
+    // 方便用户接着输入新分组（上游同时只改了这一处插入位置）。
     emitRows([
       {
         _id: createGroupPricingId(),

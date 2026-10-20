@@ -87,7 +87,12 @@ export interface ChannelSettings {
   http2_connection_shards?: number
   egress_mode?: 'default' | 'fixed' | 'pool'
   egress_ids?: string[]
-  egress_strategy?: 'fixed' | 'weighted_random' | 'sticky_conversation' | 'failover' | 'health_weighted'
+  egress_strategy?:
+    | 'fixed'
+    | 'weighted_random'
+    | 'sticky_conversation'
+    | 'failover'
+    | 'health_weighted'
   egress_sticky_key?: string
   egress_failover_enabled?: boolean
   egress_required?: boolean
@@ -107,8 +112,13 @@ export interface ChannelSettings {
 export interface ChannelOtherSettings {
   azure_responses_version?: string
   vertex_key_type?: 'json' | 'api_key'
+  // LOCAL-ADAPT: upstream a0bf6a8a4 — api_key 模式必须带 project，否则官方
+  // Vertex 端点会 404（JSON 模式仍从服务账号解析）。
+  vertex_project_id?: string
   openrouter_enterprise?: boolean
   aws_key_type?: 'ak_sk' | 'api_key'
+  // LOCAL-ADAPT: upstream d03220473 — invoke_model（默认）或 mantle 接口。
+  aws_api_type?: 'invoke_model' | 'mantle'
   allow_service_tier?: boolean
   disable_store?: boolean
   allow_safety_identifier?: boolean

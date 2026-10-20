@@ -288,7 +288,7 @@ export function processStreamingContent(
  */
 export function finalizeMessage(
   message: Message,
-  apiReasoningContent?: string
+  apiReasoningContent?: string | null
 ): Message {
   const currentVersion = getCurrentVersion(message)
   const { visibleContent, reasoning } = parseThinkTags(currentVersion.content)

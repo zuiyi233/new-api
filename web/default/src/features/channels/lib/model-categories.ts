@@ -27,7 +27,27 @@ type ModelCategoryRule = {
 // NVIDIA's Nemotron take precedence over the base Llama/Mixtral family name.
 const MODEL_CATEGORY_RULES: readonly ModelCategoryRule[] = [
   { name: 'Perplexity', keywords: ['perplexity', 'sonar-'] },
-  { name: 'NVIDIA', keywords: ['nvidia/', 'nvidia.', 'nemotron'] },
+  // LOCAL-ADAPT: upstream f92c57650 — also cover NVIDIA families without an
+  // nvidia/ prefix; keep this rule before the Llama/Mixtral base family.
+  {
+    name: 'NVIDIA',
+    keywords: [
+      'nvidia/',
+      'nvidia.',
+      'nemotron',
+      'nv-embed',
+      'nv-rerank',
+      'riva-',
+      'parakeet-',
+      'canary-',
+      'nemoretriever',
+    ],
+  },
+  // LOCAL-ADAPT: upstream f92c57650 — Cloudflare's clef model family.
+  {
+    name: 'Cloudflare',
+    keywords: ['clef'],
+  },
   {
     name: 'OpenAI',
     keywords: [

@@ -46,6 +46,8 @@ const STATUS_RELATED_KEYS = [
   'oidc.authorization_endpoint',
   'oidc.token_endpoint',
   'oidc.user_info_endpoint',
+  'QuotaRemindEnabled',
+  'QuotaRemindThreshold',
 ]
 
 export function useUpdateOption() {

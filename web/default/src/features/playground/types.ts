@@ -79,7 +79,9 @@ export interface ChatCompletionChunk {
     delta: {
       role?: MessageRole
       content?: string
-      reasoning_content?: string
+      reasoning_content?: string | null
+      // LOCAL-ADAPT: upstream c9179d38b — 部分上游把思考内容放在 reasoning。
+      reasoning?: string | null
     }
     finish_reason: string | null
   }>
@@ -95,7 +97,8 @@ export interface ChatCompletionResponse {
     message: {
       role: MessageRole
       content: string
-      reasoning_content?: string
+      reasoning_content?: string | null
+      reasoning?: string | null
     }
     finish_reason: string
   }>

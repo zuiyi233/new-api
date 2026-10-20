@@ -51,6 +51,9 @@ const CATEGORY_TO_PROVIDER: Record<string, ModelProvider> = {
   Mistral: { icon: 'Mistral.Color', label: 'Mistral' },
   Meta: { icon: 'Meta.Color', label: 'Meta' },
   Cohere: { icon: 'Cohere.Color', label: 'Cohere' },
+  // LOCAL-ADAPT: upstream f92c57650 — resolve clef models to the Cloudflare
+  // brand icon instead of falling back to the plain dot.
+  Cloudflare: { icon: 'Cloudflare.Color', label: 'Cloudflare' },
 }
 
 function resolveModelProvider(modelName: string): ModelProvider | null {

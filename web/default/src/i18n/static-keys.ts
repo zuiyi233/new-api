@@ -43,8 +43,6 @@ export const STATIC_I18N_KEYS = [
 
   // Pricing constants
   'Name',
-  'Price: Low to High',
-  'Price: High to Low',
   'All Models',
   'Token-based',
   'Per Request',

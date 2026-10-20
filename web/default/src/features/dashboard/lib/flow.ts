@@ -32,7 +32,6 @@ import type {
   FlowSummary,
   ProcessedFlowData,
 } from '@/features/dashboard/types'
-
 import { getDashboardChartColors } from './charts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -100,6 +99,10 @@ const DEFAULT_FLOW_SANKEY_LABELS: FlowSankeyLabels = {
 
 const DEFAULT_FLOW_CHART_COLOR = '#1664FF'
 
+// LOCAL-ADAPT: upstream 6549a17ed — 调用方未传主题文字色时的回退值。
+const DEFAULT_FLOW_LABEL_COLOR = '#475569'
+const DEFAULT_FLOW_ACTIVE_STROKE = 'rgba(15, 23, 42, 0.7)'
+
 const FLOW_NODE_KINDS: readonly FlowNodeKind[] = [
   'user',
   'node',
@@ -138,7 +141,9 @@ const SENSITIVE_FLOW_KINDS = new Set<FlowNodeKind>([
   'channel',
 ])
 
-const OTHER_FLOW_NODE_ID_SET = new Set<string>(Object.values(OTHER_FLOW_NODE_IDS))
+const OTHER_FLOW_NODE_ID_SET = new Set<string>(
+  Object.values(OTHER_FLOW_NODE_IDS)
+)
 
 function numberValue(value: unknown): number {
   const n = Number(value)
@@ -146,7 +151,9 @@ function numberValue(value: unknown): number {
 }
 
 function isFlowNodeKind(value: unknown): value is FlowNodeKind {
-  return typeof value === 'string' && FLOW_NODE_KIND_SET.has(value as FlowNodeKind)
+  return (
+    typeof value === 'string' && FLOW_NODE_KIND_SET.has(value as FlowNodeKind)
+  )
 }
 
 function rowMetrics(row: FlowQuotaDataItem): FlowMetrics {
@@ -399,7 +406,9 @@ function selectedNodeFiltersExceptKind(
   selectedNodes: readonly FlowNodeFilter[] | undefined,
   kind: FlowNodeKind
 ): FlowNodeFilter[] | undefined {
-  const filtered = (selectedNodes ?? []).filter((filter) => filter.kind !== kind)
+  const filtered = (selectedNodes ?? []).filter(
+    (filter) => filter.kind !== kind
+  )
   return filtered.length > 0 ? filtered : undefined
 }
 
@@ -932,14 +941,13 @@ function buildNodeFilterOptions(
     }
   }
 
-  return options
-    .sort(
-      (a, b) =>
-        (stageOrder.get(a.kind) ?? 0) - (stageOrder.get(b.kind) ?? 0) ||
-        b.valueRaw - a.valueRaw ||
-        a.label.localeCompare(b.label) ||
-        a.value.localeCompare(b.value)
-    )
+  return options.sort(
+    (a, b) =>
+      (stageOrder.get(a.kind) ?? 0) - (stageOrder.get(b.kind) ?? 0) ||
+      b.valueRaw - a.valueRaw ||
+      a.label.localeCompare(b.label) ||
+      a.value.localeCompare(b.value)
+  )
 }
 
 export function buildFlowFilterOptions(
@@ -1041,17 +1049,11 @@ function sankeyDatumValue(
   return sankeyDatumSource(datum)[key]
 }
 
-function sankeyDatumFlag(
-  datum: Record<string, unknown>,
-  key: string
-): boolean {
+function sankeyDatumFlag(datum: Record<string, unknown>, key: string): boolean {
   return sankeyDatumValue(datum, key) === true
 }
 
-export function flowSankeyDatumValue(
-  datum: unknown,
-  key: string
-): unknown {
+export function flowSankeyDatumValue(datum: unknown, key: string): unknown {
   const record = recordValue(datum)
   return record ? sankeyDatumValue(record, key) : undefined
 }
@@ -1120,8 +1122,13 @@ export function buildFlowSankeySpec(
   flow: DashboardFlowGraph,
   title: string,
   valueFormatter: (value: number) => string = formatNumber,
-  labels: FlowSankeyLabels = DEFAULT_FLOW_SANKEY_LABELS
+  labels: FlowSankeyLabels = DEFAULT_FLOW_SANKEY_LABELS,
+  // The app theme's text color, so labels and the active node outline match
+  // the surrounding UI in every light/dark mode and theme preset.
+  textColor?: string
 ): VChartSpec {
+  const labelColor = textColor ?? DEFAULT_FLOW_LABEL_COLOR
+  const activeStroke = textColor ?? DEFAULT_FLOW_ACTIVE_STROKE
   return {
     type: 'sankey',
     data: [
@@ -1211,7 +1218,7 @@ export function buildFlowSankeySpec(
       limit: 220,
       interactive: false,
       style: {
-        fill: '#475569',
+        fill: labelColor,
         fontSize: 11,
         fontWeight: 600,
       },
@@ -1228,7 +1235,7 @@ export function buildFlowSankeySpec(
         },
         stroke: (datum: Record<string, unknown>) =>
           sankeyDatumFlag(datum, 'highlighted')
-            ? 'rgba(15, 23, 42, 0.74)'
+            ? activeStroke
             : 'rgba(148, 163, 184, 0.45)',
         lineWidth: (datum: Record<string, unknown>) =>
           sankeyDatumFlag(datum, 'highlighted') ? 1.5 : 1,
@@ -1238,12 +1245,12 @@ export function buildFlowSankeySpec(
       state: {
         hover: {
           fillOpacity: 1,
-          stroke: 'rgba(15, 23, 42, 0.68)',
+          stroke: activeStroke,
           lineWidth: 1.5,
         },
         selected: {
           fillOpacity: 1,
-          stroke: 'rgba(15, 23, 42, 0.68)',
+          stroke: activeStroke,
           lineWidth: 1.5,
         },
         blur: {

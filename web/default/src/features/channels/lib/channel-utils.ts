@@ -515,6 +515,18 @@ export function isTagAggregateRow(row: Channel | TagRow): row is TagRow {
 }
 
 /**
+ * Stable table row id. Selection and priority dragging both key off this, so it
+ * must not fall back to the row index: a refetch reorders rows in place.
+ */
+export function getChannelTableRowId(row: Channel | TagRow): string {
+  if (isTagAggregateRow(row)) {
+    return `tag:${row.tag || ''}`
+  }
+
+  return `channel:${row.id}`
+}
+
+/**
  * Aggregate channels by tag for tag mode display
  * Converts flat array into tree structure grouped by tag
  */

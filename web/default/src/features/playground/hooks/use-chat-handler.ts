@@ -151,7 +151,7 @@ export function useChatHandler({
                   },
                 ],
               },
-              choice.message?.reasoning_content
+              choice.message?.reasoning_content ?? choice.message?.reasoning
             ),
             status: MESSAGE_STATUS.COMPLETE,
           }))

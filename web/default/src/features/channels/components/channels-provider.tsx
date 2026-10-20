@@ -22,9 +22,11 @@ import React, {
   useContext,
   useState,
   useCallback,
+  useEffect,
   useMemo,
 } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import type { OnChangeFn, SortingState } from '@tanstack/react-table'
 import { useChannelUpstreamUpdates } from '../hooks/use-channel-upstream-updates'
 import { channelsQueryKeys } from '../lib'
 import type { Channel } from '../types'
@@ -58,8 +60,11 @@ type ChannelsContextType = {
   setCurrentTag: (tag: string | null) => void
   enableTagMode: boolean
   setEnableTagMode: (enabled: boolean) => void
-  idSort: boolean
-  setIdSort: (enabled: boolean) => void
+  sorting: SortingState
+  setSorting: OnChangeFn<SortingState>
+  /** Portal target for the drag-mode toggle, rendered next to the page actions. */
+  priorityActionContainer: HTMLDivElement | null
+  setPriorityActionContainer: (container: HTMLDivElement | null) => void
   upstream: UpstreamUpdateState
 }
 
@@ -82,9 +87,20 @@ export function ChannelsProvider({ children }: { children: React.ReactNode }) {
   const [enableTagMode, setEnableTagMode] = useState(() => {
     return localStorage.getItem('enable-tag-mode') === 'true'
   })
-  const [idSort, setIdSort] = useState(() => {
-    return localStorage.getItem('channels-id-sort') === 'true'
-  })
+  const [sorting, setSorting] = useState<SortingState>(() => [
+    {
+      id:
+        localStorage.getItem('channels-id-sort') === 'true' ? 'id' : 'priority',
+      desc: true,
+    },
+  ])
+  const idSort = sorting[0]?.id === 'id'
+  useEffect(() => {
+    // Retain the existing ID-sort preference for returning users.
+    localStorage.setItem('channels-id-sort', String(idSort))
+  }, [idSort])
+  const [priorityActionContainer, setPriorityActionContainer] =
+    useState<HTMLDivElement | null>(null)
 
   const queryClient = useQueryClient()
   const refreshChannels = useCallback(async () => {
@@ -101,11 +117,21 @@ export function ChannelsProvider({ children }: { children: React.ReactNode }) {
       setCurrentTag,
       enableTagMode,
       setEnableTagMode,
-      idSort,
-      setIdSort,
+      sorting,
+      setSorting,
+      priorityActionContainer,
+      setPriorityActionContainer,
       upstream,
     }),
-    [currentRow, currentTag, enableTagMode, idSort, open, upstream]
+    [
+      currentRow,
+      currentTag,
+      enableTagMode,
+      sorting,
+      priorityActionContainer,
+      open,
+      upstream,
+    ]
   )
 
   return (

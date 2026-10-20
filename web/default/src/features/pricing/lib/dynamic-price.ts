@@ -179,3 +179,71 @@ export function getDynamicPricingSummary(
     ),
   }
 }
+
+/**
+ * Per-request price of a dynamic tiered model, taken from its base tier when
+ * that tier bills per request via `fixed(...)`. Undefined when the base tier
+ * carries no request price, so per-request price sorting treats the model as
+ * unpriced and keeps it last.
+ * LOCAL-ADAPT: upstream c9f7b6208 — 排序维度「按次价」。
+ */
+export function getDynamicRequestPrice(
+  model: PricingModel
+): number | undefined {
+  if (!isDynamicPricingModel(model)) return undefined
+  const baseTier = getDynamicPricingTiers(model)[0]
+  if (
+    baseTier?.billingUnit === 'request' &&
+    Number.isFinite(baseTier.fixedPrice)
+  ) {
+    return baseTier.fixedPrice
+  }
+  return undefined
+}
+
+/**
+ * Whether any tier carries a positive per-request fixed price, i.e. the
+ * per-request price dimension is actually configured somewhere.
+ */
+export function hasPositiveFixedPrice(tiers: ParsedTier[]): boolean {
+  return tiers.some(
+    (tier) => tier.billingUnit === 'request' && Number(tier.fixedPrice) > 0
+  )
+}
+
+/**
+ * Whether any price dimension (token price field or per-request fixed price)
+ * is positive in some tier.
+ */
+export function hasAnyPositivePrice(tiers: ParsedTier[]): boolean {
+  return (
+    hasPositiveFixedPrice(tiers) ||
+    tiers.some((tier) =>
+      BILLING_PRICING_VARS.some(
+        (variable) =>
+          variable.field &&
+          Number((tier as Record<string, unknown>)[variable.field]) > 0
+      )
+    )
+  )
+}
+
+/**
+ * Whether a tier's per-request fixed price should be displayed, including an
+ * explicit zero. A fixed price of zero is an unused pricing dimension when no
+ * other tier carries a positive fixed price; it is hidden then, unless the
+ * model is priced at zero throughout and keeps its zero prices.
+ * LOCAL-ADAPT: upstream 5a59d6915 — 等价于 getTaskPricingDisplayTiers 对
+ * 按次价维度的「全 0 维度在另有价格时隐藏」语义。
+ */
+export function shouldShowFixedPrice(
+  tiers: ParsedTier[],
+  tier: ParsedTier
+): boolean {
+  const fixedPrice = Number(tier.fixedPrice)
+  if (tier.billingUnit !== 'request' || !Number.isFinite(fixedPrice)) {
+    return false
+  }
+  if (fixedPrice > 0) return true
+  return hasPositiveFixedPrice(tiers) || !hasAnyPositivePrice(tiers)
+}
