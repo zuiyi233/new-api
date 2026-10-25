@@ -1090,18 +1090,27 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			common.SysLog("failed to record consume log: " + err.Error())
 		}
 		if common.DataExportEnabled {
+			var cacheReadTokens, cacheCreationTokens int
+			if params.Other != nil {
+				cacheReadTokens, _ = params.Other.public["cache_tokens"].(int)
+				// 结算路径已归一化 cache creation 总量；不得再叠加 5m/1h 拆分，
+				// 也不得用价格反推 token 数（上游 603a5ceb5 语义）。
+				cacheCreationTokens, _ = params.Other.public["cache_write_tokens"].(int)
+			}
 			gopool.Go(func() {
 				LogQuotaData(QuotaDataLogParams{
-					UserID:    userId,
-					Username:  username,
-					ModelName: params.ModelName,
-					Quota:     params.Quota,
-					CreatedAt: createdAt,
-					TokenUsed: params.PromptTokens + params.CompletionTokens,
-					UseGroup:  params.Group,
-					TokenID:   params.TokenId,
-					ChannelID: params.ChannelId,
-					NodeName:  common.NodeName,
+					UserID:              userId,
+					Username:            username,
+					ModelName:           params.ModelName,
+					Quota:               params.Quota,
+					CreatedAt:           createdAt,
+					TokenUsed:           params.PromptTokens + params.CompletionTokens,
+					CacheReadTokens:     int64(cacheReadTokens),
+					CacheCreationTokens: int64(cacheCreationTokens),
+					UseGroup:            params.Group,
+					TokenID:             params.TokenId,
+					ChannelID:           params.ChannelId,
+					NodeName:            common.NodeName,
 				})
 			})
 		}

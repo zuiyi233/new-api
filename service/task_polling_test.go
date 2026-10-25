@@ -257,6 +257,7 @@ func TestPollingPassesExecutingChannelTypeToAdaptor(t *testing.T) {
 	const channelID = 112
 	baseURL := "https://gateway.example"
 	gateway := &model.Channel{Id: channelID, Type: constant.ChannelTypeNewAPI, Name: "gateway", Key: "sk-gateway", Status: common.ChannelStatusEnabled, BaseURL: &baseURL}
+	gateway.HeaderOverride = common.GetPointer(`{"X-API-Key":"{api_key}"}`)
 	gateway.SetOtherSettings(dto.ChannelOtherSettings{DisableTaskPollingSleep: true})
 	require.NoError(t, model.DB.Create(gateway).Error)
 	task := seedPollingTask(t, channelID, "task_gateway", "upstream_gateway")
@@ -273,6 +274,7 @@ func TestPollingPassesExecutingChannelTypeToAdaptor(t *testing.T) {
 	assert.Equal(t, constant.ChannelTypeNewAPI, meta.ChannelType, "the adaptor derives the upstream kind from the channel type")
 	assert.Equal(t, channelID, meta.ChannelId)
 	assert.Equal(t, baseURL, meta.ChannelBaseUrl)
+	assert.Equal(t, map[string]any{"X-API-Key": "{api_key}"}, meta.HeadersOverride)
 
 	batch := &batchPollingAdaptor{}
 	require.NoError(t, UpdateBatchTasks(context.Background(), batch, taskChannels, tasks))
@@ -281,6 +283,7 @@ func TestPollingPassesExecutingChannelTypeToAdaptor(t *testing.T) {
 	assert.Equal(t, constant.ChannelTypeNewAPI, meta.ChannelType)
 	assert.Equal(t, channelID, meta.ChannelId)
 	assert.Equal(t, baseURL, meta.ChannelBaseUrl)
+	assert.Equal(t, map[string]any{"X-API-Key": "{api_key}"}, meta.HeadersOverride)
 }
 
 func TestDispatchPlatformUpdateUsesFetchMode(t *testing.T) {
@@ -790,6 +793,42 @@ func TestSweepTimedOutTasksHonorsRefundRolloutBoundary(t *testing.T) {
 	assert.Contains(t, reloadedModern.FailReason, "任务超时")
 	assert.Equal(t, initialQuota+modernTaskQuota, getUserQuota(t, userID))
 	assert.Equal(t, int64(1), countLogs(t))
+}
+
+func TestSweepTimedOutTasksAtTheDefaultDeadline(t *testing.T) {
+	truncate(t)
+
+	const userID, initialQuota, taskQuota = 404, 10_000, 1_500
+	seedUser(t, userID, initialQuota)
+	// LOCAL-ADAPT: 本地 RefundTaskQuota 走 durable task-usage receipt，需先落
+	// 预扣用量行（账单侧 used_quota），否则退款无法收敛并产生 ERR 日志。
+	seedTaskPreConsumedUsage(t, userID, 0, taskQuota)
+	running := makeTask(userID, 0, taskQuota, 0, BillingSourceWallet, 0)
+	running.TaskID = "running_for_60_hours"
+	running.Progress = "50%"
+	running.SubmitTime = time.Now().Add(-60 * time.Hour).Unix()
+	require.NoError(t, model.DB.Create(running).Error)
+	stuck := makeTask(userID, 0, taskQuota, 0, BillingSourceWallet, 0)
+	stuck.TaskID = "running_for_73_hours"
+	stuck.Progress = "50%"
+	stuck.SubmitTime = time.Now().Add(-73 * time.Hour).Unix()
+	require.NoError(t, model.DB.Create(stuck).Error)
+
+	previousTimeout := constant.TaskTimeoutMinutes
+	constant.TaskTimeoutMinutes = 4320
+	t.Cleanup(func() { constant.TaskTimeoutMinutes = previousTimeout })
+
+	sweepTimedOutTasks(context.Background())
+
+	var reloadedRunning, reloadedStuck model.Task
+	require.NoError(t, model.DB.First(&reloadedRunning, running.ID).Error)
+	require.NoError(t, model.DB.First(&reloadedStuck, stuck.ID).Error)
+	assert.NotEqualValues(t, model.TaskStatusFailure, reloadedRunning.Status)
+	assert.Equal(t, taskQuota, reloadedRunning.Quota)
+	assert.EqualValues(t, model.TaskStatusFailure, reloadedStuck.Status)
+	// LOCAL-ADAPT: 本地超时原因文案为本地化「任务超时（N分钟）」，非上游英文。
+	assert.Contains(t, reloadedStuck.FailReason, "任务超时")
+	assert.Equal(t, initialQuota+taskQuota, getUserQuota(t, userID))
 }
 
 type scriptedPollingAdaptor struct {

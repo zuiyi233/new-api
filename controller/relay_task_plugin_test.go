@@ -57,8 +57,10 @@ func (b *taskSubmissionTestBilling) Refund(*gin.Context) {
 	b.refunds++
 }
 
-func (b *taskSubmissionTestBilling) NeedsRefund() bool        { return b.refunds == 0 }
-func (b *taskSubmissionTestBilling) GetPreConsumedQuota() int { return 0 }
+func (b *taskSubmissionTestBilling) NeedsRefund() bool                   { return b.refunds == 0 }
+func (b *taskSubmissionTestBilling) GetPreConsumedQuota() int            { return 0 }
+func (b *taskSubmissionTestBilling) ReserveBeforeSubmit(quota int) error { return b.Reserve(quota) }
+
 func (b *taskSubmissionTestBilling) Reserve(int) error {
 	*b.events = append(*b.events, "reserve")
 	return b.reserveErr

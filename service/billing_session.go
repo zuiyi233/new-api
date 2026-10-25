@@ -527,13 +527,25 @@ func (s *BillingSession) IsFullySettled() bool {
 }
 
 func (s *BillingSession) Reserve(targetQuota int) error {
+	return s.reserve(targetQuota, false)
+}
+
+// ReserveBeforeSubmit 在发起上游请求前补扣，钱包余额必须覆盖差额。
+func (s *BillingSession) ReserveBeforeSubmit(targetQuota int) error {
+	return s.reserve(targetQuota, true)
+}
+
+func (s *BillingSession) reserve(targetQuota int, requireAvailableQuota bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.reserveRollbackPending {
 		return errors.New("billing session has an incomplete reservation rollback")
 	}
-	if s.settled || s.refunded || s.trusted || s.settleTargetSet || targetQuota <= s.preConsumedQuota {
+	if s.settled || s.refunded || s.settleTargetSet || targetQuota <= s.preConsumedQuota {
+		return nil
+	}
+	if s.trusted && !requireAvailableQuota {
 		return nil
 	}
 
@@ -567,6 +579,9 @@ func (s *BillingSession) Reserve(targetQuota int) error {
 	s.preConsumedQuota += delta
 	s.tokenConsumed += delta
 	s.extraReserved += delta
+	if requireAvailableQuota {
+		s.trusted = false
+	}
 	s.syncRelayInfo()
 	return nil
 }

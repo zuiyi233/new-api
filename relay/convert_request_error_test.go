@@ -30,6 +30,8 @@ type imageReservation struct {
 	held, limit int
 }
 
+func (s *imageReservation) ReserveBeforeSubmit(quota int) error { return s.Reserve(quota) }
+
 func (s *imageReservation) Reserve(quota int) error {
 	if quota > s.limit {
 		return errors.New("insufficient image quota")

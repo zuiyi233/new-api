@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -39,6 +40,8 @@ func BillingSettlementAPIError(err error) *types.NewAPIError {
 
 // PreConsumeBilling 根据用户计费偏好创建 BillingSession 并执行预扣费。
 // 会话存储在 relayInfo.Billing 上，供后续 Settle / Refund 使用。
+// 会话已存在时（任务重试换到另一个渠道）把预扣补到 preConsumedQuota，
+// 和首次预扣一样必须由余额覆盖。
 func PreConsumeBilling(c *gin.Context, preConsumedQuota int, relayInfo *relaycommon.RelayInfo) *types.NewAPIError {
 	if relayInfo != nil && relayInfo.QuotaClamp != nil {
 		return types.NewErrorWithStatusCode(
@@ -55,6 +58,21 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota int, relayInfo *relaycom
 			http.StatusBadRequest,
 			types.ErrOptionWithSkipRetry(),
 		)
+	}
+	if relayInfo != nil && relayInfo.Billing != nil {
+		// LOCAL-ADAPT: 从未 prepare 的本地会话（funding 为空，如 P1-A 占位会话）
+		// 按首次预扣处理，走下方完整 preConsume / durable settlement 流程；其余
+		// 情形（含第三方 BillingSettler 实现）一律走上游 55e2ae54d 补扣语义。
+		if session, ok := relayInfo.Billing.(*BillingSession); !ok || session.funding != nil {
+			if err := relayInfo.Billing.ReserveBeforeSubmit(preConsumedQuota); err != nil {
+				var apiErr *types.NewAPIError
+				if errors.As(err, &apiErr) {
+					return apiErr
+				}
+				return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+			}
+			return nil
+		}
 	}
 	prepare := billingSessionPrepare(func(session *BillingSession, plannedQuota int) *types.NewAPIError {
 		// Publish the session before the first quota side effect so the durable

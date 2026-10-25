@@ -54,6 +54,10 @@ func (b *nativeRouteBilling) GetPreConsumedQuota() int {
 	return b.preConsumed
 }
 
+// ReserveBeforeSubmit holds nothing: this fixture charges in Reserve once the
+// upstream has accepted.
+func (*nativeRouteBilling) ReserveBeforeSubmit(int) error { return nil }
+
 func (b *nativeRouteBilling) Reserve(quota int) error {
 	b.events = append(b.events, "reserve")
 	if err := model.DecreaseUserQuota(b.userID, quota, true); err != nil {

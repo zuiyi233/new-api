@@ -153,6 +153,8 @@ func (m *mockBilling) IsFundingSettled() bool   { return m.fundingSettled }
 func (m *mockBilling) IsFullySettled() bool     { return m.fullySettled }
 func (m *mockBilling) Reserve(int) error        { return nil }
 
+func (m *mockBilling) ReserveBeforeSubmit(int) error { return nil }
+
 func TestMarkTaskBillingSettleOutcome_TokenFailAfterFundingIsFundingDone(t *testing.T) {
 	truncate(t)
 
