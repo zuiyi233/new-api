@@ -84,6 +84,8 @@ export function getChannelTypeIcon(type: number): string {
 
     // Other AI providers
     4: 'Ollama', // Ollama
+    62: 'OpenAI', // vLLM (OpenAI-compatible self-hosted)
+    63: 'OpenAI', // SGLang (OpenAI-compatible self-hosted)
     27: 'Perplexity', // Perplexity
     34: 'Cohere', // Cohere
     42: 'Mistral', // Mistral

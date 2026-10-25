@@ -31,6 +31,11 @@ export interface QuotaDataItem {
   token_used?: number
   count?: number
   quota?: number
+  // LOCAL-ADAPT: upstream 603a5ceb5 — cache usage alongside total tokens.
+  // Backend fields land with the corresponding backend absorption; absent
+  // fields degrade to 0 in calculateDashboardStats.
+  cache_read_tokens?: number
+  cache_creation_tokens?: number
 }
 
 export interface FlowQuotaDataItem {

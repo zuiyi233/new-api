@@ -41,7 +41,21 @@ export function calculateDashboardStats(data: QuotaDataItem[]) {
       totalQuota: acc.totalQuota + (Number(item.quota) || 0),
       totalCount: acc.totalCount + (Number(item.count) || 0),
       totalTokens: acc.totalTokens + (Number(item.token_used) || 0),
+      // LOCAL-ADAPT: upstream 603a5ceb5 — cache usage recorded from the
+      // backend only after the corresponding backend fields land; missing
+      // fields degrade to 0 rather than breaking the dashboard.
+      totalCacheReadTokens:
+        acc.totalCacheReadTokens + (Number(item.cache_read_tokens) || 0),
+      totalCacheCreationTokens:
+        acc.totalCacheCreationTokens +
+        (Number(item.cache_creation_tokens) || 0),
     }),
-    { totalQuota: 0, totalCount: 0, totalTokens: 0 }
+    {
+      totalQuota: 0,
+      totalCount: 0,
+      totalTokens: 0,
+      totalCacheReadTokens: 0,
+      totalCacheCreationTokens: 0,
+    }
   )
 }

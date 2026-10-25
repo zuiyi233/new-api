@@ -20,6 +20,8 @@ import {
   Hash,
   Coins,
   Layers,
+  Download,
+  Upload,
   Gauge,
   Zap,
   Flame,
@@ -62,6 +64,22 @@ export function useModelStatCardsConfig(): StatCardConfig[] {
       description: t('Statistical tokens'),
       icon: Layers,
       getValue: (stat) => stat?.tpm ?? 0,
+    },
+    {
+      // LOCAL-ADAPT: upstream 603a5ceb5 — cache usage alongside total tokens.
+      // Values stay 0 until the backend records the cache token fields.
+      key: 'cacheRead',
+      title: t('Cache Read'),
+      description: t('Statistical tokens'),
+      icon: Download,
+      getValue: (stat) => stat?.cacheRead ?? 0,
+    },
+    {
+      key: 'cacheCreation',
+      title: t('Cache Write'),
+      description: t('Statistical tokens'),
+      icon: Upload,
+      getValue: (stat) => stat?.cacheCreation ?? 0,
     },
     {
       key: 'avgRpm',
