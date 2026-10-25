@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
@@ -544,6 +545,12 @@ func (s *BillingSession) reserve(targetQuota int, requireAvailableQuota bool) er
 	}
 	if s.settled || s.refunded || s.settleTargetSet || targetQuota <= s.preConsumedQuota {
 		return nil
+	}
+	// LOCAL-ADAPT: upstream 55e2ae54d —— 图片请求的数量补扣必须做余额检查，
+	// trusted（钱包信任旁路）不得豁免；本地 reserve() 结构分叉，手工移植该 hunk。
+	if s.relayInfo != nil {
+		_, imageRequest := s.relayInfo.Request.(*dto.ImageRequest)
+		requireAvailableQuota = requireAvailableQuota || imageRequest || s.relayInfo.ImageRequestCount > 0
 	}
 	if s.trusted && !requireAvailableQuota {
 		return nil
