@@ -6091,6 +6091,7 @@
     "Visual prices use {{currency}} per declared unit; token prices are per 1M tokens. Raw expressions always use USD, with token terms divided by 1000000.": "可视化价格以 {{currency}} 按声明的单位计价；Token 价格按每百万 Token 计价。原始表达式始终使用美元，Token 项除以 1000000。",
     "vLLM": "vLLM",
     "vLLM API key, or EMPTY if authentication is disabled": "vLLM API 密钥，未启用鉴权时填写 EMPTY",
+    "vLLM-SR": "vLLM-SR",
     "{{unit}} tokens": "{{unit}} token",
     "Per token": "按 token",
     "Price per request": "每次请求价格",

@@ -85,6 +85,8 @@ export const CHANNEL_TYPES = {
   // (backend types already exist in constant/channel.go).
   62: 'vLLM',
   63: 'SGLang',
+  // LOCAL-ADAPT: vllm-sr decision channel (backend ChannelTypeVLLMSR = 64).
+  64: 'vLLM-SR',
 } as const
 
 const CHANNEL_TYPE_DISPLAY_ORDER: number[] = [

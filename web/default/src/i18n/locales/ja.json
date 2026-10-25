@@ -6091,6 +6091,7 @@
     "Visual prices use {{currency}} per declared unit; token prices are per 1M tokens. Raw expressions always use USD, with token terms divided by 1000000.": "ビジュアル価格は宣言された単位ごとの{{currency}}で、トークン価格は100万トークンあたりです。式の直接編集では常に米ドルを使用し、トークン項は1000000で割ります。",
     "vLLM": "vLLM",
     "vLLM API key, or EMPTY if authentication is disabled": "vLLM API キー（認証が無効の場合は EMPTY）",
+    "vLLM-SR": "vLLM-SR",
     "{{unit}} tokens": "{{unit}} トークン",
     "Per token": "トークン単位",
     "Price per request": "リクエスト単価",

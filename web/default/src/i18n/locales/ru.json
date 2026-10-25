@@ -6091,6 +6091,7 @@
     "Visual prices use {{currency}} per declared unit; token prices are per 1M tokens. Raw expressions always use USD, with token terms divided by 1000000.": "В визуальном редакторе цены задаются в {{currency}} за указанную единицу, а для токенов — за 1 млн. Исходные выражения всегда используют USD; слагаемые для токенов делятся на 1000000.",
     "vLLM": "vLLM",
     "vLLM API key, or EMPTY if authentication is disabled": "API-ключ vLLM или EMPTY, если аутентификация отключена",
+    "vLLM-SR": "vLLM-SR",
     "{{unit}} tokens": "{{unit}} токенов",
     "Per token": "За токен",
     "Price per request": "Цена за запрос",

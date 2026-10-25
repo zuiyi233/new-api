@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"sync"
 
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 )
 
@@ -38,6 +39,14 @@ func matchAnyModelPattern(patterns []string, model string) bool {
 }
 
 func ShouldChatCompletionsUseResponsesPolicy(policy model_setting.ChatCompletionsToResponsesPolicy, channelID int, channelType int, model string) bool {
+	// LOCAL-ADAPT (vllm-sr 决策渠道): the global policy is not restricted to
+	// OpenAI-type channels — an admin-enabled AllChannels=true (or a ChannelTypes
+	// list containing 64) would route vllm-sr chat requests through the Responses
+	// converter, whose ConvertOpenAIResponsesRequest is not implemented (the
+	// channel translates chat → /v1/systemone instead). Exempt it explicitly.
+	if channelType == constant.ChannelTypeVLLMSR {
+		return false
+	}
 	if !policy.IsChannelEnabled(channelID, channelType) {
 		return false
 	}

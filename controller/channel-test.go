@@ -813,6 +813,18 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 		}
 	}
 
+	// vLLM-SR 决策渠道：chat 翻译路径必须携带 questions，否则网关 400。
+	// 测试请求走真实翻译链路（ConvertOpenAIRequest → DoRequest → DoResponse）。
+	if channel != nil && channel.Type == constant.ChannelTypeVLLMSR {
+		req := &dto.GeneralOpenAIRequest{
+			Model:     model,
+			Messages:  []dto.Message{{Role: "user", Content: "hi"}},
+			MaxTokens: lo.ToPtr(uint(16)),
+		}
+		req.Questions = json.RawMessage(`{"decision":{"type":"choice","criteria":{"yes":"affirm","no":"negate"}}}`)
+		return req
+	}
+
 	// Chat/Completion 请求 - 返回 GeneralOpenAIRequest
 	testRequest := &dto.GeneralOpenAIRequest{
 		Model:  model,

@@ -6091,6 +6091,7 @@
     "Visual prices use {{currency}} per declared unit; token prices are per 1M tokens. Raw expressions always use USD, with token terms divided by 1000000.": "Les prix visuels sont en {{currency}} par unité déclarée ; les prix des tokens sont par million. Les expressions brutes utilisent toujours les USD, avec les termes de tokens divisés par 1000000.",
     "vLLM": "vLLM",
     "vLLM API key, or EMPTY if authentication is disabled": "Clé API vLLM, ou EMPTY si l’authentification est désactivée",
+    "vLLM-SR": "vLLM-SR",
     "{{unit}} tokens": "{{unit}} jetons",
     "Per token": "Par jeton",
     "Price per request": "Prix par requête",

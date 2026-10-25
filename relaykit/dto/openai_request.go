@@ -132,6 +132,14 @@ type GeneralOpenAIRequest struct {
 	ContinueFinalMessage json.RawMessage `json:"continue_final_message,omitempty"`
 	CacheSalt            json.RawMessage `json:"cache_salt,omitempty"`
 
+	// vllm-sr decision channel passthrough fields. questions is required by the
+	// vllm-sr /v1/systemone translation in relay/channel/vllmsr; images/videos
+	// (base64 data URLs only) are forwarded verbatim when present. RawMessage
+	// keeps the client's member order intact for the upstream decision backend.
+	Questions json.RawMessage `json:"questions,omitempty"`
+	Images    json.RawMessage `json:"images,omitempty"`
+	Videos    json.RawMessage `json:"videos,omitempty"`
+
 	// Internal conversion state; never serialized to an upstream protocol.
 	ReasoningConversion *ReasoningConversionState `json:"-"`
 }
