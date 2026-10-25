@@ -13,7 +13,7 @@ COPY ./web/default ./
 COPY ./VERSION /build/VERSION
 RUN DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$(cat /build/VERSION) npm run build
 
-FROM golang:1.26.1-alpine AS builder2
+FROM golang:1.26.10-alpine AS builder2
 ENV GO111MODULE=on CGO_ENABLED=0 GOWORK=off
 ARG GOPROXY=https://goproxy.cn,direct
 ENV GOPROXY=${GOPROXY}

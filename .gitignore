@@ -80,3 +80,7 @@ start-local.bat
 .local-run/
 
 .local-run*
+
+# GraphFlow tool caches (2026-10-26)
+.graphflow-cache/
+graphflow-out/
