@@ -205,6 +205,10 @@ func TestDoResponseMapsDecisionPayloadAndUsage(t *testing.T) {
 	require.Len(t, out.Choices, 1)
 	assert.Equal(t, "stop", out.Choices[0].FinishReason)
 	assert.Equal(t, "assistant", out.Choices[0].Message.Role)
+	// The mapped usage must also be visible in the client response body.
+	assert.Equal(t, 123, out.Usage.PromptTokens)
+	assert.Equal(t, 0, out.Usage.CompletionTokens)
+	assert.Equal(t, 123, out.Usage.TotalTokens)
 	content, ok := out.Choices[0].Message.Content.(string)
 	require.True(t, ok)
 	// The answers object becomes the assistant message content verbatim.

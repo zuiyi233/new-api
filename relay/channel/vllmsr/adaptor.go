@@ -200,6 +200,7 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycom
 		parsedUsage.TotalTokens = upstreamUsage.InputTokens
 	}
 
+	openaiResp.Usage = *parsedUsage
 	c.JSON(http.StatusOK, openaiResp)
 	return parsedUsage, nil
 }
