@@ -476,6 +476,14 @@ func migrateDB() error {
 		&CasbinRule{},
 		&AuthzRole{},
 		&UserAccessToken{},
+		// LOCAL-ONLY: durable 计费对账/钱包表。重建分支曾遗漏迁移（旧分支
+		// 735c1dd6c model/main.go:599/600/625/626 在列），全新库首装预扣即报
+		// "no such table: relay_billing_settlements"（2026-10-26 本地冒烟暴露，
+		// 生产库沿用旧基线建表故未触发）；存量库 AutoMigrate 幂等。
+		&RelayBillingSettlement{},
+		&RelayBillingReservationExtension{},
+		&WalletRefundRecord{},
+		&WalletQuotaAdjustmentReceipt{},
 	)
 	if err != nil {
 		return err
