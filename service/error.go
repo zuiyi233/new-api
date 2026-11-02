@@ -84,6 +84,44 @@ func ClaudeErrorWrapperLocal(err error, code string, statusCode int) *dto.Claude
 	return claudeErr
 }
 
+// clientFacingRateLimitCode is the standard OpenAI rate-limit code handed to
+// clients for HTTP 429 responses that declare a rate-limit error type.
+const clientFacingRateLimitCode = "rate_limit_exceeded"
+
+// quotaFlavoredRateLimitCodes are upstream codes that describe quota
+// exhaustion despite the response being a rate-limit error. Upstreams such as
+// SenseTime send {"type":"rate_limit_error","code":"insufficient_quota"} for
+// temporary TPM/RPM saturation, and API clients classify those codes as
+// billing failures, refusing to retry what is actually a transient limit.
+var quotaFlavoredRateLimitCodes = map[string]struct{}{
+	"insufficient_quota": {},
+	"quota_exceeded":     {},
+	"resource_exhausted": {},
+}
+
+// normalizeRateLimitErrorCode rewrites quota-flavored codes on 429 responses
+// whose type already declares rate limiting, so downstream clients treat the
+// error as retryable. Responses whose type itself says insufficient_quota (a
+// real billing failure) are left untouched.
+func normalizeRateLimitErrorCode(ctx context.Context, statusCode int, oaiError *types.OpenAIError) {
+	if oaiError == nil || statusCode != http.StatusTooManyRequests {
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(oaiError.Type), "rate_limit_error") {
+		return
+	}
+	code, ok := oaiError.Code.(string)
+	if !ok {
+		return
+	}
+	code = strings.ToLower(strings.TrimSpace(code))
+	if _, quotaFlavored := quotaFlavoredRateLimitCodes[code]; !quotaFlavored {
+		return
+	}
+	logger.LogInfo(ctx, fmt.Sprintf("normalized 429 error code for clients: %s -> %s (upstream message: %s)", code, clientFacingRateLimitCode, common.LocalLogPreview(oaiError.Message)))
+	oaiError.Code = clientFacingRateLimitCode
+}
+
 func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFail bool) (newApiErr *types.NewAPIError) {
 	newApiErr = types.InitOpenAIError(types.ErrorCodeBadResponseStatusCode, resp.StatusCode)
 
@@ -117,6 +155,7 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 		// General format error (OpenAI, Anthropic, Gemini, etc.)
 		oaiError := errResponse.TryToOpenAIError()
 		if oaiError != nil {
+			normalizeRateLimitErrorCode(ctx, resp.StatusCode, oaiError)
 			newApiErr = types.WithOpenAIError(*oaiError, resp.StatusCode)
 			if showBodyWhenFail {
 				newApiErr.Err = buildErrWithBody(newApiErr.Error())

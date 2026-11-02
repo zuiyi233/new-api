@@ -2,6 +2,8 @@ package service
 
 import (
 	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -9,8 +11,10 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	hosttypes "github.com/QuantumNous/new-api/types"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
@@ -61,6 +65,100 @@ func ShouldRetryRelayError(c *gin.Context, openaiErr *types.NewAPIError, retryTi
 	return DecideRelayRetry(c, openaiErr, retryTimes).Action == "retry"
 }
 
+// channelCooldownTriggerStatuses lists upstream statuses that mean the upstream
+// is momentarily saturated rather than the request being wrong. A cooldown is
+// only armed for these, so client-side rejections never sideline a channel.
+var channelCooldownTriggerStatuses = map[int]struct{}{
+	http.StatusTooManyRequests:     {},
+	http.StatusInternalServerError: {},
+	http.StatusBadGateway:          {},
+	http.StatusServiceUnavailable:  {},
+	http.StatusGatewayTimeout:      {},
+}
+
+// quotaExhaustionErrorTypes are upstream error types that describe a real
+// account-level quota or billing failure. They are not transient, so a short
+// cooldown would only delay the inevitable while hiding the problem from the
+// auto-ban path.
+var quotaExhaustionErrorTypes = map[string]struct{}{
+	"insufficient_quota":         {},
+	"quota_exceeded":             {},
+	"billing_error":              {},
+	"billing_hard_limit_reached": {},
+}
+
+// applyChannelCooldown arms the short cooldown after a transient upstream
+// failure. For a multi-key channel the failing key is cooled alone, so the
+// other keys of the same channel keep serving.
+// LOCAL-ONLY: 渠道短冷却本地增量.
+func applyChannelCooldown(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, reason string) {
+	if !shouldCooldownChannel(c, err) {
+		return
+	}
+	seconds := common.ChannelCooldownSeconds
+	// The selected channel's settings are already on the context; reading them
+	// here avoids a cache lookup or database round trip on the error path.
+	if channelSetting, ok := common.GetContextKeyType[kitdto.ChannelSettings](c, constant.ContextKeyChannelSetting); ok {
+		seconds = channelSetting.EffectiveCooldownSeconds(seconds)
+	}
+	if seconds <= 0 {
+		return
+	}
+
+	keyIndex := model.ChannelCooldownWholeChannel
+	if channelError.IsMultiKey && common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey) {
+		keyIndex = common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex)
+	}
+	model.MarkChannelCooldown(channelError.ChannelId, keyIndex, seconds, reason)
+}
+
+// ShouldSkipAutoBanForRateLimit honors the per-channel exemption that keeps a
+// rate-limited channel in rotation. A 429 is a temporary capacity signal: the
+// short cooldown already removes the channel from routing for the configured
+// window, while a permanent automatic disable would need manual recovery.
+// LOCAL-ONLY: 429 自动禁用豁免本地增量.
+func ShouldSkipAutoBanForRateLimit(c *gin.Context, err *types.NewAPIError) bool {
+	if err == nil || err.StatusCode != http.StatusTooManyRequests {
+		return false
+	}
+	channelSetting, ok := common.GetContextKeyType[kitdto.ChannelSettings](c, constant.ContextKeyChannelSetting)
+	return ok && channelSetting.DisableAutoBanOn429
+}
+
+func shouldCooldownChannel(c *gin.Context, err *types.NewAPIError) bool {
+	if err == nil {
+		return false
+	}
+	// A client disconnect is not an upstream failure.
+	if c != nil && c.Request != nil && c.Request.Context().Err() != nil {
+		return false
+	}
+	// Local channel-state errors (no usable key, channel disabled, ...) are a
+	// consequence of the cooldown or of an already-disabled channel.
+	if types.IsChannelError(err) {
+		return false
+	}
+	if isQuotaExhaustionError(err) {
+		return false
+	}
+	if _, triggers := channelCooldownTriggerStatuses[err.StatusCode]; triggers {
+		return true
+	}
+	if err.GetErrorCode() == types.ErrorCodeDoRequestFailed {
+		return true
+	}
+	return hosttypes.ClassifyNewAPIError(err).IsRateLimitCooldown()
+}
+
+func isQuotaExhaustionError(err *types.NewAPIError) bool {
+	if err == nil {
+		return false
+	}
+	openAIError := err.ToOpenAIError()
+	_, exhausted := quotaExhaustionErrorTypes[strings.ToLower(strings.TrimSpace(openAIError.Type))]
+	return exhausted
+}
+
 // ProcessChannelError records channel failures and, when the channel is
 // configured to auto-ban, disables it. Upstream addresses set on the context
 // are masked out of every reported reason.
@@ -72,12 +170,13 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 	}
 	upstreamURLs := common.UpstreamAddresses(c)
 	logger.LogError(c, fmt.Sprintf("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(err.MaskSensitiveErrorWithStatusCode(upstreamURLs...))))
-	if ShouldDisableChannel(err) && channelError.AutoBan {
+	if ShouldDisableChannel(err) && channelError.AutoBan && !ShouldSkipAutoBanForRateLimit(c, err) {
 		reason := err.MaskSensitiveErrorWithStatusCode(upstreamURLs...)
 		gopool.Go(func() {
 			DisableChannel(channelError, reason)
 		})
 	}
+	applyChannelCooldown(c, channelError, err, err.MaskSensitiveErrorWithStatusCode(upstreamURLs...))
 
 	if constant.ErrorLogEnabled && types.IsRecordErrorLog(err) {
 		userId := c.GetInt("id")

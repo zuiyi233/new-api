@@ -2,6 +2,7 @@ package model
 
 import (
 	"slices"
+	"time"
 
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
@@ -61,6 +62,54 @@ func filterCandidateIDs(ids []int, modelName string, filters []dto.ChannelFilter
 		kept = next
 	}
 	return kept, ""
+}
+
+// filterUnavailableChannelIDs drops candidates that cannot serve traffic right
+// now. Two different rules apply:
+//
+//   - The availability schedule is an operator constraint, so an out-of-window
+//     channel is always excluded.
+//   - The short cooldown is a health preference. Cooling channels are skipped
+//     whenever a healthy candidate exists, but when every scheduled candidate
+//     is cooling the full list is returned: a saturated upstream should still
+//     answer 429 rather than the gateway turning a temporary limit into a hard
+//     outage for the whole group.
+//
+// The input slice is never mutated because it may be the cached candidate list.
+// Missing channels are kept so the existing consistency error still surfaces.
+// Caller must hold channelSyncLock (read lock).
+func filterUnavailableChannelIDs(ids []int, now time.Time) []int {
+	if len(ids) == 0 {
+		return ids
+	}
+	scheduled := make([]int, 0, len(ids))
+	for _, id := range ids {
+		channel, exists := channelsIDM[id]
+		if !exists || channel == nil {
+			scheduled = append(scheduled, id)
+			continue
+		}
+		if !ChannelScheduleAllows(channel, now) {
+			continue
+		}
+		scheduled = append(scheduled, id)
+	}
+	if len(scheduled) == 0 {
+		return scheduled
+	}
+
+	healthy := make([]int, 0, len(scheduled))
+	for _, id := range scheduled {
+		channel := channelsIDM[id]
+		if channel != nil && ChannelCoolingDown(channel) {
+			continue
+		}
+		healthy = append(healthy, id)
+	}
+	if len(healthy) == 0 {
+		return scheduled
+	}
+	return healthy
 }
 
 func filtersByKind(filters []dto.ChannelFilter, kind dto.ChannelFilterKind) []dto.ChannelFilter {

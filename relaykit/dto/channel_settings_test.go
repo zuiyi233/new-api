@@ -736,3 +736,86 @@ func TestChannelOtherSettingsValidateToolLossPolicy(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "tool_loss_policy")
 }
+
+func TestChannelSettingsValidateAvailability(t *testing.T) {
+	require.NoError(t, (*ChannelSettings)(nil).ValidateAvailability())
+	require.NoError(t, (&ChannelSettings{}).ValidateAvailability())
+
+	cooldown := 30
+	require.NoError(t, (&ChannelSettings{CooldownSeconds: &cooldown}).ValidateAvailability())
+	disabled := 0
+	require.NoError(t, (&ChannelSettings{CooldownSeconds: &disabled}).ValidateAvailability())
+	tooLong := MaxChannelCooldownSeconds + 1
+	require.Error(t, (&ChannelSettings{CooldownSeconds: &tooLong}).ValidateAvailability())
+	negative := -1
+	require.Error(t, (&ChannelSettings{CooldownSeconds: &negative}).ValidateAvailability())
+
+	require.NoError(t, (&ChannelSettings{Schedule: &ChannelSchedule{
+		Enabled:  true,
+		Timezone: "Asia/Shanghai",
+		Windows:  []ChannelScheduleWindow{{Days: []int{1, 2, 3, 4, 5}, Start: "09:00", End: "18:00"}},
+	}}).ValidateAvailability())
+
+	// A disabled schedule is not validated: an operator can park a draft.
+	require.NoError(t, (&ChannelSettings{Schedule: &ChannelSchedule{
+		Enabled:  false,
+		Timezone: "Not/AZone",
+		Windows:  []ChannelScheduleWindow{{Start: "25:00", End: "x"}},
+	}}).ValidateAvailability())
+
+	err := (&ChannelSettings{Schedule: &ChannelSchedule{Enabled: true, Timezone: "Not/AZone"}}).ValidateAvailability()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "timezone")
+
+	err = (&ChannelSettings{Schedule: &ChannelSchedule{
+		Enabled: true,
+		Windows: []ChannelScheduleWindow{{Start: "09:00", End: "24:30"}},
+	}}).ValidateAvailability()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "window 0")
+
+	err = (&ChannelSettings{Schedule: &ChannelSchedule{
+		Enabled: true,
+		Windows: []ChannelScheduleWindow{{Days: []int{7}, Start: "09:00", End: "18:00"}},
+	}}).ValidateAvailability()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "weekday")
+}
+
+func TestParseClockMinutes(t *testing.T) {
+	tests := []struct {
+		clock   string
+		want    int
+		wantErr bool
+	}{
+		{clock: "00:00", want: 0},
+		{clock: "09:30", want: 570},
+		{clock: "9:05", want: 545},
+		{clock: "24:00", want: 1440},
+		{clock: "24:01", wantErr: true},
+		{clock: "23:60", wantErr: true},
+		{clock: "0900", wantErr: true},
+		{clock: "", wantErr: true},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.clock, func(t *testing.T) {
+			got, err := ParseClockMinutes(testCase.clock)
+			if testCase.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, testCase.want, got)
+		})
+	}
+}
+
+func TestChannelSettingsEffectiveCooldownSeconds(t *testing.T) {
+	require.Equal(t, 60, (ChannelSettings{}).EffectiveCooldownSeconds(60))
+
+	override := 15
+	require.Equal(t, 15, (ChannelSettings{CooldownSeconds: &override}).EffectiveCooldownSeconds(60))
+
+	disabled := 0
+	require.Equal(t, 0, (ChannelSettings{CooldownSeconds: &disabled}).EffectiveCooldownSeconds(60))
+}

@@ -63,6 +63,47 @@ export function normalizeHttp2ConnectionShards(value: unknown): number {
   return shards
 }
 
+export interface ScheduleWindowValue {
+  days: number[]
+  start: string
+  end: string
+}
+
+/**
+ * Normalize stored availability windows into editable values. Entries that are
+ * not objects are dropped; a missing day list means "every day".
+ */
+export function normalizeScheduleWindows(
+  value: unknown
+): ScheduleWindowValue[] {
+  if (!Array.isArray(value)) return []
+  const windows: ScheduleWindowValue[] = []
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const record = entry as Record<string, unknown>
+    windows.push({
+      days: Array.isArray(record.days)
+        ? record.days.filter(
+            (day): day is number =>
+              typeof day === 'number' &&
+              Number.isInteger(day) &&
+              day >= 0 &&
+              day <= 6
+          )
+        : [],
+      start:
+        typeof record.start === 'string' && record.start !== ''
+          ? record.start
+          : '00:00',
+      end:
+        typeof record.end === 'string' && record.end !== ''
+          ? record.end
+          : '23:59',
+    })
+  }
+  return windows
+}
+
 // ============================================================================
 // Form Validation Schema
 // ============================================================================
@@ -246,6 +287,19 @@ export const channelFormSchema = z
     multi_key_per_key_limit_per_minute: z.number().int().min(0).optional(),
     system_prompt: z.string().optional(),
     system_prompt_override: z.boolean().optional(),
+    // LOCAL-ONLY: 短冷却覆盖（null = 继承全局）与可用时段。
+    cooldown_seconds: z.number().int().min(0).max(3600).nullable().optional(),
+    schedule_enabled: z.boolean().optional(),
+    schedule_timezone: z.string().optional(),
+    schedule_windows: z
+      .array(
+        z.object({
+          days: z.array(z.number().int().min(0).max(6)),
+          start: z.string(),
+          end: z.string(),
+        })
+      )
+      .optional(),
     // Type-specific settings (stored in settings JSON)
     is_enterprise_account: z.boolean().optional(), // OpenRouter specific
     vertex_key_type: z.enum(['json', 'api_key']).optional(), // Vertex AI specific
@@ -473,6 +527,11 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   multi_key_per_key_limit_per_minute: 30,
   system_prompt: '',
   system_prompt_override: false,
+  // LOCAL-ONLY: 短冷却覆盖（null = 继承全局）与可用时段。
+  cooldown_seconds: null,
+  schedule_enabled: false,
+  schedule_timezone: 'Asia/Shanghai',
+  schedule_windows: [],
   // Type-specific settings
   is_enterprise_account: false,
   vertex_key_type: 'json',
@@ -529,6 +588,10 @@ export function transformChannelToFormDefaults(
     | 'multi_key_per_key_limit_per_minute'
     | 'system_prompt'
     | 'system_prompt_override'
+    | 'cooldown_seconds'
+    | 'schedule_enabled'
+    | 'schedule_timezone'
+    | 'schedule_windows'
   > = {
     force_format: false,
     thinking_to_content: false,
@@ -552,6 +615,10 @@ export function transformChannelToFormDefaults(
     multi_key_per_key_limit_per_minute: 30,
     system_prompt: '',
     system_prompt_override: false,
+    cooldown_seconds: null,
+    schedule_enabled: false,
+    schedule_timezone: 'Asia/Shanghai',
+    schedule_windows: [],
   }
 
   if (channel.setting) {
@@ -600,6 +667,17 @@ export function transformChannelToFormDefaults(
           parsed.multi_key_per_key_limit_per_minute ?? 30,
         system_prompt: parsed.system_prompt || '',
         system_prompt_override: parsed.system_prompt_override || false,
+        cooldown_seconds:
+          typeof parsed.cooldown_seconds === 'number'
+            ? parsed.cooldown_seconds
+            : null,
+        schedule_enabled: parsed.schedule?.enabled === true,
+        schedule_timezone:
+          typeof parsed.schedule?.timezone === 'string' &&
+          parsed.schedule.timezone !== ''
+            ? parsed.schedule.timezone
+            : 'Asia/Shanghai',
+        schedule_windows: normalizeScheduleWindows(parsed.schedule?.windows),
       }
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -747,6 +825,20 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
       formData.multi_key_per_key_limit_per_minute ?? 30,
     system_prompt: formData.system_prompt || '',
     system_prompt_override: formData.system_prompt_override || false,
+  }
+  // LOCAL-ONLY: null 表示继承全局短冷却；0 表示该渠道不启用；>0 为覆盖值。
+  if (typeof formData.cooldown_seconds === 'number') {
+    settingObj.cooldown_seconds = formData.cooldown_seconds
+  }
+  if (
+    formData.schedule_enabled &&
+    (formData.schedule_windows?.length ?? 0) > 0
+  ) {
+    settingObj.schedule = {
+      enabled: true,
+      timezone: formData.schedule_timezone || 'Asia/Shanghai',
+      windows: formData.schedule_windows,
+    }
   }
   // HTTP transport controls: omit default values so untouched channels keep
   // an equivalent setting JSON. Only http1 is written explicitly; shards are

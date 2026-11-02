@@ -5,8 +5,10 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/QuantumNous/new-api/relaykit/types"
 )
@@ -50,6 +52,41 @@ type ChannelSettings struct {
 	ConcurrencyQueueWaitMs          int      `json:"concurrency_queue_wait_ms,omitempty"`
 	CompletionSensitiveCheckEnabled bool     `json:"completion_sensitive_check_enabled,omitempty"`
 	MultiKeyEgressID                string   `json:"multi_key_egress_id,omitempty"`
+
+	// CooldownSeconds overrides the global short-cooldown window for this
+	// channel after a transient upstream failure. Absent inherits the global
+	// setting; 0 disables the cooldown for this channel only.
+	// LOCAL-ONLY: 短冷却（渠道级/多 key 按 key）本地增量.
+	CooldownSeconds *int `json:"cooldown_seconds,omitempty"`
+	// DisableAutoBanOn429 exempts this channel from the permanent automatic
+	// disable when the upstream answers 429. Rate limiting is temporary, so the
+	// short cooldown already removes the channel from routing; a permanent ban
+	// would only require manual recovery.
+	// LOCAL-ONLY: 429 自动禁用豁免本地增量.
+	DisableAutoBanOn429 bool `json:"disable_auto_ban_on_429,omitempty"`
+	// Schedule keeps this channel out of routing outside its configured
+	// windows. The channel status stays enabled; only selection skips it.
+	// LOCAL-ONLY: 可用时段 本地增量.
+	Schedule *ChannelSchedule `json:"schedule,omitempty"`
+}
+
+// ChannelScheduleWindow is one availability window. Start and End are local
+// clock times ("HH:MM") in the schedule's timezone; Start > End wraps midnight,
+// in which case Days selects the weekday the window starts on.
+type ChannelScheduleWindow struct {
+	// Days lists weekdays the window starts on, 0 = Sunday. Empty means every day.
+	Days  []int  `json:"days,omitempty"`
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+// ChannelSchedule restricts when a channel may serve traffic. An enabled
+// schedule with no windows is treated as always available so that turning the
+// toggle on before adding windows cannot silently remove a channel.
+type ChannelSchedule struct {
+	Enabled  bool                    `json:"enabled"`
+	Timezone string                  `json:"timezone,omitempty"`
+	Windows  []ChannelScheduleWindow `json:"windows"`
 }
 
 // BindsTaskPlugin reports whether the channel is bound to the task plugin,
@@ -101,6 +138,83 @@ func (s *ChannelSettings) ValidateHTTPTransport() error {
 		return fmt.Errorf("http2_connection_shards must be 1 when http_protocol is http1")
 	}
 	return nil
+}
+
+// MaxChannelCooldownSeconds bounds a per-channel short cooldown override.
+const MaxChannelCooldownSeconds = 3600
+
+// ValidateAvailability validates the local availability settings: the
+// short-cooldown override and the routing schedule. Invalid values are rejected
+// at save time so selection can fail open on stale or hand-edited data.
+func (s *ChannelSettings) ValidateAvailability() error {
+	if s == nil {
+		return nil
+	}
+	if s.CooldownSeconds != nil {
+		if *s.CooldownSeconds < 0 || *s.CooldownSeconds > MaxChannelCooldownSeconds {
+			return fmt.Errorf("cooldown_seconds must be between 0 and %d", MaxChannelCooldownSeconds)
+		}
+	}
+	return s.Schedule.Validate()
+}
+
+// EffectiveCooldownSeconds resolves the short-cooldown window for this channel:
+// the per-channel override when present, otherwise fallback.
+func (s ChannelSettings) EffectiveCooldownSeconds(fallback int) int {
+	if s.CooldownSeconds != nil {
+		return *s.CooldownSeconds
+	}
+	return fallback
+}
+
+// Validate checks a schedule for save time. A disabled or empty schedule is
+// always valid.
+func (s *ChannelSchedule) Validate() error {
+	if s == nil || !s.Enabled {
+		return nil
+	}
+	if tz := strings.TrimSpace(s.Timezone); tz != "" {
+		if _, err := time.LoadLocation(tz); err != nil {
+			return fmt.Errorf("invalid schedule timezone %q", tz)
+		}
+	}
+	for i, window := range s.Windows {
+		if _, err := ParseClockMinutes(window.Start); err != nil {
+			return fmt.Errorf("window %d: %w", i, err)
+		}
+		if _, err := ParseClockMinutes(window.End); err != nil {
+			return fmt.Errorf("window %d: %w", i, err)
+		}
+		for _, day := range window.Days {
+			if day < 0 || day > 6 {
+				return fmt.Errorf("window %d: weekday %d must be between 0 and 6", i, day)
+			}
+		}
+	}
+	return nil
+}
+
+// ParseClockMinutes parses "HH:MM" (or "H:MM") into minutes after midnight.
+func ParseClockMinutes(clock string) (int, error) {
+	parts := strings.Split(strings.TrimSpace(clock), ":")
+	if len(parts) != 2 {
+		return 0, fmt.Errorf("invalid clock time %q, expected HH:MM", clock)
+	}
+	hour, err := strconv.Atoi(strings.TrimSpace(parts[0]))
+	if err != nil {
+		return 0, fmt.Errorf("invalid clock time %q, expected HH:MM", clock)
+	}
+	minute, err := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err != nil {
+		return 0, fmt.Errorf("invalid clock time %q, expected HH:MM", clock)
+	}
+	if hour < 0 || hour > 24 || minute < 0 || minute > 59 {
+		return 0, fmt.Errorf("invalid clock time %q, expected HH:MM", clock)
+	}
+	if hour == 24 && minute != 0 {
+		return 0, fmt.Errorf("invalid clock time %q, expected HH:MM", clock)
+	}
+	return hour*60 + minute, nil
 }
 
 type VertexKeyType string

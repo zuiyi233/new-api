@@ -107,6 +107,21 @@ export interface ChannelSettings {
   multi_key_per_key_limit_per_minute?: number
   system_prompt?: string
   system_prompt_override?: boolean
+  // LOCAL-ONLY: 短冷却（渠道级/多 key 按 key）与可用时段。
+  cooldown_seconds?: number
+  schedule?: ChannelSchedule
+}
+
+export interface ChannelScheduleWindow {
+  days?: number[]
+  start: string
+  end: string
+}
+
+export interface ChannelSchedule {
+  enabled: boolean
+  timezone?: string
+  windows: ChannelScheduleWindow[]
 }
 
 export interface ChannelOtherSettings {

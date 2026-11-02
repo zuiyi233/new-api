@@ -52,6 +52,8 @@ func DisableChannel(channelError types.ChannelError, reason string) {
 func EnableChannel(channelId int, usingKey string, channelName string) {
 	success := model.UpdateChannelStatus(channelId, usingKey, common.ChannelStatusEnabled, "")
 	if success {
+		// LOCAL-ONLY: 重新启用是明确的人工/恢复决定，清掉残留的短冷却。
+		model.ClearChannelCooldown(channelId)
 		// LOCAL-ADAPT: upstream 6461f084f — channel notices go to every
 		// administrator who receives them, in that administrator's language.
 		params := map[string]any{"Name": channelName, "Id": channelId}

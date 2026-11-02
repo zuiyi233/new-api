@@ -946,6 +946,10 @@ func testChannelForHealthCheck(ctx context.Context, channel *model.Channel, test
 	newAPIError := result.newAPIError
 	if newAPIError != nil {
 		shouldBanChannel = service.ShouldDisableChannel(result.newAPIError)
+		// LOCAL-ONLY: 429 自动禁用豁免——被限流不等于渠道不可用。
+		if service.ShouldSkipAutoBanForRateLimit(result.context, newAPIError) {
+			shouldBanChannel = false
+		}
 	}
 
 	if common.AutomaticDisableChannelEnabled && !shouldBanChannel {

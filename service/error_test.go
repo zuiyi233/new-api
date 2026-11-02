@@ -149,6 +149,68 @@ func TestRelayErrorHandlerKeepsInvalidJSONBodyInDebugLog(t *testing.T) {
 	require.Contains(t, logBuffer.String(), body)
 }
 
+func TestRelayErrorHandlerNormalizesQuotaFlavoredRateLimitCode(t *testing.T) {
+	testCases := []struct {
+		name            string
+		statusCode      int
+		body            string
+		expectedCode    any
+		expectedType    string
+		expectedMessage string
+	}{
+		{
+			name:            "429 rate_limit_error with insufficient_quota code is normalized",
+			statusCode:      http.StatusTooManyRequests,
+			body:            `{"error":{"message":"inference exceeds tpm/rpm limit","type":"rate_limit_error","param":"","code":"insufficient_quota"}}`,
+			expectedCode:    "rate_limit_exceeded",
+			expectedType:    "rate_limit_error",
+			expectedMessage: "inference exceeds tpm/rpm limit",
+		},
+		{
+			name:            "real billing 429 keeps insufficient_quota",
+			statusCode:      http.StatusTooManyRequests,
+			body:            `{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}`,
+			expectedCode:    "insufficient_quota",
+			expectedType:    "insufficient_quota",
+			expectedMessage: "You exceeded your current quota",
+		},
+		{
+			name:            "standard rate limit code is unchanged",
+			statusCode:      http.StatusTooManyRequests,
+			body:            `{"error":{"message":"rate limit exceeded","type":"rate_limit_error","code":"rate_limit_exceeded"}}`,
+			expectedCode:    "rate_limit_exceeded",
+			expectedType:    "rate_limit_error",
+			expectedMessage: "rate limit exceeded",
+		},
+		{
+			name:            "non-429 response keeps quota code",
+			statusCode:      http.StatusBadRequest,
+			body:            `{"error":{"message":"bad request","type":"rate_limit_error","code":"insufficient_quota"}}`,
+			expectedCode:    "insufficient_quota",
+			expectedType:    "rate_limit_error",
+			expectedMessage: "bad request",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &http.Response{
+				StatusCode: tc.statusCode,
+				Body:       io.NopCloser(strings.NewReader(tc.body)),
+			}
+
+			newAPIError := RelayErrorHandler(context.Background(), resp, false)
+
+			require.NotNil(t, newAPIError)
+			require.Equal(t, tc.statusCode, newAPIError.StatusCode)
+			openAIError := newAPIError.ToOpenAIError()
+			require.Equal(t, tc.expectedCode, openAIError.Code)
+			require.Equal(t, tc.expectedType, openAIError.Type)
+			require.Equal(t, tc.expectedMessage, openAIError.Message)
+		})
+	}
+}
+
 func withDebugEnabled(t *testing.T, enabled bool) {
 	t.Helper()
 

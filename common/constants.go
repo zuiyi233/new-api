@@ -69,6 +69,7 @@ var WeChatAuthEnabled = false
 var TelegramOAuthEnabled = false
 var TurnstileCheckEnabled = false
 var RegisterEnabled = true
+
 // RegistrationCodeRequired 注册是否强制要求注册码（注册码来自码中心管理端）。
 // LOCAL-ADAPT: upstream 2035a82ae — restored from backup for the registration-code gate.
 var RegistrationCodeRequired = false
@@ -128,12 +129,19 @@ var TelegramBotName = ""
 var QuotaForNewUser = 0
 var QuotaForInviter = 0
 var QuotaForInvitee = 0
+
 // QuotaForInviterMaxCount 邀请人可奖励的邀请人数上限（0 表示不限制）。
 // LOCAL-ADAPT: upstream 2035a82ae — restored from backup for the invite quota option contract.
 var QuotaForInviterMaxCount = 0
 var ChannelDisableThreshold = 5.0
 var AutomaticDisableChannelEnabled = false
 var AutomaticEnableChannelEnabled = false
+
+// ChannelCooldownSeconds is the default short cooldown applied to a channel (or
+// a multi-key channel's key) after a transient upstream failure. 0 disables it
+// globally; a channel's own cooldown_seconds setting overrides it.
+// LOCAL-ONLY: 渠道短冷却本地增量.
+var ChannelCooldownSeconds = 60
 var QuotaRemindEnabled = true
 var QuotaRemindThreshold = 1000
 

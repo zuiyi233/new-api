@@ -159,6 +159,7 @@ import {
   collectNewDisallowedStatusCodeRedirects,
 } from '../../lib/status-code-risk-guard'
 import type { Channel } from '../../types'
+import { AvailabilityFields } from '../availability-fields'
 import { useChannels } from '../channels-provider'
 import { AdvancedCustomEditorDialog } from '../dialogs/advanced-custom-editor-dialog'
 import { FetchModelsDialog } from '../dialogs/fetch-models-dialog'
@@ -238,6 +239,8 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.max_concurrency ||
     values.concurrency_queue_wait_ms ||
     values.disable_auto_ban_on_429 ||
+    typeof values.cooldown_seconds === 'number' ||
+    values.schedule_enabled ||
     values.system_prompt_override ||
     values.claude_beta_query ||
     values.upstream_model_update_check_enabled ||
@@ -3852,6 +3855,8 @@ export function ChannelMutateDrawer({
                           )}
                         />
                       </div>
+
+                      <AvailabilityFields form={form} />
 
                       <FormField
                         control={form.control}

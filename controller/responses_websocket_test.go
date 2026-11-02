@@ -40,6 +40,11 @@ var responsesWSTestUserSequence atomic.Int64
 
 func setupResponsesWSRequestTest(t *testing.T) (*model.User, *model.Token) {
 	t.Helper()
+	// Channel cooldowns live in a process-wide store keyed by channel id. Each
+	// case builds its own channel with a reused id, so a cooldown armed by an
+	// earlier case would silently remove the channel from routing.
+	model.ResetChannelCooldownsForTest()
+	t.Cleanup(model.ResetChannelCooldownsForTest)
 	previousDB := model.DB
 	previousLogDB := model.LOG_DB
 	previousType := common.MainDatabaseType()

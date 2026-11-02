@@ -211,6 +211,17 @@ func (channel *Channel) GetKeys() []string {
 }
 
 func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
+	return channel.nextEnabledKey(false)
+}
+
+// GetNextEnabledKeyForRequest is the relay-path variant of GetNextEnabledKey.
+// Keys inside a short cooldown are skipped, so one rate-limited key stops
+// receiving traffic while the remaining keys of the same channel keep serving.
+func (channel *Channel) GetNextEnabledKeyForRequest() (string, int, *types.NewAPIError) {
+	return channel.nextEnabledKey(true)
+}
+
+func (channel *Channel) nextEnabledKey(respectCooldown bool) (string, int, *types.NewAPIError) {
 	// If not in multi-key mode, return the original key string directly.
 	if !channel.ChannelInfo.IsMultiKey {
 		return channel.Key, 0, nil
@@ -238,12 +249,22 @@ func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
 		}
 		return common.ChannelStatusEnabled
 	}
+	getUsable := func(idx int) bool {
+		if getStatus(idx) != common.ChannelStatusEnabled {
+			return false
+		}
+		return !respectCooldown || ChannelKeyCooldownRemaining(channel.Id, idx) == 0
+	}
 
 	// Collect indexes of enabled keys
 	enabledIdx := make([]int, 0, len(keys))
+	usableIdx := make([]int, 0, len(keys))
 	for i := range keys {
 		if getStatus(i) == common.ChannelStatusEnabled {
 			enabledIdx = append(enabledIdx, i)
+			if getUsable(i) {
+				usableIdx = append(usableIdx, i)
+			}
 		}
 	}
 	// If no specific status list or none enabled, return an explicit error so caller can
@@ -252,11 +273,16 @@ func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
 	if len(enabledIdx) == 0 {
 		return "", 0, types.NewError(errors.New("no enabled keys"), types.ErrorCodeChannelNoAvailableKey)
 	}
+	// LOCAL-ONLY: 短冷却是偏好而非硬隔离。所有 key 都在冷却时仍返回一把，
+	// 否则调用方会拿着空 key 打上游（distributor 不消费这里返回的错误）。
+	if len(usableIdx) == 0 {
+		usableIdx = enabledIdx
+	}
 
 	switch channel.ChannelInfo.MultiKeyMode {
 	case constant.MultiKeyModeRandom:
-		// Randomly pick one enabled key
-		selectedIdx := enabledIdx[rand.Intn(len(enabledIdx))]
+		// Randomly pick one usable key
+		selectedIdx := usableIdx[rand.Intn(len(usableIdx))]
 		return keys[selectedIdx], selectedIdx, nil
 	case constant.MultiKeyModePolling:
 		// Use channel-specific lock to ensure thread-safe polling
@@ -275,24 +301,24 @@ func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
 				// CacheUpdateChannel(channel)
 			}
 		}()
-		// Start from the saved polling index and look for the next enabled key
+		// Start from the saved polling index and look for the next usable key
 		start := channelInfo.MultiKeyPollingIndex
 		if start < 0 || start >= len(keys) {
 			start = 0
 		}
 		for i := range keys {
 			idx := (start + i) % len(keys)
-			if getStatus(idx) == common.ChannelStatusEnabled {
+			if getUsable(idx) {
 				// update polling index for next call (point to the next position)
 				channel.ChannelInfo.MultiKeyPollingIndex = (idx + 1) % len(keys)
 				return keys[idx], idx, nil
 			}
 		}
-		// Fallback – should not happen, but return first enabled key
-		return keys[enabledIdx[0]], enabledIdx[0], nil
+		// Fallback – should not happen, but return first usable key
+		return keys[usableIdx[0]], usableIdx[0], nil
 	default:
-		// Unknown mode, default to first enabled key (or original key string)
-		return keys[enabledIdx[0]], enabledIdx[0], nil
+		// Unknown mode, default to first usable key (or original key string)
+		return keys[usableIdx[0]], usableIdx[0], nil
 	}
 }
 
@@ -1007,6 +1033,10 @@ func (channel *Channel) ValidateSettings() error {
 		return fmt.Errorf("invalid channel proxy: %w", err)
 	}
 	if err := channelParams.ValidateHTTPTransport(); err != nil {
+		return err
+	}
+	// LOCAL-ONLY: 可用时段与短冷却覆盖在保存时校验，选择路径才能对脏数据 fail open。
+	if err := channelParams.ValidateAvailability(); err != nil {
 		return err
 	}
 	channelOtherSettings := &dto.ChannelOtherSettings{}

@@ -628,7 +628,8 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	common.SetContextKey(c, constant.ContextKeyChannelModelMapping, channel.GetModelMapping())
 	common.SetContextKey(c, constant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())
 
-	key, index, newAPIError := channel.GetNextEnabledKey()
+	// LOCAL-ONLY: 中继路径跳过处于短冷却中的 key，避免限流 key 继续接流量。
+	key, index, newAPIError := channel.GetNextEnabledKeyForRequest()
 	if newAPIError != nil {
 		return newAPIError
 	}

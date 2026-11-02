@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
@@ -205,13 +206,45 @@ func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters
 	}
 
 	filtered := make([]Ability, 0, len(abilities))
+	now := time.Now()
 	for _, ability := range abilities {
 		channel := channelsByID[ability.ChannelId]
 		if ok, _ := ChannelSatisfiesFilters(channel, modelName, filters); ok {
 			filtered = append(filtered, ability)
 		}
 	}
-	return filtered
+	// LOCAL-ONLY: 可用时段是硬约束；短冷却是偏好——全部分组内渠道都在冷却时
+	// 保留原列表，避免把上游临时限流放大成整组硬失败。
+	return filterAbilitiesByAvailability(filtered, channelsByID, now)
+}
+
+func filterAbilitiesByAvailability(abilities []Ability, channelsByID map[int]*Channel, now time.Time) []Ability {
+	if len(abilities) == 0 {
+		return abilities
+	}
+	scheduled := make([]Ability, 0, len(abilities))
+	for _, ability := range abilities {
+		channel := channelsByID[ability.ChannelId]
+		if channel != nil && !ChannelScheduleAllows(channel, now) {
+			continue
+		}
+		scheduled = append(scheduled, ability)
+	}
+	if len(scheduled) == 0 {
+		return scheduled
+	}
+	healthy := make([]Ability, 0, len(scheduled))
+	for _, ability := range scheduled {
+		channel := channelsByID[ability.ChannelId]
+		if channel != nil && ChannelCoolingDown(channel) {
+			continue
+		}
+		healthy = append(healthy, ability)
+	}
+	if len(healthy) == 0 {
+		return scheduled
+	}
+	return healthy
 }
 
 func identityFilterRequiresKey(filters []dto.ChannelFilter) bool {

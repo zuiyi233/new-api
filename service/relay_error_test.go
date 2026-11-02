@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -277,4 +278,119 @@ func TestRequestPolicyEventsReachLogAdminInfo(t *testing.T) {
 	other := model.NewLogOther()
 	AppendRelayLogAdminInfo(untouched, nil, other)
 	assert.NotContains(t, other.Snapshot()["admin_info"], "request_policy", "requests without decisions do not carry an empty record")
+}
+
+func TestShouldCooldownChannel(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	openAIError := func(statusCode int, errorType string, code any) *types.NewAPIError {
+		return types.WithOpenAIError(types.OpenAIError{Message: "upstream said no", Type: errorType, Code: code}, statusCode)
+	}
+	cancelled := func() *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		request, _ := http.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		ctx, cancel := context.WithCancel(request.Context())
+		cancel()
+		c.Request = request.WithContext(ctx)
+		return c
+	}
+
+	tests := []struct {
+		name string
+		ctx  *gin.Context
+		err  *types.NewAPIError
+		want bool
+	}{
+		{
+			name: "rate limit response cools the channel",
+			err:  openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded"),
+			want: true,
+		},
+		{
+			name: "SenseTime rate limit carrying a quota flavored code still cools",
+			err:  openAIError(http.StatusTooManyRequests, "rate_limit_error", "insufficient_quota"),
+			want: true,
+		},
+		{
+			name: "a real account quota failure does not cool",
+			err:  openAIError(http.StatusTooManyRequests, "insufficient_quota", "insufficient_quota"),
+			want: false,
+		},
+		{
+			name: "billing failure does not cool",
+			err:  openAIError(http.StatusPaymentRequired, "billing_error", "billing_error"),
+			want: false,
+		},
+		{
+			name: "server error cools",
+			err:  openAIError(http.StatusInternalServerError, "server_error", ""),
+			want: true,
+		},
+		{
+			name: "service unavailable cools",
+			err:  openAIError(http.StatusServiceUnavailable, "server_error", ""),
+			want: true,
+		},
+		{
+			name: "bad request does not cool",
+			err:  openAIError(http.StatusBadRequest, "invalid_request_error", "invalid_request"),
+			want: false,
+		},
+		{
+			name: "unauthorized does not cool",
+			err:  openAIError(http.StatusUnauthorized, "invalid_request_error", "invalid_api_key"),
+			want: false,
+		},
+		{
+			name: "transport failure cools",
+			err:  types.NewError(errors.New("dial tcp 10.0.0.1:443: i/o timeout"), types.ErrorCodeDoRequestFailed),
+			want: true,
+		},
+		{
+			name: "local channel state error does not cool",
+			err:  types.NewError(errors.New("no enabled keys"), types.ErrorCodeChannelNoAvailableKey),
+			want: false,
+		},
+		{
+			name: "client cancellation does not cool",
+			ctx:  cancelled(),
+			err:  types.NewError(errors.New("dial tcp: operation was canceled"), types.ErrorCodeDoRequestFailed),
+			want: false,
+		},
+		{
+			name: "nil error does not cool",
+			err:  nil,
+			want: false,
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx := testCase.ctx
+			if ctx == nil {
+				ctx, _ = gin.CreateTestContext(httptest.NewRecorder())
+			}
+			assert.Equal(t, testCase.want, shouldCooldownChannel(ctx, testCase.err))
+		})
+	}
+}
+
+func TestShouldSkipAutoBanForRateLimit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	contextWithSetting := func(setting kitdto.ChannelSettings) *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		common.SetContextKey(c, constant.ContextKeyChannelSetting, setting)
+		return c
+	}
+	rateLimited := types.WithOpenAIError(types.OpenAIError{Message: "slow down", Type: "rate_limit_error", Code: "rate_limit_exceeded"}, http.StatusTooManyRequests)
+	serverError := types.WithOpenAIError(types.OpenAIError{Message: "boom", Type: "server_error", Code: "server_error"}, http.StatusInternalServerError)
+
+	assert.True(t, ShouldSkipAutoBanForRateLimit(contextWithSetting(kitdto.ChannelSettings{DisableAutoBanOn429: true}), rateLimited))
+	assert.False(t, ShouldSkipAutoBanForRateLimit(contextWithSetting(kitdto.ChannelSettings{DisableAutoBanOn429: true}), serverError))
+	assert.False(t, ShouldSkipAutoBanForRateLimit(contextWithSetting(kitdto.ChannelSettings{}), rateLimited))
+	assert.False(t, ShouldSkipAutoBanForRateLimit(contextWithSetting(kitdto.ChannelSettings{DisableAutoBanOn429: true}), nil))
+
+	bare, _ := gin.CreateTestContext(httptest.NewRecorder())
+	assert.False(t, ShouldSkipAutoBanForRateLimit(bare, rateLimited), "a request without channel settings keeps the existing auto-ban behaviour")
 }
