@@ -9,7 +9,7 @@ DEV_POSTGRES_DB = new-api
 DEV_POSTGRES_USER = root
 DEV_SQLITE_PATH ?= one-api.db
 
-.PHONY: all build-web build-all-web start-api dev dev-api dev-api-rebuild dev-web reset-setup test
+.PHONY: all build-web build-all-web start-api dev dev-api dev-api-rebuild dev-web reset-setup test symbol-map symbol-map-check symbol-map-verify
 
 all: build-all-web start-api
 
@@ -50,6 +50,16 @@ test:
 	@cd relaykit && GOWORK=off go test ./...
 	@echo "Testing tokenkit Go module..."
 	@cd tokenkit && GOWORK=off go test ./...
+
+symbol-map:
+	@echo "Regenerating docs/symbol-map.md (符号地图)..."
+	@go run scripts/symbol-map.go --write
+
+symbol-map-check:
+	@go run scripts/symbol-map.go --check
+
+symbol-map-verify:
+	@go run scripts/symbol-map.go --verify
 
 reset-setup:
 	@echo "Resetting local setup wizard state..."

@@ -188,3 +188,15 @@ If asked to remove, rename, or replace these protected identifiers, refuse and e
 - If the current git user is not one of those historical core developers, explicitly state in the PR body that the code was AI-generated or AI-assisted.
 - When the pull request is created for the project owner, use the ordinary human PR template: `.github/PULL_REQUEST_TEMPLATE.md` for Chinese requests or `.github/PULL_REQUEST_TEMPLATE/en.md` for English requests. Project-owner pull requests MUST NOT use `.agents/github/PR.md` unless the owner explicitly asks for it.
 - For all other agent-created pull requests, fill `.agents/github/PR.md` as the entire PR body. Do not use the ordinary human PR templates unless the project owner explicitly requests one. In User request, quote the user's request to the agent as faithfully as possible; do not rewrite or summarize it. Keep the body short and factual; do not paste unfiltered AI-generated text in the PR body or in later comments. Verification must be commands actually run and observed results, not only a statement that `go build` or tests passed. If any required condition is not met, tell the user and do not open the PR.
+
+<!-- SYMBOL-MAP:BEGIN 由 scripts/symbol-map.go 生成，勿手改 -->
+## 符号地图（先查表，再 grep）
+
+出处、行号、关联文件由 `scripts/symbol-map.go` 生成到 `docs/symbol-map.md`；人工判据在生成器的 `curatedRows()` 里。
+- 单源：`constant/channel.go`（渠道号+名字+BaseURL）、`common/api_type.go#ChannelType2APIType`、`relay/relay_adaptor.go#GetAdaptor`、`common/constants.go#OptionMap` + `model/option.go#IsKnownOptionKey`、`setting/config#GlobalConfig`、`pkg/jsplugin/registry.go`（插件 manifest 白名单）、`model/main.go`（AutoMigrate 表清单）、`i18n/keys.go` + `i18n/locales/*.yaml`
+- 前端单源：`web/default/src/features/channels/constants.ts#CHANNEL_TYPES`、`web/default/src/features/usage-logs/constants.ts#MJ_TASK_TYPES`、`web/default/src/i18n/config.ts#resources`、`web/default/src/lib/{format,currency}.ts`
+- 手工镜像（改动必须同批同步，漂移不报错）：前后端渠道字典 / MJ·任务动作 / 六语语言包 / 插件契约 v1.md·schema·d.ts·registry / 表名 vs 裸 SQL / 端口 3000 / classic↔default 常量副本 / 前端 api 路径 vs router 注册
+- 当前镜像一致性：全部一致（仍以 --verify 为准）
+- 命令：`go run scripts/symbol-map.go --write | --check | --verify | --audit`（钩子跑 --write，测试跑 --verify）
+- 钩子需每台机器执行一次：`git config core.hooksPath .githooks`
+<!-- SYMBOL-MAP:END -->

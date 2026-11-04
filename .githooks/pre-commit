@@ -1,0 +1,50 @@
+#!/bin/sh
+# 提交前同步符号地图（docs/symbol-map.md）。
+#
+# 每台机器需要启用一次：
+#   git config core.hooksPath .githooks
+#
+# 行为：
+#   1) 跑 `--write` 重新生成文档；
+#   2) 自动暂存生成物 docs/symbol-map.md；
+#   3) 若 AGENTS.md 的 SYMBOL-MAP 摘要块被改写，则拦住提交，要求人工过目后手动 git add
+#      （避免把无关的提示词改动顺手 stage 进这次提交）。
+#
+# 逃生口：确认本次提交与符号地图无关时可 `SKIPSYMBOLMAP=1 git commit ...`，
+# 但摘要块/文档的未提交改动仍会留在工作区，下一次提交照样要处理。
+
+set -e
+
+root=$(git rev-parse --show-toplevel)
+cd "$root" || exit 1
+
+if [ "${SKIPSYMBOLMAP:-0}" = "1" ]; then
+	echo "[pre-commit] SKIPSYMBOLMAP=1，跳过符号地图同步"
+	exit 0
+fi
+
+if ! command -v go >/dev/null 2>&1; then
+	echo "[pre-commit] 未找到 go，跳过符号地图同步（请安装 Go 或手动跑 --write）"
+	exit 0
+fi
+
+# 摘要块是否会被改写，先留一份基线
+agents_before=$(git hash-object AGENTS.md 2>/dev/null || echo none)
+
+if ! go run scripts/symbol-map.go --write; then
+	echo "[pre-commit] 符号地图生成失败（未解析条目或镜像漂移超出登记）：docs/symbol-map.md 不是最新生成物，提交已阻止"
+	echo "[pre-commit] 修法：跑 'go run scripts/symbol-map.go --verify' 看具体条目，"
+	echo "[pre-commit]       补齐镜像两侧、更新 scripts/symbol-map.go 的 curatedRows()/mirrorSpecs()，或在 docs/symbol-map.accepted.json 登记已知差异"
+	exit 1
+fi
+
+git add -- docs/symbol-map.md
+
+agents_after=$(git hash-object AGENTS.md)
+if [ "$agents_before" != "$agents_after" ]; then
+	echo "[pre-commit] AGENTS.md 的 SYMBOL-MAP 摘要块被改写（单源清单或镜像结论变化）"
+	echo "[pre-commit] 这是每次会话必读文件，请人工过目后执行：git add AGENTS.md  然后重新提交"
+	exit 1
+fi
+
+exit 0
