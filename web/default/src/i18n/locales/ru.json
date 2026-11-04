@@ -6622,7 +6622,15 @@
     "When a channel is disabled or re-enabled automatically, or a test of all channels finishes": "Когда канал автоматически отключён или снова включён, либо завершено тестирование всех каналов",
     "You do not have permission to edit channels": "У вас нет прав на редактирование каналов",
     "e.g., my-project-123": "напр. my-project-123",
-    "{{count}} outside this view": "{{count}} вне этого представления"
+    "{{count}} outside this view": "{{count}} вне этого представления",
+    "Token Usage": "Использование токенов",
+    "Usage Trend": "Тренд использования",
+    "Failed to load data": "Не удалось загрузить данные",
+    "Yesterday": "Вчера",
+    "Last 7 Days": "Последние 7 дней",
+    "Last 30 Days": "Последние 30 дней",
+    "Channel Breakdown": "Детализация по каналам",
+    "Model Breakdown": "Детализация по моделям"
   },
   "Clean historical egress nodes?": "Очистить исторические узлы выхода?",
   "Clean historical nodes": "Очистить исторические узлы",

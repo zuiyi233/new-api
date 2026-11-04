@@ -104,6 +104,11 @@ export function useSidebarData(): SidebarData {
             icon: LayoutDashboard,
           },
           {
+            title: t('Token Usage'),
+            url: '/token-usage',
+            icon: BarChart3,
+          },
+          {
             title: t('API Keys'),
             url: '/keys',
             icon: Key,

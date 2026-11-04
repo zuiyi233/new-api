@@ -6622,7 +6622,15 @@
     "When a channel is disabled or re-enabled automatically, or a test of all channels finishes": "チャネルが自動的に無効化・再有効化されたとき、または全チャネルのテストが完了したとき",
     "You do not have permission to edit channels": "チャネルを編集する権限がありません",
     "e.g., my-project-123": "例：my-project-123",
-    "{{count}} outside this view": "このビュー外に {{count}} 件"
+    "{{count}} outside this view": "このビュー外に {{count}} 件",
+    "Token Usage": "トークン使用量",
+    "Usage Trend": "使用量トレンド",
+    "Failed to load data": "データの読み込みに失敗しました",
+    "Yesterday": "昨日",
+    "Last 7 Days": "過去7日間",
+    "Last 30 Days": "過去30日間",
+    "Channel Breakdown": "チャネル別内訳",
+    "Model Breakdown": "モデル別内訳"
   },
   "Clean historical egress nodes?": "履歴出口ノードをクリーンアップしますか？",
   "Clean historical nodes": "履歴ノードをクリーンアップ",

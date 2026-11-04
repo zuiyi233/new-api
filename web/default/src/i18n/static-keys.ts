@@ -803,4 +803,14 @@ export const STATIC_I18N_KEYS = [
   'Enabled',
   'Disabled',
   'Expired',
+
+  // Token usage page (labelKey constants in features/token-usage/lib/time-range.ts)
+  'Today',
+  'Yesterday',
+  'Last 7 Days',
+  'Last 30 Days',
+  'Hour',
+  'Day',
+  'Week',
+  'Month',
 ] as const

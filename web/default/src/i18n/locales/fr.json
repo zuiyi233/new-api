@@ -6622,7 +6622,15 @@
     "When a channel is disabled or re-enabled automatically, or a test of all channels finishes": "Lorsqu'un canal est désactivé ou réactivé automatiquement, ou qu'un test de tous les canaux se termine",
     "You do not have permission to edit channels": "Vous n'avez pas la permission de modifier les canaux",
     "e.g., my-project-123": "ex. my-project-123",
-    "{{count}} outside this view": "{{count}} hors de cette vue"
+    "{{count}} outside this view": "{{count}} hors de cette vue",
+    "Token Usage": "Utilisation des tokens",
+    "Usage Trend": "Tendance d’utilisation",
+    "Failed to load data": "Échec du chargement des données",
+    "Yesterday": "Hier",
+    "Last 7 Days": "7 derniers jours",
+    "Last 30 Days": "30 derniers jours",
+    "Channel Breakdown": "Répartition par canal",
+    "Model Breakdown": "Répartition par modèle"
   },
   "Clean historical egress nodes?": "Nettoyer les noeuds de sortie historiques ?",
   "Clean historical nodes": "Nettoyer les noeuds historiques",

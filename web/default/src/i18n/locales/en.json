@@ -6640,7 +6640,15 @@
     "Thu": "Thu",
     "Fri": "Fri",
     "Sat": "Sat",
-    "Sun": "Sun"
+    "Sun": "Sun",
+    "Token Usage": "Token Usage",
+    "Usage Trend": "Usage Trend",
+    "Failed to load data": "Failed to load data",
+    "Yesterday": "Yesterday",
+    "Last 7 Days": "Last 7 Days",
+    "Last 30 Days": "Last 30 Days",
+    "Channel Breakdown": "Channel Breakdown",
+    "Model Breakdown": "Model Breakdown"
   },
   "Clean historical egress nodes?": "Clean historical egress nodes?",
   "Clean historical nodes": "Clean historical nodes",

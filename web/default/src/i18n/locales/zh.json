@@ -6640,7 +6640,15 @@
     "Thu": "周四",
     "Fri": "周五",
     "Sat": "周六",
-    "Sun": "周日"
+    "Sun": "周日",
+    "Token Usage": "Token 用量",
+    "Usage Trend": "用量趋势",
+    "Failed to load data": "加载数据失败",
+    "Yesterday": "昨天",
+    "Last 7 Days": "最近 7 天",
+    "Last 30 Days": "最近 30 天",
+    "Channel Breakdown": "渠道分布",
+    "Model Breakdown": "模型分布"
   },
   "Clean historical egress nodes?": "清理历史出口节点？",
   "Clean historical nodes": "清理历史节点",

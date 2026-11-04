@@ -6622,7 +6622,15 @@
     "When a channel is disabled or re-enabled automatically, or a test of all channels finishes": "Khi một kênh bị tắt hoặc bật lại tự động, hoặc khi kiểm tra toàn bộ kênh hoàn tất",
     "You do not have permission to edit channels": "Bạn không có quyền chỉnh sửa kênh",
     "e.g., my-project-123": "ví dụ: my-project-123",
-    "{{count}} outside this view": "{{count}} nằm ngoài chế độ xem này"
+    "{{count}} outside this view": "{{count}} nằm ngoài chế độ xem này",
+    "Token Usage": "Sử dụng token",
+    "Usage Trend": "Xu hướng sử dụng",
+    "Failed to load data": "Không thể tải dữ liệu",
+    "Yesterday": "Hôm qua",
+    "Last 7 Days": "7 ngày qua",
+    "Last 30 Days": "30 ngày qua",
+    "Channel Breakdown": "Chi tiết theo kênh",
+    "Model Breakdown": "Chi tiết theo mô hình"
   },
   "Clean historical egress nodes?": "Xoa cac nut dau ra lich su?",
   "Clean historical nodes": "Xoa nut lich su",
