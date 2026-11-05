@@ -20,9 +20,14 @@ import { useEffect } from 'react'
 import * as z from 'zod'
 import { useFieldArray, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { toIntlLocale } from '@/i18n/languages'
 import { Plus, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { isPeakAt, summarizeWindows, type PeakWindow } from '@/lib/peak-window'
+import { formatTimeInTimezone, timezoneLabel } from '@/lib/timezone'
+import { useNow } from '@/hooks/use-now'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -35,6 +40,7 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { TimezoneSelect } from '@/components/timezone-select'
 import { SettingsForm } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
@@ -96,10 +102,16 @@ function parseWindows(raw: string): PeakFormValues['windows'] {
  * Peak window configuration shared by channel routing and the billing `peak()`
  * helper. A channel is skipped for a model only while this window is active, so
  * the window is the single source of truth for "is it peak right now".
+ *
+ * The panel reads the form (not the saved options) and shows the resulting
+ * verdict for the current minute, because "am I inside my own window right now"
+ * is the only question an operator asks while editing it.
  */
 export function PeakWindowSection(props: PeakWindowSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const updateOption = useUpdateOption()
+  const now = useNow()
+  const locale = toIntlLocale(i18n.language)
   const form = useForm<PeakFormValues>({
     resolver: zodResolver(peakSchema),
     defaultValues: {
@@ -117,6 +129,18 @@ export function PeakWindowSection(props: PeakWindowSectionProps) {
       windows: parseWindows(props.defaultWindows),
     })
   }, [props.defaultEnabled, props.defaultTimezone, props.defaultWindows, form])
+
+  const watchedEnabled = form.watch('enabled')
+  const watchedTimezone = form.watch('timezone')
+  const watchedWindows = (form.watch('windows') ?? []) as PeakWindow[]
+  const peakNow = isPeakAt(
+    {
+      enabled: watchedEnabled,
+      timezone: watchedTimezone,
+      windows: watchedWindows,
+    },
+    now
+  )
 
   const toggleDay = (windowIndex: number, day: number) => {
     const current = form.getValues(`windows.${windowIndex}.days`) ?? []
@@ -190,6 +214,30 @@ export function PeakWindowSection(props: PeakWindowSectionProps) {
             )}
           />
 
+          <div className='space-y-1 rounded-md border px-3 py-2'>
+            <div className='flex flex-wrap items-center gap-2 text-xs'>
+              <Badge variant={peakNow ? 'default' : 'secondary'}>
+                {peakNow ? t('Peak now') : t('Off-peak now')}
+              </Badge>
+              <span className='text-muted-foreground'>
+                {timezoneLabel(watchedTimezone, locale, now)} ·{' '}
+                {formatTimeInTimezone(now, watchedTimezone, locale)}
+              </span>
+            </div>
+            <p className='text-muted-foreground text-xs'>
+              {watchedWindows.length === 0
+                ? t('No windows configured, so nothing counts as peak.')
+                : t('Configured window: {{summary}}', {
+                    summary: summarizeWindows(watchedWindows, t),
+                  })}
+            </p>
+            {!watchedEnabled && (
+              <p className='text-muted-foreground text-xs'>
+                {t('Peak window is disabled, so nothing counts as peak.')}
+              </p>
+            )}
+          </div>
+
           <FormField
             control={form.control}
             name='timezone'
@@ -197,13 +245,11 @@ export function PeakWindowSection(props: PeakWindowSectionProps) {
               <FormItem>
                 <FormLabel>{t('Peak timezone')}</FormLabel>
                 <FormControl>
-                  <Input placeholder='Asia/Shanghai' {...field} />
+                  <TimezoneSelect
+                    value={field.value}
+                    onChange={field.onChange}
+                  />
                 </FormControl>
-                <FormDescription>
-                  {t(
-                    'IANA timezone used to evaluate the windows, for example Asia/Shanghai'
-                  )}
-                </FormDescription>
                 <FormMessage />
               </FormItem>
             )}

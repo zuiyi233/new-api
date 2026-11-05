@@ -1,28 +1,5 @@
 {
   "_说明": "符号地图的已登记差异台账：docs/symbol-map.md 第 1.1 节由 scripts/symbol-map.go 重算，本文件只登记「已确认但暂未修」的漂移。修好后 --verify 会提示清理，新增漂移会直接判失败。",
-  "M5": {
-    "reason": "前端 fr/ja/ru/vi 四语缺 18 个渠道短冷却与可用时段文案键（本仓库重建 65bd6bb26 补回后端路由时只加了 en/zh）——真缺陷，待补翻译；这四种语言当前回落英文。",
-    "missing": [
-      "translation/Short cooldown (seconds)",
-      "translation/Inherit global setting",
-      "translation/After a transient upstream failure this channel stops receiving traffic for the cooldown window. Leave empty to inherit the global value; 0 disables it for this channel. Multi-key channels cool only the failing key.",
-      "translation/Availability schedule",
-      "translation/Outside these windows the channel stays enabled but is skipped when routing",
-      "translation/Schedule timezone",
-      "translation/IANA timezone used to evaluate the windows, for example Asia/Shanghai",
-      "translation/No windows yet. Without a window the channel is always available.",
-      "translation/Remove window",
-      "translation/No weekday selected means every day. A start later than the end wraps midnight.",
-      "translation/Add window",
-      "translation/Mon",
-      "translation/Tue",
-      "translation/Wed",
-      "translation/Thu",
-      "translation/Fri",
-      "translation/Sat",
-      "translation/Sun"
-    ]
-  },
   "M6": {
     "reason": "registry.go 白名单比 v1.schema.json / v1.d.ts 多出 5 个已废弃字段（channelType、compatibleChannelTypes、endpoints、submitPaths、actions），代码里只为给出定向报错而保留，文档故意不发布——属设计意图，非漂移。",
     "missing": [
