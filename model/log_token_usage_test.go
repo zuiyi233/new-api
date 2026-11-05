@@ -150,6 +150,58 @@ func TestTokenUsageSelfOmitsChannels(t *testing.T) {
 	assert.Len(t, report.Models, 2)
 }
 
+// The self endpoint filters on user_id (covered by idx_logs_token_usage); the
+// admin endpoint may still filter on the denormalized username.
+func TestTokenUsageFiltersByUser(t *testing.T) {
+	setupTokenUsageTestDB(t, nil)
+	insertTokenUsageLogs(t, []Log{
+		{CreatedAt: 1699999200 + 60, Type: LogTypeConsume, UserId: 1, Username: "alice", ChannelId: 1, ModelName: "gpt-4", PromptTokens: 10, CompletionTokens: 5, Quota: 100},
+		{CreatedAt: 1699999200 + 120, Type: LogTypeConsume, UserId: 2, Username: "bob", ChannelId: 1, ModelName: "gpt-4", PromptTokens: 20, CompletionTokens: 7, Quota: 200},
+	})
+	base := TokenUsageQuery{
+		StartTimestamp: 1699999200,
+		EndTimestamp:   1699999200 + 3599,
+		Granularity:    TokenUsageGranularityHour,
+	}
+
+	byID := base
+	byID.UserID = 1
+	report, err := GetTokenUsageReport(byID)
+	require.NoError(t, err)
+	assert.Equal(t, TokenUsageTotals{
+		PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, Requests: 1, Quota: 100,
+	}, report.Totals)
+
+	byName := base
+	byName.Username = "bob"
+	report, err = GetTokenUsageReport(byName)
+	require.NoError(t, err)
+	assert.Equal(t, TokenUsageTotals{
+		PromptTokens: 20, CompletionTokens: 7, TotalTokens: 27, Requests: 1, Quota: 200,
+	}, report.Totals)
+}
+
+// The aggregation only stays an index-only scan while idx_logs_token_usage
+// keeps its column order; a wrong gorm priority would silently ship an index
+// the planner cannot use for the range. SQLite mirrors the same AutoMigrate
+// path used by every dialect.
+func TestLogTokenUsageCoveringIndex(t *testing.T) {
+	setupTokenUsageTestDB(t, nil)
+	rows := make([]struct {
+		Name string `gorm:"column:name"`
+	}, 0)
+	require.NoError(t, LOG_DB.Raw("PRAGMA index_info('idx_logs_token_usage')").Scan(&rows).Error)
+
+	columns := make([]string, 0, len(rows))
+	for _, row := range rows {
+		columns = append(columns, row.Name)
+	}
+	assert.Equal(t, []string{
+		"type", "created_at", "channel_id", "model_name",
+		"user_id", "prompt_tokens", "completion_tokens", "quota",
+	}, columns)
+}
+
 func TestTokenUsageZeroFillBuckets(t *testing.T) {
 	setupTokenUsageTestDB(t, nil)
 	insertTokenUsageLogs(t, []Log{

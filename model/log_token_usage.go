@@ -51,6 +51,7 @@ type TokenUsageQuery struct {
 	TzOffsetSec     int
 	ModelName       string
 	Channel         int
+	UserID          int
 	Username        string
 	IncludeChannels bool
 }
@@ -156,6 +157,9 @@ func tokenUsageBaseQuery(q TokenUsageQuery, applyChannel bool, applyModel bool) 
 		if tx, err = applyExplicitLogTextFilter(tx, "username", q.Username); err != nil {
 			return nil, err
 		}
+	}
+	if q.UserID > 0 {
+		tx = tx.Where("user_id = ?", q.UserID)
 	}
 	if applyChannel && q.Channel != 0 {
 		tx = tx.Where("channel_id = ?", q.Channel)

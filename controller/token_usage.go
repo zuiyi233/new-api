@@ -15,8 +15,12 @@ import (
 const tokenUsageTzOffsetLimitMinutes = 840
 
 // parseTokenUsageQuery reads the token usage filters. The self endpoint takes
-// the username from the session and ignores channel and username inputs; the
-// admin endpoint also accepts the username and channel filters.
+// the user id from the session and ignores channel and username inputs; the
+// admin endpoint also accepts the username, channel and user filters.
+//
+// The self endpoint filters on user_id rather than username: user_id is part
+// of the idx_logs_token_usage covering index, so a self query stays an
+// index-only scan, and it keeps historical rows attributed after a rename.
 func parseTokenUsageQuery(c *gin.Context, admin bool) model.TokenUsageQuery {
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
@@ -32,9 +36,10 @@ func parseTokenUsageQuery(c *gin.Context, admin bool) model.TokenUsageQuery {
 	if admin {
 		query.Channel, _ = strconv.Atoi(c.Query("channel"))
 		query.Username = c.Query("username")
+		query.UserID, _ = strconv.Atoi(c.Query("user_id"))
 		query.IncludeChannels = true
 	} else {
-		query.Username = c.GetString("username")
+		query.UserID = c.GetInt("id")
 	}
 	return query
 }
