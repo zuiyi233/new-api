@@ -115,10 +115,10 @@ export function AvailabilityFields(props: AvailabilityFieldsProps) {
     )
   }
   if (scheduleEnabled) {
+    // Always show the count: "0 windows" is the honest answer for a channel
+    // whose schedule switch is on but has nothing configured yet.
     summaryParts.push(
-      scheduleWindows.length > 0
-        ? t('{{count}} schedule windows', { count: scheduleWindows.length })
-        : t('Availability schedule enabled')
+      t('{{count}} schedule windows', { count: scheduleWindows.length })
     )
   }
   const summary =

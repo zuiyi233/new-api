@@ -6663,7 +6663,6 @@
     "Cooldown {{seconds}}s": "Кулдаун {{seconds}} с",
     "Cooldown disabled": "Кулдаун отключён",
     "{{count}} schedule windows": "Временных окон: {{count}}",
-    "Availability schedule enabled": "Расписание доступности включено",
     "The peak window itself is shared: it is configured under System Settings → Billing → Peak window, and billing reads the same window.": "Окно пиковых часов общее: настраивается в «Системные настройки → Биллинг → Пиковые часы», и биллинг читает то же окно.",
     "Search timezone": "Поиск часового пояса",
     "No timezone found": "Часовой пояс не найден",

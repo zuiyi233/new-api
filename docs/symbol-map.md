@@ -33,11 +33,11 @@
 | M4 后端消息 ID：i18n/keys.go ↔ i18n/locales/*.yaml | i18n/keys.go 常量值 | i18n/locales/en.yaml | 268 | ✓ 一致 | 两侧各 268 项，完全相同 |
 | M4 后端消息 ID：i18n/keys.go ↔ i18n/locales/*.yaml | 〃 | i18n/locales/zh-CN.yaml | 268 | ✓ 一致 | 两侧各 268 项，完全相同 |
 | M4 后端消息 ID：i18n/keys.go ↔ i18n/locales/*.yaml | 〃 | i18n/locales/zh-TW.yaml | 246 | ✓ 已登记差异 22 项（见说明） | 仅登记内的 22 项差异，见台账 docs/symbol-map.accepted.json |
-| M5 前端语言包：en.json ↔ zh/fr/ja/ru/vi.json | en.json 叶子键 | zh.json 叶子键 | 6693 | ✓ 一致 | 两侧各 6693 项，完全相同 |
-| M5 前端语言包：en.json ↔ zh/fr/ja/ru/vi.json | 〃 | fr.json 叶子键 | 6693 | ✓ 一致 | 两侧各 6693 项，完全相同 |
-| M5 前端语言包：en.json ↔ zh/fr/ja/ru/vi.json | 〃 | ja.json 叶子键 | 6693 | ✓ 一致 | 两侧各 6693 项，完全相同 |
-| M5 前端语言包：en.json ↔ zh/fr/ja/ru/vi.json | 〃 | ru.json 叶子键 | 6693 | ✓ 一致 | 两侧各 6693 项，完全相同 |
-| M5 前端语言包：en.json ↔ zh/fr/ja/ru/vi.json | 〃 | vi.json 叶子键 | 6693 | ✓ 一致 | 两侧各 6693 项，完全相同 |
+| M5 前端语言包：en.json ↔ zh/fr/ja/ru/vi.json | en.json 叶子键 | zh.json 叶子键 | 6692 | ✓ 一致 | 两侧各 6692 项，完全相同 |
+| M5 前端语言包：en.json ↔ zh/fr/ja/ru/vi.json | 〃 | fr.json 叶子键 | 6692 | ✓ 一致 | 两侧各 6692 项，完全相同 |
+| M5 前端语言包：en.json ↔ zh/fr/ja/ru/vi.json | 〃 | ja.json 叶子键 | 6692 | ✓ 一致 | 两侧各 6692 项，完全相同 |
+| M5 前端语言包：en.json ↔ zh/fr/ja/ru/vi.json | 〃 | ru.json 叶子键 | 6692 | ✓ 一致 | 两侧各 6692 项，完全相同 |
+| M5 前端语言包：en.json ↔ zh/fr/ja/ru/vi.json | 〃 | vi.json 叶子键 | 6692 | ✓ 一致 | 两侧各 6692 项，完全相同 |
 | M6 任务插件 manifest 字段：registry.go 白名单 ↔ v1.schema.json ↔ v1.d.ts | pkg/jsplugin/registry.go decodeMeta 白名单 | docs/plugin-api/v1.schema.json properties | 23 | ✓ 已登记差异 5 项（见说明） | 仅登记内的 5 项差异，见台账 docs/symbol-map.accepted.json |
 | M6 任务插件 manifest 字段：registry.go 白名单 ↔ v1.schema.json ↔ v1.d.ts | 〃 | docs/plugin-api/v1.d.ts interface Meta 成员 | 23 | ✓ 已登记差异 5 项（见说明） | 仅登记内的 5 项差异，见台账 docs/symbol-map.accepted.json |
 | M7 默认前端 ↔ 上游 classic 前端（web/default vs web） | web/default/src/features/usage-logs/constants.ts#MJ_TASK_TYPES 键 | web/src/features/usage-logs/constants.ts#MJ_TASK_TYPES 键 | 18 | ✓ 一致 | 两侧各 18 项，完全相同 |

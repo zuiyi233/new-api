@@ -118,15 +118,24 @@ export function formatTimeInTimezone(
     return at.toLocaleString()
   }
   try {
-    return new Intl.DateTimeFormat(locale, {
+    // Formatted in three parts on purpose: asking ICU for one combined string
+    // produces cramped output in several locales (zh: "11/5周四21:47").
+    const date = new Intl.DateTimeFormat(locale, {
+      timeZone: timezone,
+      month: 'short',
+      day: 'numeric',
+    }).format(at)
+    const weekday = new Intl.DateTimeFormat(locale, {
       timeZone: timezone,
       weekday: 'short',
-      month: 'numeric',
-      day: 'numeric',
+    }).format(at)
+    const clock = new Intl.DateTimeFormat(locale, {
+      timeZone: timezone,
       hour: '2-digit',
       minute: '2-digit',
       hourCycle: 'h23',
     }).format(at)
+    return `${date} ${weekday} ${clock}`
   } catch {
     return at.toLocaleString()
   }

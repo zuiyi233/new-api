@@ -6663,7 +6663,6 @@
     "Cooldown {{seconds}}s": "クールダウン {{seconds}} 秒",
     "Cooldown disabled": "クールダウンは無効",
     "{{count}} schedule windows": "利用可能時間帯 {{count}} 件",
-    "Availability schedule enabled": "利用可能時間帯を有効化済み",
     "The peak window itself is shared: it is configured under System Settings → Billing → Peak window, and billing reads the same window.": "ピーク時間帯は共通設定です。「システム設定 → 課金 → ピーク時間帯」で設定し、課金も同じ時間帯を参照します。",
     "Search timezone": "タイムゾーンを検索",
     "No timezone found": "一致するタイムゾーンがありません",

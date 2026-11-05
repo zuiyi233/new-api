@@ -6663,7 +6663,6 @@
     "Cooldown {{seconds}}s": "Refroidissement {{seconds}} s",
     "Cooldown disabled": "Refroidissement désactivé",
     "{{count}} schedule windows": "{{count}} plages horaires",
-    "Availability schedule enabled": "Plages horaires activées",
     "The peak window itself is shared: it is configured under System Settings → Billing → Peak window, and billing reads the same window.": "La fenêtre de pointe est partagée : elle se configure dans Paramètres système → Facturation → Fenêtre de pointe, et la facturation lit la même fenêtre.",
     "Search timezone": "Rechercher un fuseau horaire",
     "No timezone found": "Aucun fuseau horaire trouvé",

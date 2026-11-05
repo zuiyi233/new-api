@@ -6680,7 +6680,6 @@
     "Cooldown {{seconds}}s": "Cooldown {{seconds}}s",
     "Cooldown disabled": "Cooldown disabled",
     "{{count}} schedule windows": "{{count}} schedule windows",
-    "Availability schedule enabled": "Availability schedule enabled",
     "The peak window itself is shared: it is configured under System Settings → Billing → Peak window, and billing reads the same window.": "The peak window itself is shared: it is configured under System Settings → Billing → Peak window, and billing reads the same window.",
     "Search timezone": "Search timezone",
     "No timezone found": "No timezone found",

@@ -6663,7 +6663,6 @@
     "Cooldown {{seconds}}s": "Hạ nhiệt {{seconds}} giây",
     "Cooldown disabled": "Đã tắt hạ nhiệt",
     "{{count}} schedule windows": "{{count}} khung thời gian",
-    "Availability schedule enabled": "Đã bật lịch khả dụng",
     "The peak window itself is shared: it is configured under System Settings → Billing → Peak window, and billing reads the same window.": "Khung giờ cao điểm dùng chung: cấu hình tại Cài đặt hệ thống → Thanh toán → Khung giờ cao điểm, và việc tính phí cũng đọc cùng khung giờ này.",
     "Search timezone": "Tìm múi giờ",
     "No timezone found": "Không tìm thấy múi giờ",
