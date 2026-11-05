@@ -337,6 +337,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/log/self/search":                  accessTokenScopeRule("usage:read"),
 	"GET /api/log/export":                       accessTokenScopeRule("log:read"),
 	"GET /api/log/self/export":                  accessTokenScopeRule("usage:read"),
+	"GET /api/log/token-usage":                  accessTokenScopeRule("log:read"),
+	"GET /api/log/self/token-usage":             accessTokenScopeRule("usage:read"),
 	// LOCAL-ADAPT: 自 backup/pre-rebuild-20261004 恢复的 chat-log 配置接口。
 	"GET /api/chat-log/":        accessTokenScopeRule("log:read"),
 	"GET /api/chat-log/config":  accessTokenScopeRule("log:read"),
