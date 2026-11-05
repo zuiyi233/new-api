@@ -144,12 +144,18 @@ export function isPeakAt(setting: PeakSetting, at: Date = new Date()): boolean {
 }
 
 function dayLabel(days: number[], translate: Translate): string {
-  const sorted = Array.from(new Set(days)).sort((a, b) => a - b)
+  // Read the week as Monday..Sunday so a weekend set renders "Sat, Sun" rather
+  // than "Sun, Sat"; the stored values keep Go's Sunday=0 indexing.
+  const weekOrder = (day: number) => (day === 0 ? 7 : day)
+  const sorted = Array.from(new Set(days)).sort(
+    (a, b) => weekOrder(a) - weekOrder(b)
+  )
   if (sorted.length === 0 || sorted.length === 7) {
     return translate('Every day')
   }
   const consecutive = sorted.every(
-    (day, index) => index === 0 || day === sorted[index - 1] + 1
+    (day, index) =>
+      index === 0 || weekOrder(day) === weekOrder(sorted[index - 1]) + 1
   )
   if (consecutive && sorted.length >= 3) {
     return `${translate(WEEKDAY_LABELS[sorted[0]])}–${translate(

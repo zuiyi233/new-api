@@ -127,4 +127,13 @@ describe('summarizeWindows', () => {
       )
     ).toBe('Mon–Fri 09:00-12:00 · Mon–Fri 14:00-18:00')
   })
+
+  it('renders a weekend set in Monday-first order', () => {
+    expect(
+      summarizeWindows(
+        [{ days: [6, 0], start: '10:00', end: '12:00' }],
+        translate
+      )
+    ).toBe('Sat, Sun 10:00-12:00')
+  })
 })
