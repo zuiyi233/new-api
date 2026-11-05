@@ -317,9 +317,10 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 			affinitySatisfied := false
 			if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled {
 				affinitySatisfied, _ = model.ChannelSatisfiesFilters(preferred, modelName, constraints.Filters)
-				// LOCAL-ONLY: 可用时段/短冷却中的渠道不再接亲和流量，否则会话会一直
-				// 粘在正在限流的上游上。冷却结束后亲和自然恢复。
-				if affinitySatisfied && (!model.ChannelScheduleAllows(preferred, time.Now()) || model.ChannelCoolingDown(preferred)) {
+				// LOCAL-ONLY: 可用时段/高峰跳过/短冷却中的渠道不再接亲和流量，否则
+				// 会话会一直粘在一个当前不允许服务该模型的上游上。冷却结束后亲和
+				// 自然恢复。
+				if affinitySatisfied && (!model.ChannelAllowsModelAt(preferred, modelName, time.Now()) || model.ChannelCoolingDown(preferred)) {
 					affinitySatisfied = false
 				}
 			}

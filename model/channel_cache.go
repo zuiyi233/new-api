@@ -96,7 +96,7 @@ func InitChannelCache() {
 	}
 	channelsIDM = newChannelId2channel
 	channel2advancedCustomConfig = newChannel2advancedCustomConfig
-	refreshChannelScheduleCacheLocked(newChannelId2channel)
+	refreshChannelRoutingRuleCacheLocked(newChannelId2channel)
 	channelSyncLock.Unlock()
 	// Lock ordering: InvalidatePricingCache acquires updatePricingLock, and
 	// GetPricing (holding updatePricingLock) nests channelSyncLock.RLock via
@@ -130,16 +130,20 @@ func GetRandomSatisfiedChannel(
 	defer channelSyncLock.RUnlock()
 
 	// First, try to find channels with the exact model name.
-	channels, _ := filterCandidateIDs(group2model2channels[group][model], model, filters)
+	modelKey := model
+	channels, _ := filterCandidateIDs(group2model2channels[group][modelKey], model, filters)
 
 	// If no channels found, try to find channels with the normalized model name.
 	if len(channels) == 0 {
 		normalizedModel := ratio_setting.RoutingMatchModelName(model)
+		modelKey = normalizedModel
 		channels, _ = filterCandidateIDs(group2model2channels[group][normalizedModel], model, filters)
 	}
 
-	// LOCAL-ONLY: 可用时段与短冷却在路由层排除，渠道状态本身保持不变。
-	channels = filterUnavailableChannelIDs(channels, time.Now())
+	// LOCAL-ONLY: 可用时段/高峰跳过与短冷却在路由层排除，渠道状态本身保持不变。
+	// 传能力表里的模型名：高峰跳过名单按渠道 Models 的声明匹配，而不是客户端
+	// 请求名，否则请求带 @ 修饰符或别名时规则会静默失效。
+	channels = filterUnavailableChannelIDs(channels, modelKey, time.Now())
 
 	if len(channels) == 0 {
 		return nil, nil
@@ -303,7 +307,7 @@ func CacheUpdateChannel(channel *Channel) {
 			channel2advancedCustomConfig[channel.Id] = config
 		}
 	}
-	setChannelScheduleLocked(channel)
+	setChannelRoutingRuleLocked(channel)
 	logger.LogDebug(nil, "CacheUpdateChannel after: id=%d, name=%s, status=%d, polling_index=%d", channel.Id, channel.Name, channel.Status, channel.ChannelInfo.MultiKeyPollingIndex)
 	// Lock ordering: do NOT hold channelSyncLock while calling
 	// InvalidatePricingCache. GetPricing acquires updatePricingLock first and then

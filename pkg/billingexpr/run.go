@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/peak_setting"
 
 	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/vm"
@@ -19,6 +20,7 @@ import (
 //   - len              — total input context length for tier conditions (never reduced by sub-category exclusion)
 //   - cr, cc, cc1h, cc12h — cache read / creation / creation-1h / creation-12h tokens
 //   - tier(name, value) — trace callback that records which tier matched
+//   - peak()           — whether the configured peak window is active now
 //   - max, min, abs, ceil, floor — standard math helpers
 //
 // Returns the resulting float64 quota (before group ratio) and a TraceResult
@@ -28,11 +30,18 @@ func RunExpr(exprStr string, params TokenParams) (float64, TraceResult, error) {
 }
 
 func RunExprWithRequest(exprStr string, params TokenParams, request RequestInput) (float64, TraceResult, error) {
+	return RunExprAt(exprStr, params, request, time.Now())
+}
+
+// RunExprAt evaluates an expression with an explicit clock. Production callers
+// use RunExprWithRequest; the explicit clock exists so window dependent
+// expressions (peak()) can be exercised at exact timestamps.
+func RunExprAt(exprStr string, params TokenParams, request RequestInput, now time.Time) (float64, TraceResult, error) {
 	entry, err := compileEntryFromCacheByHash(exprStr, ExprHashString(exprStr))
 	if err != nil {
 		return 0, TraceResult{}, err
 	}
-	return runProgram(entry.prog, entry.requestRules, entry.usedVars, params, request)
+	return runProgram(entry.prog, entry.requestRules, entry.usedVars, params, request, now)
 }
 
 // RunExprByHash is like RunExpr but accepts a pre-computed hash for the cache
@@ -43,14 +52,19 @@ func RunExprByHash(exprStr, hash string, params TokenParams) (float64, TraceResu
 }
 
 func RunExprByHashWithRequest(exprStr, hash string, params TokenParams, request RequestInput) (float64, TraceResult, error) {
+	return RunExprByHashAt(exprStr, hash, params, request, time.Now())
+}
+
+// RunExprByHashAt is RunExprByHashWithRequest with an explicit clock.
+func RunExprByHashAt(exprStr, hash string, params TokenParams, request RequestInput, now time.Time) (float64, TraceResult, error) {
 	entry, err := compileEntryFromCacheByHash(exprStr, hash)
 	if err != nil {
 		return 0, TraceResult{}, err
 	}
-	return runProgram(entry.prog, entry.requestRules, entry.usedVars, params, request)
+	return runProgram(entry.prog, entry.requestRules, entry.usedVars, params, request, now)
 }
 
-func runProgram(prog *vm.Program, requestRules []RequestRuleTrace, usedVars map[string]bool, params TokenParams, request RequestInput) (float64, TraceResult, error) {
+func runProgram(prog *vm.Program, requestRules []RequestRuleTrace, usedVars map[string]bool, params TokenParams, request RequestInput, now time.Time) (float64, TraceResult, error) {
 	trace := TraceResult{
 		BillingUnit:  BillingUnitToken,
 		RequestRules: append([]RequestRuleTrace(nil), requestRules...),
@@ -135,11 +149,15 @@ func runProgram(prog *vm.Program, requestRules []RequestRuleTrace, usedVars map[
 			}
 			return strings.Contains(fmt.Sprint(source), substr)
 		},
-		"hour":    func(tz string) int { return timeInZone(tz).Hour() },
-		"minute":  func(tz string) int { return timeInZone(tz).Minute() },
-		"weekday": func(tz string) int { return int(timeInZone(tz).Weekday()) },
-		"month":   func(tz string) int { return int(timeInZone(tz).Month()) },
-		"day":     func(tz string) int { return timeInZone(tz).Day() },
+		"hour":    func(tz string) int { return timeInZone(tz, now).Hour() },
+		"minute":  func(tz string) int { return timeInZone(tz, now).Minute() },
+		"weekday": func(tz string) int { return int(timeInZone(tz, now).Weekday()) },
+		"month":   func(tz string) int { return int(timeInZone(tz, now).Month()) },
+		"day":     func(tz string) int { return timeInZone(tz, now).Day() },
+		// peak() reads the same configuration the channel router uses, so a
+		// request billed at the off-peak price can never be routed to a channel
+		// that skips peak traffic.
+		"peak": func() bool { return peak_setting.IsPeakAt(now) },
 		"max":     math.Max,
 		"min":     math.Min,
 		"abs":     math.Abs,
@@ -158,16 +176,16 @@ func runProgram(prog *vm.Program, requestRules []RequestRuleTrace, usedVars map[
 	return f, trace, nil
 }
 
-func timeInZone(tz string) time.Time {
+func timeInZone(tz string, now time.Time) time.Time {
 	tz = strings.TrimSpace(tz)
 	if tz == "" {
-		return time.Now().UTC()
+		return now.UTC()
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return time.Now().UTC()
+		return now.UTC()
 	}
-	return time.Now().In(loc)
+	return now.In(loc)
 }
 
 func normalizeHeaders(headers map[string]string) map[string]string {

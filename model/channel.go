@@ -1039,6 +1039,11 @@ func (channel *Channel) ValidateSettings() error {
 	if err := channelParams.ValidateAvailability(); err != nil {
 		return err
 	}
+	// LOCAL-ONLY: 高峰跳过名单必须来自本渠道自己的模型名。写成别的渠道或拼错的
+	// 名字不会报错、只会永远不生效，所以在这里拒绝。
+	if err := validatePeakSkipModels(channel.Models, channelParams.PeakSkipModels); err != nil {
+		return err
+	}
 	channelOtherSettings := &dto.ChannelOtherSettings{}
 	if channel.OtherSettings != "" {
 		err := common.UnmarshalJsonStr(channel.OtherSettings, channelOtherSettings)
@@ -1065,6 +1070,28 @@ func (channel *Channel) ValidateSettings() error {
 	if constant.IsAdvancedCustomChannel(channel.Type) && channelOtherSettings.UpstreamModelUpdateCheckEnabled {
 		if _, ok := channelOtherSettings.AdvancedCustom.ModelListRoute(); !ok {
 			return fmt.Errorf("advanced custom channels require a %s route when upstream model update checks are enabled", dto.AdvancedCustomModelListPath)
+		}
+	}
+	return nil
+}
+
+// validatePeakSkipModels rejects peak skip entries the channel does not serve:
+// a name that is not in Models can never match an ability, so the rule would
+// silently do nothing.
+func validatePeakSkipModels(models string, peakSkip []string) error {
+	if len(peakSkip) == 0 {
+		return nil
+	}
+	owned := make(map[string]struct{})
+	for _, name := range strings.Split(models, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			owned[name] = struct{}{}
+		}
+	}
+	for _, name := range peakSkip {
+		trimmed := strings.TrimSpace(name)
+		if _, ok := owned[trimmed]; !ok {
+			return fmt.Errorf("peak skip model %q is not served by this channel", trimmed)
 		}
 	}
 	return nil

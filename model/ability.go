@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/setting/peak_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/samber/lo"
@@ -218,14 +219,19 @@ func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters
 	return filterAbilitiesByAvailability(filtered, channelsByID, now)
 }
 
+// filterAbilitiesByAvailability is the database-path twin of
+// filterUnavailableChannelIDs and must keep the same policy: the availability
+// schedule and the per-model peak skip list are operator constraints, the short
+// cooldown is a health preference with a fallback when everything is cooling.
 func filterAbilitiesByAvailability(abilities []Ability, channelsByID map[int]*Channel, now time.Time) []Ability {
 	if len(abilities) == 0 {
 		return abilities
 	}
+	peakNow := peak_setting.IsPeakAt(now)
 	scheduled := make([]Ability, 0, len(abilities))
 	for _, ability := range abilities {
 		channel := channelsByID[ability.ChannelId]
-		if channel != nil && !ChannelScheduleAllows(channel, now) {
+		if channel != nil && !channelAllowsModelWithPeak(channel, ability.Model, now, peakNow) {
 			continue
 		}
 		scheduled = append(scheduled, ability)

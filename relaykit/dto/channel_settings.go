@@ -68,6 +68,14 @@ type ChannelSettings struct {
 	// windows. The channel status stays enabled; only selection skips it.
 	// LOCAL-ONLY: 可用时段 本地增量.
 	Schedule *ChannelSchedule `json:"schedule,omitempty"`
+	// PeakSkipModels lists the channel's own model names this channel refuses
+	// to serve while the peak window is active. Names are ability model names
+	// (entries of Models), one model per entry, so the same upstream model sold
+	// as different products (domestic/international, paid/free) can be routed
+	// differently. Empty means the channel takes no part in peak segmentation
+	// and stays eligible all day.
+	// LOCAL-ONLY: 高峰跳过（按模型）本地增量.
+	PeakSkipModels []string `json:"peak_skip_models,omitempty"`
 }
 
 // ChannelScheduleWindow is one availability window. Start and End are local
@@ -144,8 +152,9 @@ func (s *ChannelSettings) ValidateHTTPTransport() error {
 const MaxChannelCooldownSeconds = 3600
 
 // ValidateAvailability validates the local availability settings: the
-// short-cooldown override and the routing schedule. Invalid values are rejected
-// at save time so selection can fail open on stale or hand-edited data.
+// short-cooldown override, the routing schedule and the peak skip list.
+// Invalid values are rejected at save time so selection can fail open on stale
+// or hand-edited data.
 func (s *ChannelSettings) ValidateAvailability() error {
 	if s == nil {
 		return nil
@@ -155,7 +164,36 @@ func (s *ChannelSettings) ValidateAvailability() error {
 			return fmt.Errorf("cooldown_seconds must be between 0 and %d", MaxChannelCooldownSeconds)
 		}
 	}
-	return s.Schedule.Validate()
+	if err := s.Schedule.Validate(); err != nil {
+		return err
+	}
+	seen := make(map[string]struct{}, len(s.PeakSkipModels))
+	for i, model := range s.PeakSkipModels {
+		name := strings.TrimSpace(model)
+		if name == "" {
+			return fmt.Errorf("peak skip model %d must not be empty", i)
+		}
+		if _, duplicated := seen[name]; duplicated {
+			return fmt.Errorf("peak skip model %q is listed twice", name)
+		}
+		seen[name] = struct{}{}
+	}
+	return nil
+}
+
+// PeakSkipsModel reports whether this channel refuses to serve model while the
+// peak window is active. A model listed with surrounding whitespace still
+// matches, so a hand-edited setting cannot silently keep a channel in rotation.
+func (s ChannelSettings) PeakSkipsModel(model string) bool {
+	if len(s.PeakSkipModels) == 0 || model == "" {
+		return false
+	}
+	for _, name := range s.PeakSkipModels {
+		if strings.TrimSpace(name) == model {
+			return true
+		}
+	}
+	return false
 }
 
 // EffectiveCooldownSeconds resolves the short-cooldown window for this channel:
@@ -179,16 +217,26 @@ func (s *ChannelSchedule) Validate() error {
 		}
 	}
 	for i, window := range s.Windows {
-		if _, err := ParseClockMinutes(window.Start); err != nil {
+		if err := window.Validate(); err != nil {
 			return fmt.Errorf("window %d: %w", i, err)
 		}
-		if _, err := ParseClockMinutes(window.End); err != nil {
-			return fmt.Errorf("window %d: %w", i, err)
-		}
-		for _, day := range window.Days {
-			if day < 0 || day > 6 {
-				return fmt.Errorf("window %d: weekday %d must be between 0 and 6", i, day)
-			}
+	}
+	return nil
+}
+
+// Validate checks one window: both clock times must parse and every weekday
+// must be 0-6. Shared by the channel availability schedule and the peak window
+// configuration so both accept exactly the same syntax.
+func (w ChannelScheduleWindow) Validate() error {
+	if _, err := ParseClockMinutes(w.Start); err != nil {
+		return err
+	}
+	if _, err := ParseClockMinutes(w.End); err != nil {
+		return err
+	}
+	for _, day := range w.Days {
+		if day < 0 || day > 6 {
+			return fmt.Errorf("weekday %d must be between 0 and 6", day)
 		}
 	}
 	return nil
@@ -215,6 +263,65 @@ func ParseClockMinutes(clock string) (int, error) {
 		return 0, fmt.Errorf("invalid clock time %q, expected HH:MM", clock)
 	}
 	return hour*60 + minute, nil
+}
+
+// AllowsAt reports whether the window covers local, a time already converted
+// into the schedule's timezone. An unparsable clock fails open: windows are
+// validated on save, and a stale hand-edited value must not silently drop a
+// channel out of routing.
+func (w ChannelScheduleWindow) AllowsAt(local time.Time) bool {
+	start, startErr := ParseClockMinutes(w.Start)
+	end, endErr := ParseClockMinutes(w.End)
+	if startErr != nil || endErr != nil {
+		return true
+	}
+	nowMinutes := local.Hour()*60 + local.Minute()
+	weekday := int(local.Weekday())
+	if start == end {
+		return scheduleDayAllowed(w.Days, weekday)
+	}
+	if start < end {
+		return scheduleDayAllowed(w.Days, weekday) && nowMinutes >= start && nowMinutes < end
+	}
+	// Overnight window: the start day owns the whole window, so the early
+	// morning tail belongs to the previous weekday.
+	if nowMinutes >= start {
+		return scheduleDayAllowed(w.Days, weekday)
+	}
+	if nowMinutes < end {
+		return scheduleDayAllowed(w.Days, (weekday+6)%7)
+	}
+	return false
+}
+
+// AllowsAt reports whether the schedule permits traffic at now. A nil, disabled
+// or windowless schedule allows everything, so a half-configured schedule can
+// never take a channel out of service.
+func (s *ChannelSchedule) AllowsAt(now time.Time) bool {
+	if s == nil || !s.Enabled || len(s.Windows) == 0 {
+		return true
+	}
+	local := now
+	if timezone := strings.TrimSpace(s.Timezone); timezone != "" {
+		if location, err := time.LoadLocation(timezone); err == nil {
+			local = now.In(location)
+		}
+	}
+	for _, window := range s.Windows {
+		if window.AllowsAt(local) {
+			return true
+		}
+	}
+	return false
+}
+
+// scheduleDayAllowed reports whether a weekday list admits weekday. An empty
+// list admits every day.
+func scheduleDayAllowed(days []int, weekday int) bool {
+	if len(days) == 0 {
+		return true
+	}
+	return slices.Contains(days, weekday)
 }
 
 type VertexKeyType string

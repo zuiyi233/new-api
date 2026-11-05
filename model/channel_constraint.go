@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/setting/peak_setting"
 )
 
 var filterEvalOrder = []dto.ChannelFilterKind{
@@ -65,23 +66,32 @@ func filterCandidateIDs(ids []int, modelName string, filters []dto.ChannelFilter
 }
 
 // filterUnavailableChannelIDs drops candidates that cannot serve traffic right
-// now. Two different rules apply:
+// now. Three different rules apply:
 //
 //   - The availability schedule is an operator constraint, so an out-of-window
 //     channel is always excluded.
+//   - The per-model peak skip list is also an operator constraint: during the
+//     configured peak window a listed model must not reach the channel, even
+//     when that leaves no candidate at all. There is deliberately no fallback
+//     to an excluded channel; callers report "no available channel" instead.
 //   - The short cooldown is a health preference. Cooling channels are skipped
-//     whenever a healthy candidate exists, but when every scheduled candidate
+//     whenever a healthy candidate exists, but when every remaining candidate
 //     is cooling the full list is returned: a saturated upstream should still
 //     answer 429 rather than the gateway turning a temporary limit into a hard
 //     outage for the whole group.
 //
+// modelName is the ability model name (the group2model2channels key), not
+// necessarily the name the client asked for, so peak skip entries match what
+// the channel declares in Models.
+//
 // The input slice is never mutated because it may be the cached candidate list.
 // Missing channels are kept so the existing consistency error still surfaces.
 // Caller must hold channelSyncLock (read lock).
-func filterUnavailableChannelIDs(ids []int, now time.Time) []int {
+func filterUnavailableChannelIDs(ids []int, modelName string, now time.Time) []int {
 	if len(ids) == 0 {
 		return ids
 	}
+	peakNow := peak_setting.IsPeakAt(now)
 	scheduled := make([]int, 0, len(ids))
 	for _, id := range ids {
 		channel, exists := channelsIDM[id]
@@ -89,7 +99,7 @@ func filterUnavailableChannelIDs(ids []int, now time.Time) []int {
 			scheduled = append(scheduled, id)
 			continue
 		}
-		if !ChannelScheduleAllows(channel, now) {
+		if !channelAllowsModelWithPeak(channel, modelName, now, peakNow) {
 			continue
 		}
 		scheduled = append(scheduled, id)

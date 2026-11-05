@@ -48,8 +48,9 @@ interface AvailabilityFieldsProps {
 
 /**
  * Local-only channel availability controls: the routing schedule that keeps a
- * channel out of selection outside its windows, and the per-channel override of
- * the short cooldown applied after a transient upstream failure.
+ * channel out of selection outside its windows, the per-model peak skip list,
+ * and the per-channel override of the short cooldown applied after a transient
+ * upstream failure.
  */
 export function AvailabilityFields(props: AvailabilityFieldsProps) {
   const { t } = useTranslation()
@@ -67,6 +68,26 @@ export function AvailabilityFields(props: AvailabilityFieldsProps) {
     props.form.setValue(`schedule_windows.${windowIndex}.days`, next, {
       shouldDirty: true,
     })
+  }
+
+  // Model names come from the channel's own model list: the backend rejects a
+  // peak skip entry the channel does not serve, because such a rule could never
+  // match a routing ability and would silently do nothing.
+  const modelNames = Array.from(
+    new Set(
+      (props.form.watch('models') ?? '')
+        .split(',')
+        .map((name) => name.trim())
+        .filter(Boolean)
+    )
+  )
+  const peakSkipModels = props.form.watch('peak_skip_models') ?? []
+
+  const togglePeakSkip = (model: string) => {
+    const next = peakSkipModels.includes(model)
+      ? peakSkipModels.filter((name) => name !== model)
+      : [...peakSkipModels, model]
+    props.form.setValue('peak_skip_models', next, { shouldDirty: true })
   }
 
   return (
@@ -103,6 +124,62 @@ export function AvailabilityFields(props: AvailabilityFieldsProps) {
             </FormItem>
           )}
         />
+      </div>
+
+      <div className='space-y-3 px-4 py-3'>
+        <div className='space-y-0.5'>
+          <FormLabel>{t('Skip during peak')}</FormLabel>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'During the peak window these models stop using this channel and are served by the other channels that list the same model name. Models not selected here keep using it. The peak window itself is configured in system settings.'
+            )}
+          </p>
+        </div>
+
+        {modelNames.length === 0 ? (
+          <p className='text-muted-foreground text-xs'>
+            {t('Add models to this channel first.')}
+          </p>
+        ) : (
+          <>
+            <div className='flex max-h-40 flex-wrap gap-1 overflow-y-auto'>
+              {modelNames.map((model) => (
+                <Button
+                  key={model}
+                  type='button'
+                  size='sm'
+                  variant={
+                    peakSkipModels.includes(model) ? 'default' : 'outline'
+                  }
+                  onClick={() => togglePeakSkip(model)}
+                >
+                  {model}
+                </Button>
+              ))}
+            </div>
+            <div className='flex items-center justify-between'>
+              <p className='text-muted-foreground text-xs'>
+                {t('Skipped models: {{count}}', {
+                  count: peakSkipModels.length,
+                })}
+              </p>
+              {peakSkipModels.length > 0 && (
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='ghost'
+                  onClick={() =>
+                    props.form.setValue('peak_skip_models', [], {
+                      shouldDirty: true,
+                    })
+                  }
+                >
+                  {t('Clear')}
+                </Button>
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       <div className='space-y-3 px-4 py-3'>

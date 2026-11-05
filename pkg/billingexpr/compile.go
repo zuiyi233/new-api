@@ -151,6 +151,7 @@ var compileEnvPrototypeV1 = map[string]any{
 	"weekday":     func(string) int { return 0 },
 	"month":       func(string) int { return 0 },
 	"day":         func(string) int { return 0 },
+	"peak":        func() bool { return false },
 	"max":         math.Max,
 	"min":         math.Min,
 	"abs":         math.Abs,

@@ -2,10 +2,11 @@ package billing_setting
 
 import "github.com/QuantumNous/new-api/constant"
 
-// deepSeekPeak is DeepSeek's peak window: Monday to Friday, 09:00-12:00 and
-// 14:00-18:00 Beijing time. The Chinese public holidays DeepSeek bills
-// off-peak are not known in advance and bill at peak here.
-const deepSeekPeak = `weekday("Asia/Shanghai") >= 1 && weekday("Asia/Shanghai") <= 5 && ((hour("Asia/Shanghai") >= 9 && hour("Asia/Shanghai") < 12) || (hour("Asia/Shanghai") >= 14 && hour("Asia/Shanghai") < 18))`
+// deepSeekPeak reads the shared peak window instead of restating it. The
+// window itself lives in peak_setting so channel routing (which skips a channel
+// for a model during peak) and billing can never disagree about "is it peak":
+// a request billed off-peak is never routed to a channel that skips peak.
+const deepSeekPeak = `peak()`
 
 const deepSeekFlashExpr = deepSeekPeak + ` ? tier("peak", p * 0.3 + cr * 0.006 + c * 1.2) : tier("off_peak", p * 0.15 + cr * 0.003 + c * 0.6)`
 

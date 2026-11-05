@@ -57,6 +57,12 @@ const defaultBillingSettings: BillingSettings = {
   ExposeRatioEnabled: false,
   'billing_setting.billing_mode': '{}',
   'billing_setting.billing_expr': '{}',
+  'peak_setting.enabled': true,
+  'peak_setting.timezone': 'Asia/Shanghai',
+  // Mirrors peak_setting.DefaultWindows so the editor never shows an empty
+  // window while the backend is already routing by the built-in default.
+  'peak_setting.windows':
+    '[{"days":[1,2,3,4,5],"start":"09:00","end":"12:00"},{"days":[1,2,3,4,5],"start":"14:00","end":"18:00"}]',
   'tool_price_setting.prices': '{}',
   TopupGroupRatio: '',
   GroupRatio: '',

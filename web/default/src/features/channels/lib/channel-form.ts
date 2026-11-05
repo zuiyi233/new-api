@@ -291,6 +291,8 @@ export const channelFormSchema = z
     cooldown_seconds: z.number().int().min(0).max(3600).nullable().optional(),
     schedule_enabled: z.boolean().optional(),
     schedule_timezone: z.string().optional(),
+    // LOCAL-ONLY: 高峰跳过名单（渠道自己的模型名）。
+    peak_skip_models: z.array(z.string()).optional(),
     schedule_windows: z
       .array(
         z.object({
@@ -532,6 +534,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   schedule_enabled: false,
   schedule_timezone: 'Asia/Shanghai',
   schedule_windows: [],
+  peak_skip_models: [],
   // Type-specific settings
   is_enterprise_account: false,
   vertex_key_type: 'json',
@@ -592,6 +595,7 @@ export function transformChannelToFormDefaults(
     | 'schedule_enabled'
     | 'schedule_timezone'
     | 'schedule_windows'
+    | 'peak_skip_models'
   > = {
     force_format: false,
     thinking_to_content: false,
@@ -619,6 +623,7 @@ export function transformChannelToFormDefaults(
     schedule_enabled: false,
     schedule_timezone: 'Asia/Shanghai',
     schedule_windows: [],
+    peak_skip_models: [],
   }
 
   if (channel.setting) {
@@ -678,6 +683,12 @@ export function transformChannelToFormDefaults(
             ? parsed.schedule.timezone
             : 'Asia/Shanghai',
         schedule_windows: normalizeScheduleWindows(parsed.schedule?.windows),
+        peak_skip_models: Array.isArray(parsed.peak_skip_models)
+          ? parsed.peak_skip_models.filter(
+              (model: unknown): model is string =>
+                typeof model === 'string' && model.trim() !== ''
+            )
+          : [],
       }
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -839,6 +850,10 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
       timezone: formData.schedule_timezone || 'Asia/Shanghai',
       windows: formData.schedule_windows,
     }
+  }
+  // LOCAL-ONLY: 高峰跳过只在有名单时写入，未配置的渠道保持 setting JSON 不变。
+  if ((formData.peak_skip_models?.length ?? 0) > 0) {
+    settingObj.peak_skip_models = formData.peak_skip_models
   }
   // HTTP transport controls: omit default values so untouched channels keep
   // an equivalent setting JSON. Only http1 is written explicitly; shards are

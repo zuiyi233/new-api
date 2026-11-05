@@ -24,6 +24,7 @@ import { PaymentSettingsSection } from '../integrations/payment-settings-section
 import { RatioSettingsCard } from '../models/ratio-settings-card'
 import type { BillingSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { PeakWindowSection } from './peak-window-section'
 
 const getModelDefaults = (settings: BillingSettings) => ({
   ModelPrice: settings.ModelPrice,
@@ -70,9 +71,7 @@ const BILLING_SECTIONS = [
             required_consume_ratio:
               settings['affiliate_rebate_setting.required_consume_ratio'],
             max_reward_count_per_invitee:
-              settings[
-                'affiliate_rebate_setting.max_reward_count_per_invitee'
-              ],
+              settings['affiliate_rebate_setting.max_reward_count_per_invitee'],
             max_rewarded_invitees_per_inviter:
               settings[
                 'affiliate_rebate_setting.max_rewarded_invitees_per_inviter'
@@ -270,6 +269,17 @@ const BILLING_SECTIONS = [
           lotteryAdvancedTierMultiplier:
             settings['lottery_setting.advanced_tier_multiplier'],
         }}
+      />
+    ),
+  },
+  {
+    id: 'peak',
+    titleKey: 'Peak Window',
+    build: (settings: BillingSettings) => (
+      <PeakWindowSection
+        defaultEnabled={settings['peak_setting.enabled']}
+        defaultTimezone={settings['peak_setting.timezone']}
+        defaultWindows={settings['peak_setting.windows']}
       />
     ),
   },

@@ -4,8 +4,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/peak_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -14,11 +17,11 @@ func scheduleTestChannel(t *testing.T, schedule *kitdto.ChannelSchedule) *Channe
 	t.Helper()
 	channel := &Channel{Id: 940001}
 	channel.SetSetting(kitdto.ChannelSettings{Schedule: schedule})
-	// The parsed schedule cache is keyed by channel id and every case reuses the
+	// The parsed rule cache is keyed by channel id and every case reuses the
 	// same id, so drop the previous case's entry before it can be served again.
-	scheduleCacheMu.Lock()
-	delete(channel2schedule, channel.Id)
-	scheduleCacheMu.Unlock()
+	ruleCacheMu.Lock()
+	delete(channel2rule, channel.Id)
+	ruleCacheMu.Unlock()
 	return channel
 }
 
@@ -226,15 +229,15 @@ func TestChannelCooldownRemainingForMultiKeyChannel(t *testing.T) {
 func TestFilterUnavailableChannelIDs(t *testing.T) {
 	ResetChannelCooldownsForTest()
 	previousIndex := channelsIDM
-	scheduleCacheMu.Lock()
-	previousSchedules := channel2schedule
-	scheduleCacheMu.Unlock()
+	ruleCacheMu.Lock()
+	previousRules := channel2rule
+	ruleCacheMu.Unlock()
 	t.Cleanup(func() {
 		ResetChannelCooldownsForTest()
 		channelsIDM = previousIndex
-		scheduleCacheMu.Lock()
-		channel2schedule = previousSchedules
-		scheduleCacheMu.Unlock()
+		ruleCacheMu.Lock()
+		channel2rule = previousRules
+		ruleCacheMu.Unlock()
 	})
 
 	shanghai := mustLoadLocation(t, "Asia/Shanghai")
@@ -253,25 +256,25 @@ func TestFilterUnavailableChannelIDs(t *testing.T) {
 		alwaysOn.Id:  alwaysOn,
 		cooling.Id:   cooling,
 	}
-	scheduleCacheMu.Lock()
-	channel2schedule = map[int]*kitdto.ChannelSchedule{nightOnly.Id: nightOnly.GetSetting().Schedule}
-	scheduleCacheMu.Unlock()
+	ruleCacheMu.Lock()
+	channel2rule = map[int]*channelRoutingRule{nightOnly.Id: parseChannelRoutingRule(nightOnly)}
+	ruleCacheMu.Unlock()
 	MarkChannelCooldown(cooling.Id, ChannelCooldownWholeChannel, 60, "test")
 
-	kept := filterUnavailableChannelIDs([]int{nightOnly.Id, alwaysOn.Id, cooling.Id, 940404}, now)
+	kept := filterUnavailableChannelIDs([]int{nightOnly.Id, alwaysOn.Id, cooling.Id, 940404}, "gpt-4", now)
 	assert.Equal(t, []int{alwaysOn.Id, 940404}, kept, "out-of-window channels, cooling channels and missing ids are handled distinctly")
 
 	// When every scheduled candidate is cooling the list is returned unchanged:
 	// a saturated group must not turn into a hard outage.
 	MarkChannelCooldown(alwaysOn.Id, ChannelCooldownWholeChannel, 60, "test")
-	assert.Equal(t, []int{alwaysOn.Id, cooling.Id}, filterUnavailableChannelIDs([]int{alwaysOn.Id, cooling.Id}, now))
+	assert.Equal(t, []int{alwaysOn.Id, cooling.Id}, filterUnavailableChannelIDs([]int{alwaysOn.Id, cooling.Id}, "gpt-4", now))
 
 	// The schedule stays a hard constraint even when everything is cooling.
-	assert.Empty(t, filterUnavailableChannelIDs([]int{nightOnly.Id}, now))
+	assert.Empty(t, filterUnavailableChannelIDs([]int{nightOnly.Id}, "gpt-4", now))
 
 	// The cached candidate slice must never be mutated in place.
 	original := []int{nightOnly.Id, alwaysOn.Id, cooling.Id}
-	_ = filterUnavailableChannelIDs(original, now)
+	_ = filterUnavailableChannelIDs(original, "gpt-4", now)
 	assert.Equal(t, []int{nightOnly.Id, alwaysOn.Id, cooling.Id}, original)
 }
 
@@ -308,4 +311,163 @@ func TestGetNextEnabledKeyForRequestSkipsCoolingKeys(t *testing.T) {
 	key, _, err = channel.GetNextEnabledKeyForRequest()
 	require.Nil(t, err)
 	assert.Contains(t, []string{"key-a", "key-b"}, key)
+}
+
+// withPeakWindow installs a peak window for the duration of the test.
+func withPeakWindow(t *testing.T, windowsJSON string) {
+	t.Helper()
+	previous := peak_setting.Get()
+	windows, err := common.Marshal(previous.Windows)
+	require.NoError(t, err)
+	apply := func(windows string) {
+		instance := config.GlobalConfig.Get("peak_setting")
+		require.NotNil(t, instance)
+		require.NoError(t, config.UpdateConfigFromMap(instance, map[string]string{
+			"enabled":  "true",
+			"timezone": "Asia/Shanghai",
+			"windows":  windows,
+		}))
+		peak_setting.Reload()
+	}
+	apply(windowsJSON)
+	t.Cleanup(func() { apply(string(windows)) })
+}
+
+// peakSkipTestChannel builds a channel serving the given models with the given
+// peak skip list.
+func peakSkipTestChannel(t *testing.T, id int, models string, peakSkip []string) *Channel {
+	t.Helper()
+	channel := &Channel{Id: id, Models: models}
+	channel.SetSetting(kitdto.ChannelSettings{PeakSkipModels: peakSkip})
+	ruleCacheMu.Lock()
+	delete(channel2rule, id)
+	ruleCacheMu.Unlock()
+	return channel
+}
+
+// TestChannelAllowsModelAtPeakSkip covers the per-model half of the routing
+// predicate: the skip applies to the listed model only, and only inside the
+// configured window.
+func TestChannelAllowsModelAtPeakSkip(t *testing.T) {
+	withPeakWindow(t, `[{"days":[1,2,3,4,5],"start":"09:00","end":"12:00"}]`)
+	shanghai := mustLoadLocation(t, "Asia/Shanghai")
+	peak := time.Date(2026, time.November, 2, 10, 0, 0, 0, shanghai)    // Monday 10:00
+	offPeak := time.Date(2026, time.November, 2, 13, 0, 0, 0, shanghai) // Monday 13:00
+	channel := peakSkipTestChannel(t, 940601, "deepseek-v4-pro,deepseek-v4-pro-free", []string{"deepseek-v4-pro-free"})
+
+	assert.False(t, ChannelAllowsModelAt(channel, "deepseek-v4-pro-free", peak), "listed model is skipped during peak")
+	assert.True(t, ChannelAllowsModelAt(channel, "deepseek-v4-pro-free", offPeak), "listed model returns off-peak")
+	assert.True(t, ChannelAllowsModelAt(channel, "deepseek-v4-pro", peak), "an unlisted model keeps using the channel at peak")
+
+	always := peakSkipTestChannel(t, 940602, "deepseek-v4-pro", nil)
+	assert.True(t, ChannelAllowsModelAt(always, "deepseek-v4-pro", peak), "a channel without a rule never participates")
+}
+
+// TestPeakSkipIsHardInBothPaths is the parity test for the two filtering
+// implementations. The same candidate set must yield the same decision from the
+// memory-cache path (channel ids) and the database path (abilities), including
+// the all-excluded case: peak skip must NOT fall back to a skipped channel.
+func TestPeakSkipIsHardInBothPaths(t *testing.T) {
+	withPeakWindow(t, `[{"days":[1,2,3,4,5],"start":"09:00","end":"12:00"}]`)
+	ResetChannelCooldownsForTest()
+	previousIndex := channelsIDM
+	ruleCacheMu.Lock()
+	previousRules := channel2rule
+	ruleCacheMu.Unlock()
+	t.Cleanup(func() {
+		ResetChannelCooldownsForTest()
+		channelsIDM = previousIndex
+		ruleCacheMu.Lock()
+		channel2rule = previousRules
+		ruleCacheMu.Unlock()
+	})
+
+	shanghai := mustLoadLocation(t, "Asia/Shanghai")
+	peak := time.Date(2026, time.November, 2, 10, 0, 0, 0, shanghai)
+	skipped := peakSkipTestChannel(t, 940611, "deepseek-v4-pro", []string{"deepseek-v4-pro"})
+	allowed := peakSkipTestChannel(t, 940612, "deepseek-v4-pro", nil)
+
+	channelsIDM = map[int]*Channel{skipped.Id: skipped, allowed.Id: allowed}
+	ruleCacheMu.Lock()
+	channel2rule = map[int]*channelRoutingRule{
+		skipped.Id: parseChannelRoutingRule(skipped),
+		allowed.Id: parseChannelRoutingRule(allowed),
+	}
+	ruleCacheMu.Unlock()
+
+	ids := []int{skipped.Id, allowed.Id}
+	abilities := []Ability{
+		{Group: "default", Model: "deepseek-v4-pro", ChannelId: skipped.Id, Enabled: true},
+		{Group: "default", Model: "deepseek-v4-pro", ChannelId: allowed.Id, Enabled: true},
+	}
+	byID := map[int]*Channel{skipped.Id: skipped, allowed.Id: allowed}
+
+	assert.Equal(t, []int{allowed.Id}, filterUnavailableChannelIDs(ids, "deepseek-v4-pro", peak))
+	kept := filterAbilitiesByAvailability(abilities, byID, peak)
+	require.Len(t, kept, 1)
+	assert.Equal(t, allowed.Id, kept[0].ChannelId, "both paths must drop the skipped channel")
+
+	// Every candidate skipped: no fallback in either path.
+	assert.Empty(t, filterUnavailableChannelIDs([]int{skipped.Id}, "deepseek-v4-pro", peak))
+	assert.Empty(t, filterAbilitiesByAvailability(abilities[:1], byID, peak))
+
+	// A model the rule does not mention still uses both channels.
+	assert.Equal(t, ids, filterUnavailableChannelIDs(ids, "deepseek-v4-flash", peak))
+	assert.Len(t, filterAbilitiesByAvailability([]Ability{
+		{Group: "default", Model: "deepseek-v4-flash", ChannelId: skipped.Id, Enabled: true},
+		{Group: "default", Model: "deepseek-v4-flash", ChannelId: allowed.Id, Enabled: true},
+	}, byID, peak), 2)
+}
+
+// TestPeakSkipIsNotResurrectedByCooldownFallback keeps the two preference rules
+// separate: when every remaining candidate is cooling the cooldown fallback
+// returns them, but a channel excluded by peak skip must stay excluded.
+func TestPeakSkipIsNotResurrectedByCooldownFallback(t *testing.T) {
+	withPeakWindow(t, `[{"days":[1,2,3,4,5],"start":"09:00","end":"12:00"}]`)
+	ResetChannelCooldownsForTest()
+	t.Cleanup(ResetChannelCooldownsForTest)
+	previousIndex := channelsIDM
+	t.Cleanup(func() { channelsIDM = previousIndex })
+
+	shanghai := mustLoadLocation(t, "Asia/Shanghai")
+	peak := time.Date(2026, time.November, 2, 10, 0, 0, 0, shanghai)
+	skipped := peakSkipTestChannel(t, 940621, "deepseek-v4-pro", []string{"deepseek-v4-pro"})
+	cooling := peakSkipTestChannel(t, 940622, "deepseek-v4-pro", nil)
+	channelsIDM = map[int]*Channel{skipped.Id: skipped, cooling.Id: cooling}
+	MarkChannelCooldown(cooling.Id, ChannelCooldownWholeChannel, 60, "test")
+
+	// The cooling channel is returned (cooldown is a preference), the skipped
+	// one stays out.
+	assert.Equal(t, []int{cooling.Id}, filterUnavailableChannelIDs([]int{skipped.Id, cooling.Id}, "deepseek-v4-pro", peak))
+}
+
+// TestValidateSettingsRejectsPeakSkipOutsideChannelModels: a peak skip entry the
+// channel does not serve can never match an ability, so it must be rejected at
+// save time instead of silently doing nothing.
+func TestValidateSettingsRejectsPeakSkipOutsideChannelModels(t *testing.T) {
+	channel := &Channel{Id: 940631, Models: "deepseek-v4-pro,deepseek-v4-flash"}
+
+	channel.SetSetting(kitdto.ChannelSettings{PeakSkipModels: []string{"deepseek-v4-pro-free"}})
+	require.Error(t, channel.ValidateSettings(), "a model this channel does not serve must be rejected")
+
+	channel.SetSetting(kitdto.ChannelSettings{PeakSkipModels: []string{" deepseek-v4-pro "}})
+	require.NoError(t, channel.ValidateSettings(), "surrounding whitespace is normalized, not rejected")
+
+	channel.SetSetting(kitdto.ChannelSettings{PeakSkipModels: []string{"deepseek-v4-pro", "deepseek-v4-pro"}})
+	require.Error(t, channel.ValidateSettings(), "duplicate entries are rejected")
+}
+
+// TestPeakSkipMatchesNormalizedModelName: the skip list holds ability model
+// names, but the affinity path only has the name the client asked for. A name
+// that routing normalizes (here the gizmo alias) must reach the same verdict.
+func TestPeakSkipMatchesNormalizedModelName(t *testing.T) {
+	withPeakWindow(t, `[{"days":[1,2,3,4,5],"start":"09:00","end":"12:00"}]`)
+	shanghai := mustLoadLocation(t, "Asia/Shanghai")
+	peak := time.Date(2026, time.November, 2, 10, 0, 0, 0, shanghai)
+
+	channel := peakSkipTestChannel(t, 940641, "gpt-4-gizmo-*", []string{"gpt-4-gizmo-*"})
+
+	assert.False(t, ChannelAllowsModelAt(channel, "gpt-4-gizmo", peak), "the listed name is skipped")
+	assert.False(t, ChannelAllowsModelAt(channel, "gpt-4-gizmo-custom-suffix", peak), "a normalized alias is skipped too")
+	assert.True(t, ChannelAllowsModelAt(channel, "gpt-4o", peak), "an unrelated model is unaffected")
 }

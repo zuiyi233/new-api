@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/peak_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
@@ -982,6 +983,18 @@ func UpdateOption(c *gin.Context) {
 		var autoGroups []string
 		if err = common.UnmarshalJsonStr(option.Value.(string), &autoGroups); err != nil {
 			common.ApiErrorMsg(c, "自动分组配置必须是 JSON 字符串数组")
+			return
+		}
+	case peak_setting.OptionTimezone:
+		if err := peak_setting.ValidateTimezone(option.Value.(string)); err != nil {
+			common.ApiErrorMsg(c, err.Error())
+			return
+		}
+	case peak_setting.OptionWindows:
+		// 写库前预校验：坏窗口一旦落库，路由要么在高峰静默跳过渠道、要么永不
+		// 跳过，两种失效都不会报错。
+		if err := peak_setting.ValidateWindowsJSON(option.Value.(string)); err != nil {
+			common.ApiErrorMsg(c, err.Error())
 			return
 		}
 	default:

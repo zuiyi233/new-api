@@ -252,6 +252,10 @@ export type BillingSettings = {
   ExposeRatioEnabled: boolean
   'billing_setting.billing_mode': string
   'billing_setting.billing_expr': string
+  // LOCAL-ONLY: 峰谷窗口（路由高峰跳过与计费 peak() 共用）。
+  'peak_setting.enabled': boolean
+  'peak_setting.timezone': string
+  'peak_setting.windows': string
   'tool_price_setting.prices': string
   TopupGroupRatio: string
   GroupRatio: string
