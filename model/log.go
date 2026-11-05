@@ -634,18 +634,28 @@ func sanitizeClickHouseLikePattern(input string) (string, error) {
 // SUMs from the index alone, without touching the wide content/other columns.
 // Without it MySQL prefers a full table scan once a range grows past a few
 // percent of the table (measured: a 7-day range was 38s of SQL vs 0.8s after).
+//
+// idx_logs_user_usage is the user-scoped sibling. Leading with user_id keeps a
+// single user's range scan index-only, which idx_logs_token_usage cannot do:
+// its user_id column sits behind created_at, so the optimizer answers the same
+// filter with an equality lookup on idx_user_id_id plus a clustered-index read
+// per row. On the production table that was 531k row lookups for the heaviest
+// account (9.1s series, 10.9s model breakdown) because it owns 73% of the
+// table; the covering seek answers both in 0.9s and 2.4s. The optimizer will
+// not choose it on its own (verified again after ANALYZE TABLE), so
+// tokenUsageTable pins it for MySQL user-scoped queries.
 type Log struct {
 	Id                int    `json:"id" gorm:"index:idx_created_at_id,priority:2;index:idx_user_id_id,priority:2"`
-	UserId            int    `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1;index:idx_logs_token_usage,priority:5"`
-	CreatedAt         int64  `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:1;index:idx_created_at_type;index:idx_logs_token_usage,priority:2"`
-	Type              int    `json:"type" gorm:"index:idx_created_at_type;index:idx_logs_token_usage,priority:1"`
+	UserId            int    `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1;index:idx_logs_token_usage,priority:5;index:idx_logs_user_usage,priority:2"`
+	CreatedAt         int64  `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:1;index:idx_created_at_type;index:idx_logs_token_usage,priority:2;index:idx_logs_user_usage,priority:3"`
+	Type              int    `json:"type" gorm:"index:idx_created_at_type;index:idx_logs_token_usage,priority:1;index:idx_logs_user_usage,priority:1"`
 	Content           string `json:"content"`
 	Username          string `json:"username" gorm:"index;index:index_username_model_name,priority:2;default:''"`
 	TokenName         string `json:"token_name" gorm:"index;default:''"`
-	ModelName         string `json:"model_name" gorm:"index;index:index_username_model_name,priority:1;index:idx_logs_token_usage,priority:4;default:''"`
-	Quota             int    `json:"quota" gorm:"default:0;index:idx_logs_token_usage,priority:8"`
-	PromptTokens      int    `json:"prompt_tokens" gorm:"default:0;index:idx_logs_token_usage,priority:6"`
-	CompletionTokens  int    `json:"completion_tokens" gorm:"default:0;index:idx_logs_token_usage,priority:7"`
+	ModelName         string `json:"model_name" gorm:"index;index:index_username_model_name,priority:1;index:idx_logs_token_usage,priority:4;index:idx_logs_user_usage,priority:4;default:''"`
+	Quota             int    `json:"quota" gorm:"default:0;index:idx_logs_token_usage,priority:8;index:idx_logs_user_usage,priority:7"`
+	PromptTokens      int    `json:"prompt_tokens" gorm:"default:0;index:idx_logs_token_usage,priority:6;index:idx_logs_user_usage,priority:5"`
+	CompletionTokens  int    `json:"completion_tokens" gorm:"default:0;index:idx_logs_token_usage,priority:7;index:idx_logs_user_usage,priority:6"`
 	UseTime           int    `json:"use_time" gorm:"default:0"`
 	IsStream          bool   `json:"is_stream"`
 	ChannelId         int    `json:"channel" gorm:"index;index:idx_logs_token_usage,priority:3"`
@@ -1538,12 +1548,28 @@ type Stat struct {
 	Tpm   int `json:"tpm"`
 }
 
-func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
-	tx := LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota")
+// SumUsedQuota sums consume-log quota plus the last-60s RPM/TPM for one filter
+// set. A positive userID scopes the query to that user through
+// idx_logs_user_usage instead of username: once a single user owns a large share
+// of the table, the username lookup costs one clustered-index read per matched
+// row (measured 7.1s for a 30-day range on the heaviest production account,
+// 0.29s by user_id). The index is pinned only when every remaining filter column
+// is part of it, so token/group/channel/model filters keep the optimizer's own
+// choice rather than paying a row lookup for a column the index lacks.
+func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string, userID int) (stat Stat, err error) {
+	table := "logs"
+	if userID > 0 && username == "" && tokenName == "" && channel == 0 && group == "" && common.UsingLogDatabase(common.DatabaseTypeMySQL) {
+		table = "logs FORCE INDEX(idx_logs_user_usage)"
+	}
+	tx := LOG_DB.Table(table).Select("COALESCE(sum(quota), 0) quota")
 
 	// 为rpm和tpm创建单独的查询
-	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
+	rpmTpmQuery := LOG_DB.Table(table).Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
 
+	if userID > 0 {
+		tx = tx.Where("user_id = ?", userID)
+		rpmTpmQuery = rpmTpmQuery.Where("user_id = ?", userID)
+	}
 	if tx, err = applyExplicitLogTextFilter(tx, "username", username); err != nil {
 		return stat, err
 	}

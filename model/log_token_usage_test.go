@@ -3,9 +3,11 @@ package model
 import (
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // Anchor timestamps (all UTC):
@@ -200,6 +202,70 @@ func TestLogTokenUsageCoveringIndex(t *testing.T) {
 		"type", "created_at", "channel_id", "model_name",
 		"user_id", "prompt_tokens", "completion_tokens", "quota",
 	}, columns)
+
+	// The user-scoped sibling must lead with user_id, because tokenUsageTable
+	// pins it by name on MySQL for queries that filter by user. If the declared
+	// order ever drifts from the index MySQL built, the self endpoint silently
+	// falls back to a 9s plan with no error to notice.
+	require.NoError(t, LOG_DB.Raw("PRAGMA index_info('idx_logs_user_usage')").Scan(&rows).Error)
+	columns = columns[:0]
+	for _, row := range rows {
+		columns = append(columns, row.Name)
+	}
+	assert.Equal(t, []string{
+		"type", "user_id", "created_at", "model_name",
+		"prompt_tokens", "completion_tokens", "quota",
+	}, columns)
+}
+
+// TestTokenUsageTablePinsUserCoveringIndex covers the MySQL-only FROM source
+// switch: a user-scoped query must name the covering index, and every other
+// case must stay a plain table so non-MySQL dialects never receive MySQL
+// syntax they cannot parse.
+func TestTokenUsageTablePinsUserCoveringIndex(t *testing.T) {
+	previousLogType := common.LogDatabaseType()
+	t.Cleanup(func() { common.SetLogDatabaseType(previousLogType) })
+
+	cases := []struct {
+		name        string
+		database    common.DatabaseType
+		query       TokenUsageQuery
+		wantTableOf string
+	}{
+		{name: "mysql user scoped", database: common.DatabaseTypeMySQL, query: TokenUsageQuery{UserID: 7}, wantTableOf: "logs FORCE INDEX(idx_logs_user_usage)"},
+		{name: "mysql user scoped with model filter", database: common.DatabaseTypeMySQL, query: TokenUsageQuery{UserID: 7, ModelName: "gpt-4"}, wantTableOf: "logs FORCE INDEX(idx_logs_user_usage)"},
+		{name: "mysql unscoped", database: common.DatabaseTypeMySQL, query: TokenUsageQuery{}, wantTableOf: "logs"},
+		{name: "mysql user scoped with username filter", database: common.DatabaseTypeMySQL, query: TokenUsageQuery{UserID: 7, Username: "someone"}, wantTableOf: "logs"},
+		{name: "mysql user scoped with channel filter", database: common.DatabaseTypeMySQL, query: TokenUsageQuery{UserID: 7, Channel: 3}, wantTableOf: "logs"},
+		{name: "sqlite user scoped", database: common.DatabaseTypeSQLite, query: TokenUsageQuery{UserID: 7}, wantTableOf: "logs"},
+		{name: "postgres user scoped", database: common.DatabaseTypePostgreSQL, query: TokenUsageQuery{UserID: 7}, wantTableOf: "logs"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			common.SetLogDatabaseType(tc.database)
+			assert.Equal(t, tc.wantTableOf, tokenUsageTable(tc.query))
+		})
+	}
+}
+
+// TestTokenUsageForcedIndexSurvivesTheBuilder runs the real query builder in
+// dry-run mode: the hint has to reach the SQL verbatim. If gorm ever starts
+// quoting the table name, MySQL would receive `logs FORCE INDEX(...)` as a
+// single identifier and the self endpoint would fail outright.
+func TestTokenUsageForcedIndexSurvivesTheBuilder(t *testing.T) {
+	setupTokenUsageTestDB(t, nil)
+	previousLogType := common.LogDatabaseType()
+	t.Cleanup(func() { common.SetLogDatabaseType(previousLogType) })
+	common.SetLogDatabaseType(common.DatabaseTypeMySQL)
+
+	tx, err := tokenUsageBaseQuery(TokenUsageQuery{
+		StartTimestamp: 1,
+		EndTimestamp:   2,
+		UserID:         7,
+	}, true, true)
+	require.NoError(t, err)
+	statement := tx.Session(&gorm.Session{DryRun: true}).Find(&[]tokenUsageAggRow{}).Statement
+	assert.Contains(t, statement.SQL.String(), "FROM logs FORCE INDEX(idx_logs_user_usage)")
 }
 
 func TestTokenUsageZeroFillBuckets(t *testing.T) {

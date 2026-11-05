@@ -139,12 +139,37 @@ func tokenUsageBucketOf(ts int64, tzOffsetSec int64, bucketSize int64) int64 {
 	return (ts + tzOffsetSec) - ((ts + tzOffsetSec) % bucketSize) - tzOffsetSec
 }
 
+// tokenUsageTable returns the FROM source of the aggregation queries. On MySQL
+// a user-scoped query is pinned to idx_logs_user_usage, because the optimizer
+// prefers the narrow idx_user_id_id equality lookup even though the covering
+// index is strictly cheaper: it answers the same filter with one clustered-index
+// read per matched row, which on the production table meant 531k reads for the
+// heaviest account (measured 9.1s for the series and 10.9s for the model
+// breakdown over 30 days) against 0.9s and 2.4s index-only. The covering index
+// always wins for this shape because user_id is its second column, so every user
+// still gets a precise (type, user_id, created_at) range instead of a scan.
+// Other dialects get the plain table: their planners choose correctly, and
+// FORCE INDEX is MySQL-only syntax.
+//
+// The pin is skipped when a filter column outside the index is set (username,
+// channel): forcing the plan there would add a row lookup per match, which is
+// the exact cost the hint exists to avoid, and the optimizer would have picked
+// the narrow index for it. model_name is part of the index, so a model filter
+// keeps the covered plan.
+func tokenUsageTable(q TokenUsageQuery) string {
+	covered := q.UserID > 0 && q.Channel == 0 && q.Username == ""
+	if covered && common.UsingLogDatabase(common.DatabaseTypeMySQL) {
+		return "logs FORCE INDEX(idx_logs_user_usage)"
+	}
+	return "logs"
+}
+
 // tokenUsageBaseQuery filters consume logs in the requested window.
 // applyChannel/applyModel keep the breakdown queries from filtering on their
 // own dimension: channels ignore the channel filter, models ignore the model
 // filter.
 func tokenUsageBaseQuery(q TokenUsageQuery, applyChannel bool, applyModel bool) (*gorm.DB, error) {
-	tx := LOG_DB.Table("logs").
+	tx := LOG_DB.Table(tokenUsageTable(q)).
 		Where("type = ?", LogTypeConsume).
 		Where("created_at >= ? AND created_at <= ?", q.StartTimestamp, q.EndTimestamp)
 	var err error

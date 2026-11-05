@@ -51,7 +51,7 @@ export function TokenUsage() {
   const [modelFilter, setModelFilter] = useState<string | null>(null)
   const [data, setData] = useState<TokenUsageData | null>(null)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
 
   const range = useMemo(
@@ -64,7 +64,7 @@ export function TokenUsage() {
 
     const abortController = new AbortController()
     setLoading(true)
-    setError(false)
+    setError(null)
 
     getTokenUsage(
       {
@@ -81,15 +81,25 @@ export function TokenUsage() {
         if (abortController.signal.aborted) return
         if (res?.success && res.data) {
           setData(res.data)
-        } else {
-          setData(null)
-          setError(true)
+          return
         }
+        // The server validates the range/granularity combination and names the
+        // reason (for example the hour-granularity cap), so show its message
+        // instead of a generic failure.
+        setData(null)
+        setError(res?.message?.trim() ? res.message : t('Failed to load data'))
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (abortController.signal.aborted) return
         setData(null)
-        setError(true)
+        const serverMessage =
+          err && typeof err === 'object'
+            ? (err as { response?: { data?: { message?: string } } }).response
+                ?.data?.message
+            : undefined
+        setError(
+          serverMessage?.trim() ? serverMessage : t('Failed to load data')
+        )
       })
       .finally(() => {
         if (!abortController.signal.aborted) setLoading(false)
@@ -137,14 +147,19 @@ export function TokenUsage() {
     () =>
       (data?.channels ?? []).map((row) => ({
         key: String(row.channel_id),
-        name: row.channel_name || String(row.channel_id),
+        // channel_id=0 means the log was written without an attributed
+        // channel; the backend leaves channel_name empty for it on purpose.
+        name:
+          row.channel_id === 0
+            ? t('Unknown')
+            : row.channel_name || String(row.channel_id),
         prompt_tokens: row.prompt_tokens,
         completion_tokens: row.completion_tokens,
         total_tokens: row.total_tokens,
         requests: row.requests,
         quota: row.quota,
       })),
-    [data]
+    [data, t]
   )
 
   const modelRows = useMemo<TokenUsageBreakdownRow[]>(
@@ -177,14 +192,14 @@ export function TokenUsage() {
             onCustomEndChange={handleCustomEndChange}
           />
 
-          {error && (
+          {error !== null && (
             <div
               role='alert'
               className='border-destructive/40 bg-destructive/10 flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm'
             >
               <div className='text-destructive flex items-center gap-2'>
                 <AlertTriangle className='size-4' aria-hidden='true' />
-                <span>{t('Failed to load data')}</span>
+                <span>{error}</span>
               </div>
               <Button
                 type='button'
@@ -201,14 +216,14 @@ export function TokenUsage() {
           <UsageSummaryCards
             totals={data?.totals ?? null}
             loading={loading}
-            error={error}
+            error={error !== null}
           />
 
           <UsageTrendChart
             series={data?.series ?? []}
             granularity={data?.granularity ?? granularity}
             loading={loading}
-            error={error}
+            error={error !== null}
           />
 
           {/* The channel section is admin-only: the self endpoint returns no

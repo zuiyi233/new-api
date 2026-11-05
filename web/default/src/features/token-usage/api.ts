@@ -35,6 +35,12 @@ export async function getTokenUsage(
   const endpoint = isAdmin
     ? '/api/log/token-usage'
     : '/api/log/self/token-usage'
-  const res = await api.get<TokenUsageResponse>(endpoint, { params })
+  // skipBusinessError keeps the shared interceptor from toasting business
+  // failures: the page renders the server's validation message inline and keeps
+  // it visible, which a transient toast cannot do.
+  const res = await api.get<TokenUsageResponse>(endpoint, {
+    params,
+    skipBusinessError: true,
+  })
   return res.data
 }
