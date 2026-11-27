@@ -266,3 +266,69 @@ func TestRefundRelayPreConsumedTokenSessionThenRecoveryOnce(t *testing.T) {
 		}).Count(&refundCount).Error)
 	assert.EqualValues(t, 1, refundCount, "两个 receipt family 不得各自产生一次 refund")
 }
+
+// TestApplyTaskTokenDeltaUnlimitedOverMaxInt32NotExhausted unlimited 令牌
+// used_quota 越过 int32 边界后,守卫条件 used_quota <= MaxQuota-amount 恒假,
+// 不得掉入 fail-closed 兜底被错误置为 exhausted(2026-11-28 生产故障 token
+// id=22: used_quota=2147543117,启用后一次结算即被置耗尽);unlimited 结算
+// 只累计 used_quota,不动 remain/status。
+func TestApplyTaskTokenDeltaUnlimitedOverMaxInt32NotExhausted(t *testing.T) {
+	truncateTables(t)
+	user := seedSourceScopedTokenUser(t, 8420, 1000)
+	token := seedSourceScopedToken(t, 8420, user.Id, 0)
+	seedUsed := int64(common.MaxQuota) + 59470 // 生产实况 used_quota=2147543117
+	require.NoError(t, DB.Model(&Token{}).Where("id = ?", token.Id).
+		Updates(map[string]interface{}{"unlimited_quota": true, "used_quota": seedUsed}).Error)
+
+	const amount = 500
+	preConsumeTokenDebit(t, user.Id, token.Id, token.Key, "unlimited-over-max-debit", amount)
+
+	var fresh Token
+	require.NoError(t, DB.First(&fresh, token.Id).Error)
+	assert.Equal(t, common.TokenStatusEnabled, fresh.Status, "unlimited 令牌结算不得被置为 exhausted")
+	assert.Equal(t, seedUsed+amount, int64(fresh.UsedQuota))
+	assert.Equal(t, 0, fresh.RemainQuota, "unlimited 结算只累计 used,不动 remain")
+	assertTokenReceiptStatus(t, "unlimited-over-max-debit", "settled")
+}
+
+// TestApplyTaskTokenDeltaNonUnlimitedInsufficientRemainExhausted 非 unlimited
+// 令牌余额不足以覆盖实际消费时,仍按 fail-closed 语义置 exhausted:
+// remain 归零、used 记实际消费、receipt 推进为 settled。
+func TestApplyTaskTokenDeltaNonUnlimitedInsufficientRemainExhausted(t *testing.T) {
+	truncateTables(t)
+	user := seedSourceScopedTokenUser(t, 8421, 1000)
+	token := seedSourceScopedToken(t, 8421, user.Id, 10)
+
+	const amount = 100
+	preConsumeTokenDebit(t, user.Id, token.Id, token.Key, "insufficient-remain-debit", amount)
+
+	var fresh Token
+	require.NoError(t, DB.First(&fresh, token.Id).Error)
+	assert.Equal(t, common.TokenStatusExhausted, fresh.Status)
+	assert.Equal(t, 0, fresh.RemainQuota)
+	assert.Equal(t, amount, fresh.UsedQuota)
+	assertTokenReceiptStatus(t, "insufficient-remain-debit", "settled")
+}
+
+// TestTryReserveTokenQuotaUnlimitedOverMaxInt32NotRejected unlimited 令牌在
+// 预扣阶段（BATCH_UPDATE 关闭时走 decreaseTokenQuota）不得因累计 used 越过
+// int32 边界被判定"额度不足"；限额令牌的 int32 守卫保持不变。
+func TestTryReserveTokenQuotaUnlimitedOverMaxInt32NotRejected(t *testing.T) {
+	truncateTables(t)
+	user := seedSourceScopedTokenUser(t, 8422, 1000)
+	token := seedSourceScopedToken(t, 8422, user.Id, 0)
+	seedUsed := int64(common.MaxQuota) + 59470 // 生产实况 used_quota=2147543117
+	require.NoError(t, DB.Model(&Token{}).Where("id = ?", token.Id).
+		Updates(map[string]interface{}{"unlimited_quota": true, "used_quota": seedUsed}).Error)
+
+	const amount = 500
+	reserved, err := TryReserveTokenQuota(token.Id, token.Key, amount, true)
+	require.NoError(t, err)
+	assert.True(t, reserved)
+
+	var fresh Token
+	require.NoError(t, DB.First(&fresh, token.Id).Error)
+	assert.Equal(t, common.TokenStatusEnabled, fresh.Status, "unlimited 预扣不得改动 status")
+	assert.Equal(t, -amount, fresh.RemainQuota, "unlimited 预扣仍按历史语义扣 remain")
+	assert.Equal(t, seedUsed+int64(amount), int64(fresh.UsedQuota))
+}

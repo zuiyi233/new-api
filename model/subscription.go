@@ -2136,7 +2136,8 @@ func ApplyTaskTokenDeltaWithReceipt(requestId string, userId int, tokenId int, t
 	var preRemain, preUsed int64
 	cacheTokenKey := tokenKey
 	cacheDelta := false
-	exhausted := false // LOCAL-ADAPT: 结算时令牌余额耗尽(扣到 0 并禁用)
+	exhausted := false           // LOCAL-ADAPT: 结算时令牌余额耗尽(扣到 0 并禁用)
+	cacheInvalidateOnly := false // LOCAL-ADAPT: unlimited 只累计 used,缓存不走 CAS 增量
 	if delta != 0 && common.RedisEnabled {
 		snap, snapErr := loadTokenQuotaSnapshot(tokenId)
 		if snapErr != nil {
@@ -2208,22 +2209,44 @@ func ApplyTaskTokenDeltaWithReceipt(requestId string, userId int, tokenId int, t
 				amount = -amount
 			}
 			var result *gorm.DB
+			unlimitedRecorded := false
 			if delta > 0 {
+				// LOCAL-ADAPT: unlimited 令牌不存在"额度耗尽"语义,remain 也不参与
+				// 认证校验;used_quota 越过 MaxInt32 后,下方守卫条件
+				// used_quota <= MaxQuota-amount 恒假,令牌会掉进 fail-closed 兜底
+				// 被错误置为 exhausted(2026-11-28 生产故障 token id=22:
+				// used_quota=2147543117,启用后一次结算即被置耗尽)。故 unlimited
+				// 走独立记账:只累计 used_quota(bigint 列),不动 remain/status。
 				result = tx.Model(&Token{}).
-					Where("id = ? AND user_id = ? AND (unlimited_quota = ? OR remain_quota >= ?) AND remain_quota <= ? AND used_quota <= ?", tokenId, userId, true, amount, int64(common.MaxQuota)-amount, int64(common.MaxQuota)-amount).
+					Where("id = ? AND user_id = ? AND unlimited_quota = ?", tokenId, userId, true).
 					Updates(map[string]interface{}{
-						"remain_quota":  gorm.Expr("remain_quota - ?", amount),
 						"used_quota":    gorm.Expr("used_quota + ?", amount),
 						"accessed_time": common.GetTimestamp(),
 					})
-			} else {
-				result = tx.Model(&Token{}).
-					Where("id = ? AND user_id = ? AND remain_quota <= ? AND used_quota >= ?", tokenId, userId, int64(common.MaxQuota)-amount, int64(common.MinQuota)+amount).
-					Updates(map[string]interface{}{
-						"remain_quota":  gorm.Expr("remain_quota + ?", amount),
-						"used_quota":    gorm.Expr("used_quota - ?", amount),
-						"accessed_time": common.GetTimestamp(),
-					})
+				if result.Error != nil {
+					return result.Error
+				}
+				unlimitedRecorded = result.RowsAffected > 0
+				cacheInvalidateOnly = unlimitedRecorded
+			}
+			if !unlimitedRecorded {
+				if delta > 0 {
+					result = tx.Model(&Token{}).
+						Where("id = ? AND user_id = ? AND (unlimited_quota = ? OR remain_quota >= ?) AND remain_quota <= ? AND used_quota <= ?", tokenId, userId, true, amount, int64(common.MaxQuota)-amount, int64(common.MaxQuota)-amount).
+						Updates(map[string]interface{}{
+							"remain_quota":  gorm.Expr("remain_quota - ?", amount),
+							"used_quota":    gorm.Expr("used_quota + ?", amount),
+							"accessed_time": common.GetTimestamp(),
+						})
+				} else {
+					result = tx.Model(&Token{}).
+						Where("id = ? AND user_id = ? AND remain_quota <= ? AND used_quota >= ?", tokenId, userId, int64(common.MaxQuota)-amount, int64(common.MinQuota)+amount).
+						Updates(map[string]interface{}{
+							"remain_quota":  gorm.Expr("remain_quota + ?", amount),
+							"used_quota":    gorm.Expr("used_quota - ?", amount),
+							"accessed_time": common.GetTimestamp(),
+						})
+				}
 			}
 			if result.Error != nil {
 				return result.Error
@@ -2270,8 +2293,9 @@ func ApplyTaskTokenDeltaWithReceipt(requestId string, userId int, tokenId int, t
 		return err
 	}
 
-	if exhausted {
-		// LOCAL-ADAPT: 令牌已耗尽禁用,缓存同步不走 CAS 增量(会算出负余额),
+	if exhausted || cacheInvalidateOnly {
+		// LOCAL-ADAPT: 令牌已耗尽禁用,或 unlimited 结算只累计 used(DB remain
+		// 未动,CAS 增量会把缓存 remain 扣小造成漂移),缓存同步不走 CAS 增量,
 		// 直接失效由下次读取从 DB 水合。
 		if cacheErr := invalidateTokenCacheForMutation(cacheTokenKey); cacheErr != nil {
 			common.SysLog("failed to invalidate exhausted token cache: " + cacheErr.Error())

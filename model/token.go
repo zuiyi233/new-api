@@ -438,12 +438,14 @@ func DecreaseTokenQuota(id int, key string, quota int) (err error) {
 func decreaseTokenQuota(id int, quota int) (err error) {
 	// LOCAL-ADAPT: fail-closed 守卫(backup 本地语义)——条件更新同时守住
 	// (a) 普通 token 余额不可扣成负数(remain_quota >= quota);
-	// (b) unlimited token 只绕过余额检查、不绕过 int32 列边界(remain_quota
-	//     扣后不得低于 MinQuota,used_quota 加后不得越过 MaxQuota);
-	// (c) 行不存在时 RowsAffected=0 必须显式报错,绝不静默成功。
+	// (b) 普通 token 的 int32 列边界(remain_quota 扣后不得低于 MinQuota,
+	//     used_quota 加后不得越过 MaxQuota);
+	// (c) unlimited token 不做额度管控,累计记账允许越过 int32 边界(DB 列为
+	//     bigint);否则长期使用的无限令牌会在预扣阶段被误判"额度不足"而拒绝;
+	// (d) 行不存在时 RowsAffected=0 必须显式报错,绝不静默成功。
 	// 上游 rc.41 版本是无条件 UPDATE,会把余额打成负数/溢出列边界。
 	result := DB.Model(&Token{}).
-		Where("id = ? AND (unlimited_quota = ? OR remain_quota >= ?) AND remain_quota >= ? AND used_quota <= ?",
+		Where("id = ? AND (unlimited_quota = ? OR (remain_quota >= ? AND remain_quota >= ? AND used_quota <= ?))",
 			id, true, quota, int64(common.MinQuota)+int64(quota), int64(common.MaxQuota)-int64(quota)).
 		Updates(map[string]any{
 			"remain_quota":  gorm.Expr("remain_quota - ?", quota),

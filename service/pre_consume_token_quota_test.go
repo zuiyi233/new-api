@@ -112,17 +112,16 @@ func TestPreConsumeTokenQuotaMaxQuotaBoundary(t *testing.T) {
 	assert.Equal(t, 0, token.RemainQuota)
 	assert.Equal(t, common.MaxQuota, token.UsedQuota)
 
-	// unlimited token 也不能绕过 int32 额度列边界：超 MaxQuota 的 quota 必须被
-	// 明确拒绝，DB 不得发生任何记账（否则 used_quota 会溢出 int32 列）。
+	// 单次 quota 超 MaxQuota 仍被参数校验拒绝，与令牌是否 unlimited 无关。
 	require.NoError(t, model.DB.Model(&model.Token{}).Where("id = ?", 1).Update("unlimited_quota", true).Error)
 	err = PreConsumeTokenQuota(preConsumeTokenRelayInfo(1, "b6-max-key", true), common.MaxQuota+1)
-	require.Error(t, err, "unlimited token 不得绕过 quota 上界校验")
+	require.Error(t, err, "unlimited token 不得绕过单次 quota 上界校验")
 	require.NoError(t, model.DB.First(&token, 1).Error)
 	assert.Equal(t, 0, token.RemainQuota, "DB 必须保持不变")
 	assert.Equal(t, common.MaxQuota, token.UsedQuota, "DB 必须保持不变")
 
-	// unlimited 正常范围（≤ MaxQuota）记账语义保留：余额可被扣为负，但 quota 本身合法。
-	// 使用全新 token：unlimited 首次扣满 MaxQuota 成功（used 0→MaxQuota 不越过列边界）。
+	// unlimited 的累计记账不设 int32 边界：首次扣满 MaxQuota 成功后还能继续扣，
+	// used_quota / remain_quota 允许越过列边界（生产 DB 列为 bigint）。
 	seedToken(t, 2, 1, "b6-max-unlimited-key", 0)
 	require.NoError(t, model.DB.Model(&model.Token{}).Where("id = ?", 2).Update("unlimited_quota", true).Error)
 	require.NoError(t, PreConsumeTokenQuota(preConsumeTokenRelayInfo(2, "b6-max-unlimited-key", true), common.MaxQuota))
@@ -131,12 +130,11 @@ func TestPreConsumeTokenQuotaMaxQuotaBoundary(t *testing.T) {
 	assert.Equal(t, -common.MaxQuota, got.RemainQuota, "unlimited 记账允许负余额")
 	assert.Equal(t, common.MaxQuota, got.UsedQuota)
 
-	// unlimited 的 used 记账同样不能越过 int32 列上界：再次扣满被拒绝，DB 不变。
-	err = PreConsumeTokenQuota(preConsumeTokenRelayInfo(2, "b6-max-unlimited-key", true), 1)
-	require.Error(t, err, "unlimited 的 used_quota 记账不得越过 int32 上界")
+	// 越过 int32 上界后再次预扣 1 必须成功：无限令牌不存在累计额度上限。
+	require.NoError(t, PreConsumeTokenQuota(preConsumeTokenRelayInfo(2, "b6-max-unlimited-key", true), 1))
 	require.NoError(t, model.DB.First(&got, 2).Error)
-	assert.Equal(t, -common.MaxQuota, got.RemainQuota)
-	assert.Equal(t, common.MaxQuota, got.UsedQuota)
+	assert.Equal(t, -common.MaxQuota-1, got.RemainQuota)
+	assert.Equal(t, common.MaxQuota+1, got.UsedQuota)
 }
 
 func TestPreConsumeTokenQuotaConcurrentNoOversell(t *testing.T) {
@@ -232,10 +230,9 @@ func TestPreConsumeTokenQuotaIsAtomicWithoutPriorBalanceRead(t *testing.T) {
 	assert.Equal(t, 0, token.RemainQuota, "两次预扣必须严格按 DB 条件更新收敛")
 }
 
-// TestPreConsumeTokenQuotaUnlimitedMinQuotaFloor unlimited 的 remain_quota 受
-// int32 下界约束：remain=MinQuota 时再扣 1 会下溢 → 必须拒绝，DB 不变
-// （unlimited 只绕过"余额不足"检查，不绕过列边界）。
-func TestPreConsumeTokenQuotaUnlimitedMinQuotaFloor(t *testing.T) {
+// TestPreConsumeTokenQuotaUnlimitedMinQuotaCrossed unlimited 的累计记账不设
+// int32 下界：remain=MinQuota 时再扣 1 允许越过 MinQuota（remain 仅为账务记录）。
+func TestPreConsumeTokenQuotaUnlimitedMinQuotaCrossed(t *testing.T) {
 	truncate(t)
 	token := &model.Token{
 		Id:             1,
@@ -248,13 +245,12 @@ func TestPreConsumeTokenQuotaUnlimitedMinQuotaFloor(t *testing.T) {
 	}
 	require.NoError(t, model.DB.Create(token).Error)
 
-	err := PreConsumeTokenQuota(preConsumeTokenRelayInfo(1, "b6-unlimited-floor-key", true), 1)
-	require.Error(t, err, "remain=MinQuota 时 unlimited 扣减必须拒绝（下溢防护）")
+	require.NoError(t, PreConsumeTokenQuota(preConsumeTokenRelayInfo(1, "b6-unlimited-floor-key", true), 1))
 
 	var got model.Token
 	require.NoError(t, model.DB.First(&got, 1).Error)
-	assert.Equal(t, common.MinQuota, got.RemainQuota, "DB 必须保持不变（不溢出、不下溢）")
-	assert.Equal(t, 0, got.UsedQuota)
+	assert.Equal(t, common.MinQuota-1, got.RemainQuota, "unlimited 允许 remain 越过 int32 下界")
+	assert.Equal(t, 1, got.UsedQuota)
 }
 
 // TestPreConsumeTokenQuotaUnlimitedMinQuotaPlusOne unlimited remain=MinQuota+1 时

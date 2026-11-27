@@ -275,12 +275,12 @@ func tokenCacheHashUsable(hash map[string]string, tokenID int) bool {
 	return tokenCacheHashComplete(hash, tokenID)
 }
 
-// reserveTokenQuotaDB 是权威扣减路径：条件更新 remain/used/accessed_time。
-// unlimited token 只做账务记录（remain_quota 不是真实约束），但 remain_quota 列
-// 仍不得低于 common.MinQuota（int32 下界）：条件 remain_quota >= MinQuota + quota
-// 在扣减后下溢时拒绝（unlimited 也不能把 remain 打到 MinQuota 以下）；
-// used_quota + quota 越过 int32 上界同样拒绝。普通 token 由 remain_quota >= quota
-// 蕴含 remain_quota >= MinQuota + quota（MinQuota <= 0），条件对其无行为影响。
+// reserveTokenQuotaDB 是限额令牌的权威扣减路径：条件更新 remain/used/accessed_time。
+// unlimited 令牌在 TryReserveTokenQuota 中直接走 DecreaseTokenQuota（累计记账不设
+// int32 边界），正常不会进入本函数；下方 unlimited_quota 分支仅作防御，若因调用方
+// 标志错误而命中，仍按列边界 fail-closed，避免把无限令牌按限额语义扣成异常。
+// 普通 token 由 remain_quota >= quota 蕴含 remain_quota >= MinQuota + quota
+// （MinQuota <= 0），下界条件对其无行为影响。
 func reserveTokenQuotaDB(id int, quota int) (bool, error) {
 	result := DB.Model(&Token{}).
 		Where("id = ? AND (unlimited_quota = ? OR remain_quota >= ?) AND remain_quota >= ? AND used_quota <= ?",
@@ -463,18 +463,19 @@ func invalidateTokenCacheBestEffort(key string) {
 
 // TryReserveTokenQuota 原子检查并扣减 token 额度（DB-first，DB 是扣减权威）。
 // unlimited token 跳过余额检查，但保留 remain/used 账务记录（复用
-// DecreaseTokenQuota，其 SQL 同样受 int32 列边界约束：remain 不低于 MinQuota、
-// used 不高于 MaxQuota）。key 不落日志/不落缓存原文。
+// DecreaseTokenQuota）；其 SQL 对 unlimited 不做 int32 累计边界约束，累计记账
+// 允许越过列边界（DB 列为 bigint），避免长期使用的无限令牌被误判"额度不足"。
+// key 不落日志/不落缓存原文。
 //
-// 边界契约：quota 必须落在 [0, MaxQuota]；超出即拒绝（unlimited 也不能绕过 int32
-// 额度列边界）。
+// 边界契约：单次 quota 必须落在 [0, MaxQuota]；超出即拒绝。累计边界只对限额
+// 令牌生效（unlimited 不设累计上限）。
 //
 // 返回语义：
 //   - (true, nil)  预留成功：DB 条件更新已提交（含 unlimited 的记账成功）；cache
 //     已尽力同步（CAS 命中收敛到 DB 新值）或已失效重建，任何情况下 cache 都不会
 //     高于 durable DB；
-//   - (false, nil) DB 权威拒绝（余额不足 / token 不存在 / used 越界）：未发生任何
-//     扣减；cache（可能虚高）已尽力失效，不得继续被信任；
+//   - (false, nil) DB 权威拒绝（余额不足 / token 不存在 / 限额令牌 used 越界）：
+//     未发生任何扣减；cache（可能虚高）已尽力失效，不得继续被信任；
 //   - (false, err) 系统错误（DB 故障 / 参数非法 / 空 key 且按 Id 解析失败）：
 //     扣减未执行或状态未知，调用方按失败处理，绝不静默成功。
 //
@@ -500,8 +501,8 @@ func TryReserveTokenQuota(id int, key string, quota int, unlimited bool) (bool, 
 			}
 			key = snap.Key
 		}
-		// 记账失败（remain 下溢/used 越界/行不存在）必须返回 (false, err)：
-		// 返回 (true, err) 会让调用方混淆"预留成功但同步失败"与"记账失败"。
+		// 记账失败（限额令牌 remain 下溢/used 越界；unlimited 行不存在）必须返回
+		// (false, err)：返回 (true, err) 会让调用方混淆"预留成功但同步失败"与"记账失败"。
 		if err := DecreaseTokenQuota(id, key, quota); err != nil {
 			return false, err
 		}
