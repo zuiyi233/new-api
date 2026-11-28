@@ -108,6 +108,58 @@ func TestChannelMatchesExpectedTaskPluginUsesGenericChannelSetting(t *testing.T)
 	assert.False(t, channelMatchesExpectedTaskPlugin(nil, channel, ""))
 }
 
+// An ordinary request on a task plugin channel runs on the relay routes of
+// its plugin: the plugin is pinned in the relay context and its routes reach
+// the channel's other settings, so the provider adaptor can bind them. The
+// task relay path keeps its own pin and is left alone.
+func TestSetupContextPinsProviderPluginRoutesForOrdinaryRequest(t *testing.T) {
+	const key = "distributor-provider"
+	source := fmt.Sprintf(`
+export const meta = {
+  apiVersion: 1,
+  key: %q,
+  name: "Provider",
+  version: "1.0.0",
+  author: {name: "Test"},
+  relay: [{incoming_path: "/v1/chat/completions", upstream_path: "/chat"}],
+};
+export function checkKey() { return {}; }
+`, key)
+	_, err := jsplugin.DefaultRegistry.Register(source, jsplugin.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, jsplugin.DefaultRegistry.Unregister(key)) })
+
+	channel := &model.Channel{Id: 7, Type: constant.ChannelTypeTaskPlugin, Key: "sk-live"}
+	channel.SetSetting(dto.ChannelSettings{TaskPluginKey: key})
+
+	newContext := func() *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		return c
+	}
+
+	c := newContext()
+	require.Nil(t, SetupContextForSelectedChannel(c, channel, "provider-model"))
+	pinned, ok := c.Get(string(constant.ContextKeyProviderPlugin))
+	require.True(t, ok)
+	plugin, ok := pinned.(jsplugin.PinnedPlugin)
+	require.True(t, ok)
+	assert.Equal(t, key, plugin.Plugin.Meta.Key)
+	otherSettings, ok := common.GetContextKeyType[dto.ChannelOtherSettings](c, constant.ContextKeyChannelOtherSetting)
+	require.True(t, ok)
+	require.NotNil(t, otherSettings.AdvancedCustom, "the plugin's relay routes reach the relay context")
+	route, matched := otherSettings.AdvancedCustom.MatchPathForModel("/v1/chat/completions", "provider-model")
+	require.True(t, matched)
+	assert.Equal(t, "/chat", route.UpstreamPath)
+
+	c = newContext()
+	c.Set("expected_task_plugin_key", key)
+	require.Nil(t, SetupContextForSelectedChannel(c, channel, "provider-model"))
+	value, ok := c.Get(string(constant.ContextKeyProviderPlugin))
+	assert.True(t, ok)
+	assert.Nil(t, value, "a task relay pins its plugin on its own path")
+}
+
 func TestChannelMatchesExpectedTaskPluginUsesPinnedLegacyIndex(t *testing.T) {
 	registry := jsplugin.NewRegistry()
 	alpha, err := registry.Register(distributorTaskPluginSource("legacy-alpha", constant.ChannelTypeKling), jsplugin.Options{})
