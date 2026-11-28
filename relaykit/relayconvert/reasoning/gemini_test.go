@@ -97,6 +97,18 @@ func TestRenderGeminiMapsAndClampsInsteadOfRejecting(t *testing.T) {
 			wantCodes:  []string{"gemini_level_adjusted"},
 		},
 		{
+			name:       "enabled on gemini 4 argon defaults to medium",
+			model:      "gemini-4-argon",
+			intent:     Intent{Mode: ModeEnabled},
+			wantEffort: EffortMedium,
+		},
+		{
+			name:       "enabled on gemini 4 argon cyber permissive defaults to high",
+			model:      "gemini-4-argon-cyber-permissive",
+			intent:     Intent{Mode: ModeEnabled},
+			wantEffort: EffortHigh,
+		},
+		{
 			name:       "effort on gemini 2.5 flash becomes budget",
 			model:      "gemini-2.5-flash",
 			intent:     Intent{Mode: ModeEnabled, Effort: EffortHigh},
