@@ -340,14 +340,15 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/log/token-usage":                  accessTokenScopeRule("log:read"),
 	"GET /api/log/self/token-usage":             accessTokenScopeRule("usage:read"),
 	// LOCAL-ADAPT: 自 backup/pre-rebuild-20261004 恢复的 chat-log 配置接口。
-	"GET /api/chat-log/":        accessTokenScopeRule("log:read"),
-	"GET /api/chat-log/config":  accessTokenScopeRule("log:read"),
-	"POST /api/chat-log/config": accessTokenScopeRule("option:write"),
-	"GET /api/data/":            accessTokenScopeRule("log:read"),
-	"GET /api/data/users":       accessTokenScopeRule("log:read"),
-	"GET /api/data/self":        accessTokenScopeRule("usage:read"),
-	"GET /api/data/flow":        accessTokenScopeRule("log:read"),
-	"GET /api/data/flow/self":   accessTokenScopeRule("usage:read"),
+	"GET /api/chat-log/":                 accessTokenScopeRule("log:read"),
+	"GET /api/chat-log/config":           accessTokenScopeRule("log:read"),
+	"POST /api/chat-log/config":          accessTokenScopeRule("option:write"),
+	"GET /api/data/":                     accessTokenScopeRule("log:read"),
+	"GET /api/data/perf-metrics/summary": accessTokenScopeRule("log:read"),
+	"GET /api/data/users":                accessTokenScopeRule("log:read"),
+	"GET /api/data/self":                 accessTokenScopeRule("usage:read"),
+	"GET /api/data/flow":                 accessTokenScopeRule("log:read"),
+	"GET /api/data/flow/self":            accessTokenScopeRule("usage:read"),
 
 	// router/api-router.go: /api/group, /api/prefill_group
 	"GET /api/group/":               accessTokenScopeRule("group:read"),
