@@ -51,6 +51,7 @@ import {
   ModelRatioVisualEditor,
   type ModelRatioVisualEditorHandle,
 } from '@/features/system-settings/models/model-ratio-visual-editor'
+import { type ModelPricingIssue } from '@/features/system-settings/models/pricing-issues'
 import { RatioSettingsCard as RatioSettingsCardForReview } from '@/features/system-settings/models/ratio-settings-card'
 import { RatioSettingsCard } from '@/features/system-settings/models/ratio-settings-card'
 
@@ -338,7 +339,12 @@ describe('ModelRatioVisualEditor commitOpenEditor failure reporting', () => {
       isSaving: false,
       filterMode: 'all' as const,
     }
-    render(<ModelRatioVisualEditor ref={ref} {...props} />)
+    const client = createQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <ModelRatioVisualEditor ref={ref} {...props} />
+      </QueryClientProvider>
+    )
   }
 
   test('is a successful no-op when no editor is open', async () => {
@@ -442,12 +448,26 @@ describe('model price review before saving', () => {
 describe('model price attention guidance', () => {
   beforeEach(() => {
     vi.mocked(api.get).mockReset()
-    vi.mocked(api.get).mockResolvedValue({
-      data: { success: true, data: ['ghost-model'] },
-    } as never)
   })
 
+  // One mock serves both page GETs: the served-model list and the plugin
+  // pricing issues.
+  function mockGet(routes: {
+    enabled?: string[]
+    issues?: ModelPricingIssue[]
+  }) {
+    vi.mocked(api.get).mockImplementation((url) =>
+      Promise.resolve({
+        data:
+          url === '/api/option/model_pricing/issues'
+            ? { success: true, data: routes.issues ?? [] }
+            : { success: true, data: routes.enabled ?? [] },
+      } as never)
+    )
+  }
+
   test('counts served models without a usable price and links to the unset tab', async () => {
+    mockGet({ enabled: ['ghost-model'] })
     const client = createQueryClient()
     render(
       <QueryClientProvider client={client}>
@@ -473,6 +493,7 @@ describe('model price attention guidance', () => {
   })
 
   test('counts saved rows that set a fixed price together with ratios', async () => {
+    mockGet({ enabled: ['ghost-model'] })
     const client = createQueryClient()
     render(
       <QueryClientProvider client={client}>
@@ -493,5 +514,82 @@ describe('model price attention guidance', () => {
       await screen.findByText('Models needing price updates: 2')
     ).toBeTruthy()
     expect(screen.getByText('priced: Price needs attention')).toBeTruthy()
+  })
+
+  test('lists the task prices a plugin cannot charge', async () => {
+    mockGet({
+      issues: [
+        {
+          model_name: 'gpt-image-1',
+          plugin_key: 'dall-e',
+          plugin_name: 'DALL-E',
+          reason: 'stale',
+        },
+        {
+          model_name: 'gpt-image-1',
+          plugin_key: 'flux',
+          plugin_name: 'Flux',
+          reason: 'stale',
+        },
+        {
+          model_name: 'video-x',
+          plugin_key: 'kling',
+          plugin_name: 'Kling',
+          reason: 'unconfigured',
+        },
+      ],
+    })
+    const client = createQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <RatioSettingsCardForReview
+          modelDefaults={{ ...modelDefaults }}
+          groupDefaults={groupDefaults}
+          toolPricesDefault='{}'
+          visibleTabs={['models']}
+        />
+      </QueryClientProvider>
+    )
+
+    // Two models, however many plugins report each of them.
+    expect(
+      await screen.findByText('Models needing price updates: 2')
+    ).toBeTruthy()
+    expect(
+      screen.getByText('gpt-image-1: The plugin no longer offers this model')
+    ).toBeTruthy()
+    expect(screen.getByText('video-x: No price set')).toBeTruthy()
+  })
+
+  test('marks an issued model in the price table and offers the price status filter', async () => {
+    mockGet({
+      issues: [
+        {
+          model_name: 'a',
+          plugin_key: 'kling',
+          plugin_name: 'Kling',
+          reason: 'incompatible',
+        },
+      ],
+    })
+    const client = createQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <RatioSettingsCardForReview
+          modelDefaults={{ ...modelDefaults }}
+          groupDefaults={groupDefaults}
+          toolPricesDefault='{}'
+          visibleTabs={['models']}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(
+      await screen.findByText(
+        'Kling: The price uses usage the plugin no longer provides'
+      )
+    ).toBeTruthy()
+    expect(screen.getByText('Price needs attention')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Price status' })).toBeTruthy()
   })
 })

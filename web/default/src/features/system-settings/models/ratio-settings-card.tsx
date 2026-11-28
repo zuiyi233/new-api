@@ -47,6 +47,7 @@ import {
   type ModelRow,
 } from './model-pricing-snapshots'
 import { ModelRatioForm } from './model-ratio-form'
+import { PRICING_ISSUE_REASONS, useModelPricingIssues } from './pricing-issues'
 import { ToolPriceSettings } from './tool-price-settings'
 import { UpstreamRatioSync } from './upstream-ratio-sync'
 import {
@@ -395,31 +396,47 @@ export function RatioSettingsCard({
     queryKey: ['enabled-models'],
     queryFn: getEnabledModels,
   })
+  const pricingIssuesQuery = useModelPricingIssues()
 
   const savedModelSnapshots = useMemo(
     () => buildModelSnapshots(toSnapshotInput(savedModelValues)),
     [savedModelValues]
   )
 
-  // Models that need pricing work: served models without a usable price, and
-  // saved rows that carry both a fixed price and ratios.
+  // Models that need pricing work: task prices a plugin cannot charge, served
+  // models without a usable price, and saved rows carrying both a fixed price
+  // and ratios. One entry per model, however many reasons it collected.
   const priceAttention = useMemo(() => {
     const savedByName = new Map(
       savedModelSnapshots.map((row) => [row.name, row])
     )
-    const issues: Array<{ name: string; reason: string }> = []
+    const reasonsByName = new Map<string, Set<string>>()
+    const addReason = (name: string, reason: string) => {
+      const reasons = reasonsByName.get(name) ?? new Set<string>()
+      reasons.add(reason)
+      reasonsByName.set(name, reasons)
+    }
+    const pluginIssueModels = new Set<string>()
+    for (const issue of pricingIssuesQuery.data ?? []) {
+      pluginIssueModels.add(issue.model_name)
+      addReason(issue.model_name, PRICING_ISSUE_REASONS[issue.reason])
+    }
     for (const name of enabledModelsQuery.data?.data ?? []) {
-      if (isBasePricingUnset(savedByName.get(name))) {
-        issues.push({ name, reason: 'Unset price' })
+      // A plugin issue already says why this model has no usable price.
+      if (
+        !pluginIssueModels.has(name) &&
+        isBasePricingUnset(savedByName.get(name))
+      ) {
+        addReason(name, 'Unset price')
       }
     }
     for (const row of savedModelSnapshots) {
-      if (row.hasConflict) {
-        issues.push({ name: row.name, reason: 'Price needs attention' })
-      }
+      if (row.hasConflict) addReason(row.name, 'Price needs attention')
     }
-    return issues.sort((a, b) => a.name.localeCompare(b.name))
-  }, [enabledModelsQuery.data, savedModelSnapshots])
+    return [...reasonsByName]
+      .map(([name, reasons]) => ({ name, reasons: [...reasons] }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }, [enabledModelsQuery.data, pricingIssuesQuery.data, savedModelSnapshots])
 
   const commitModelRatios = useCallback(
     async (
@@ -588,7 +605,7 @@ export function RatioSettingsCard({
         <AlertDescription className='flex min-w-0 flex-col gap-3'>
           <p className='min-w-0'>
             {t(
-              'These models have no usable price, or set a fixed price together with ratios. Select a model to fix it.'
+              'These models have no usable price, set a fixed price together with ratios, or have a task price a plugin cannot charge. Select a model to fix it.'
             )}
           </p>
           <div className='flex min-w-0 flex-col gap-1'>
@@ -597,11 +614,11 @@ export function RatioSettingsCard({
               aria-label={title}
               className='flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]'
             >
-              {preview.map((issue) => (
-                <li key={issue.name}>
+              {preview.map((item) => (
+                <li key={item.name}>
                   {t('{{name}}: {{reason}}', {
-                    name: issue.name,
-                    reason: t(issue.reason),
+                    name: item.name,
+                    reason: item.reasons.map((reason) => t(reason)).join(' · '),
                   })}
                 </li>
               ))}

@@ -6764,7 +6764,11 @@
     "Review prices": "Kiểm tra giá",
     "Show all models": "Hiện tất cả mô hình",
     "And {{count}} more models": "Và {{count}} mô hình khác",
-    "These models have no usable price, or set a fixed price together with ratios. Select a model to fix it.": "Các mô hình này chưa có giá khả dụng hoặc vừa đặt giá cố định vừa đặt hệ số. Chọn một mô hình để sửa.",
-    "Price needs attention": "Giá cần xử lý"
+    "Price needs attention": "Giá cần xử lý",
+    "No price set": "Chưa đặt giá",
+    "The price uses usage the plugin no longer provides": "Giá dùng mức sử dụng mà plugin không còn cung cấp",
+    "The plugin no longer offers this model": "Plugin không còn cung cấp mô hình này",
+    "Price status": "Trạng thái giá",
+    "These models have no usable price, set a fixed price together with ratios, or have a task price a plugin cannot charge. Select a model to fix it.": "Các mô hình này chưa có giá khả dụng, vừa đặt giá cố định vừa đặt hệ số, hoặc có giá tác vụ mà plugin không thể tính phí. Chọn một mô hình để sửa."
   }
 }

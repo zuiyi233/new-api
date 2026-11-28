@@ -6764,7 +6764,11 @@
     "Review prices": "检查价格",
     "Show all models": "显示全部模型",
     "And {{count}} more models": "另外还有 {{count}} 个模型",
-    "These models have no usable price, or set a fixed price together with ratios. Select a model to fix it.": "这些模型还没有可用的价格，或同时设置了按次价格与倍率。选择模型即可修正。",
-    "Price needs attention": "价格待处理"
+    "Price needs attention": "价格待处理",
+    "No price set": "还没设置价格",
+    "The price uses usage the plugin no longer provides": "价格用到了插件不再提供的用量",
+    "The plugin no longer offers this model": "插件已不再提供这个模型",
+    "Price status": "价格状态",
+    "These models have no usable price, set a fixed price together with ratios, or have a task price a plugin cannot charge. Select a model to fix it.": "这些模型还没有可用的价格、同时设置了固定价格与倍率，或存在插件无法计费的任务价格。选择模型即可修正。"
   }
 }

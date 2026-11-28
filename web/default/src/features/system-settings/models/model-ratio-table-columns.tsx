@@ -29,6 +29,9 @@ import {
   getPriceSummary,
   type ModelRow,
 } from './model-pricing-snapshots'
+import { PRICING_ISSUE_REASONS, type ModelPricingIssue } from './pricing-issues'
+
+export const PRICE_ATTENTION_FILTER = 'needs-attention'
 
 const filterBySelectedValues = (
   rowValue: unknown,
@@ -42,13 +45,16 @@ type BuildModelRatioColumnsOptions = {
   onDelete: (name: string) => void
   onEdit: (model: ModelRow) => void
   deleteDisabled?: boolean
-  t: (key: string) => string
+  /** Task model prices the gateway reports a plugin cannot charge, by model. */
+  pricingIssues?: Map<string, ModelPricingIssue[]>
+  t: (key: string, options?: Record<string, unknown>) => string
 }
 
 export function buildModelRatioColumns({
   onDelete,
   onEdit,
   deleteDisabled,
+  pricingIssues,
   t,
 }: BuildModelRatioColumnsOptions): ColumnDef<ModelRow>[] {
   return [
@@ -80,27 +86,61 @@ export function buildModelRatioColumns({
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('Model name')} />
       ),
-      cell: ({ row }) => (
-        <div className='flex min-w-0 items-center gap-2 font-medium'>
-          <span className='min-w-0 truncate'>{row.getValue('name')}</span>
-          {row.original.billingMode === 'tiered_expr' && (
-            <StatusBadge
-              label={t('Tiered')}
-              variant='info'
-              copyable={false}
-              className='shrink-0'
-            />
-          )}
-          {row.original.hasConflict && (
-            <StatusBadge
-              label={t('Conflict')}
-              variant='danger'
-              copyable={false}
-              className='shrink-0'
-            />
-          )}
-        </div>
-      ),
+      cell: ({ row }) => {
+        const issues = pricingIssues?.get(row.original.name)
+        // A price that needs attention must not look configured.
+        const showTieredBadge =
+          !issues && row.original.billingMode === 'tiered_expr'
+        const issueText = issues
+          ?.map((issue) =>
+            t('{{name}}: {{reason}}', {
+              name: issue.plugin_name,
+              reason: t(PRICING_ISSUE_REASONS[issue.reason]),
+            })
+          )
+          .join(' · ')
+        return (
+          <div className='flex min-w-0 flex-col gap-0.5'>
+            <div className='flex min-w-0 items-center gap-2 font-medium'>
+              <span className='min-w-0 truncate'>{row.getValue('name')}</span>
+              {showTieredBadge && (
+                <StatusBadge
+                  label={t('Tiered')}
+                  variant='info'
+                  copyable={false}
+                  className='shrink-0'
+                />
+              )}
+              {row.original.hasConflict && (
+                <StatusBadge
+                  label={t('Conflict')}
+                  variant='danger'
+                  copyable={false}
+                  className='shrink-0'
+                />
+              )}
+              {issues && (
+                <StatusBadge
+                  label={t('Price needs attention')}
+                  variant='warning'
+                  copyable={false}
+                  className='shrink-0'
+                />
+              )}
+            </div>
+            {issueText && (
+              <span
+                className='text-muted-foreground truncate text-xs'
+                title={issueText}
+              >
+                {issueText}
+              </span>
+            )}
+          </div>
+        )
+      },
+      // The only option is PRICE_ATTENTION_FILTER.
+      filterFn: (row) => Boolean(pricingIssues?.has(row.original.name)),
       enableHiding: false,
     },
     {

@@ -6764,7 +6764,11 @@
     "Review prices": "価格を確認",
     "Show all models": "すべてのモデルを表示",
     "And {{count}} more models": "ほか {{count}} 個のモデル",
-    "These models have no usable price, or set a fixed price together with ratios. Select a model to fix it.": "これらのモデルには有効な価格がないか、固定価格と倍率が同時に設定されています。モデルを選択して修正してください。",
-    "Price needs attention": "価格の対応が必要"
+    "Price needs attention": "価格の対応が必要",
+    "No price set": "価格が未設定です",
+    "The price uses usage the plugin no longer provides": "価格が、プラグインで提供されなくなった使用量を使っています",
+    "The plugin no longer offers this model": "プラグインはこのモデルを提供しなくなりました",
+    "Price status": "価格の状態",
+    "These models have no usable price, set a fixed price together with ratios, or have a task price a plugin cannot charge. Select a model to fix it.": "これらのモデルには有効な価格がないか、固定価格と倍率が同時に設定されているか、プラグインが課金できないタスク価格があります。モデルを選択して修正してください。"
   }
 }

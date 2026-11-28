@@ -44,10 +44,10 @@ import {
   Wallet,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { type SidebarData } from '@/components/layout/types'
-import { useStatus } from '@/hooks/use-status'
 import { useAuthStore } from '@/stores/auth-store'
 import { ROLE } from '@/lib/roles'
+import { useStatus } from '@/hooks/use-status'
+import { type SidebarBadges, type SidebarData } from '@/components/layout/types'
 
 /**
  * Root navigation groups for the application sidebar.
@@ -55,7 +55,7 @@ import { ROLE } from '@/lib/roles'
  * These are shown when the URL does not match any nested sidebar view
  * registered in `layout/lib/sidebar-view-registry.ts`.
  */
-export function useSidebarData(): SidebarData {
+export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
   const { t } = useTranslation()
   const { status } = useStatus()
   const userRole = useAuthStore((s) => s.auth.user?.role)
@@ -229,6 +229,8 @@ export function useSidebarData(): SidebarData {
                   url: '/system-settings/site',
                   activeUrls: ['/system-settings'],
                   icon: Settings,
+                  // Model pricing lives in System Settings.
+                  badge: badges.modelPricing,
                 },
               ]
             : []),

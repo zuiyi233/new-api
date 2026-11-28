@@ -6764,7 +6764,11 @@
     "Review prices": "Vérifier les tarifs",
     "Show all models": "Afficher tous les modèles",
     "And {{count}} more models": "Et {{count}} autres modèles",
-    "These models have no usable price, or set a fixed price together with ratios. Select a model to fix it.": "Ces modèles n'ont pas de tarif utilisable, ou combinent un prix fixe et des ratios. Sélectionnez un modèle pour corriger.",
-    "Price needs attention": "Prix à vérifier"
+    "Price needs attention": "Prix à vérifier",
+    "No price set": "Aucun prix défini",
+    "The price uses usage the plugin no longer provides": "Le prix utilise un usage que le plugin ne fournit plus",
+    "The plugin no longer offers this model": "Le plugin ne propose plus ce modèle",
+    "Price status": "État du prix",
+    "These models have no usable price, set a fixed price together with ratios, or have a task price a plugin cannot charge. Select a model to fix it.": "Ces modèles n'ont pas de tarif utilisable, combinent un prix fixe et des ratios, ou portent un prix de tâche qu'un plugin ne peut pas facturer. Sélectionnez un modèle pour corriger."
   }
 }

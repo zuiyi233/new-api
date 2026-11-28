@@ -6764,7 +6764,11 @@
     "Review prices": "Review prices",
     "Show all models": "Show all models",
     "And {{count}} more models": "And {{count}} more models",
-    "These models have no usable price, or set a fixed price together with ratios. Select a model to fix it.": "These models have no usable price, or set a fixed price together with ratios. Select a model to fix it.",
-    "Price needs attention": "Price needs attention"
+    "Price needs attention": "Price needs attention",
+    "No price set": "No price set",
+    "The price uses usage the plugin no longer provides": "The price uses usage the plugin no longer provides",
+    "The plugin no longer offers this model": "The plugin no longer offers this model",
+    "Price status": "Price status",
+    "These models have no usable price, set a fixed price together with ratios, or have a task price a plugin cannot charge. Select a model to fix it.": "These models have no usable price, set a fixed price together with ratios, or have a task price a plugin cannot charge. Select a model to fix it."
   }
 }

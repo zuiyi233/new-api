@@ -6764,7 +6764,11 @@
     "Review prices": "Проверить цены",
     "Show all models": "Показать все модели",
     "And {{count}} more models": "И ещё моделей: {{count}}",
-    "These models have no usable price, or set a fixed price together with ratios. Select a model to fix it.": "У этих моделей нет пригодной цены либо заданы и фиксированная цена, и коэффициенты. Выберите модель, чтобы исправить.",
-    "Price needs attention": "Цена требует внимания"
+    "Price needs attention": "Цена требует внимания",
+    "No price set": "Цена не задана",
+    "The price uses usage the plugin no longer provides": "Цена использует данные об использовании, которые плагин больше не передаёт",
+    "The plugin no longer offers this model": "Плагин больше не предоставляет эту модель",
+    "Price status": "Статус цены",
+    "These models have no usable price, set a fixed price together with ratios, or have a task price a plugin cannot charge. Select a model to fix it.": "У этих моделей нет пригодной цены, заданы и фиксированная цена, и коэффициенты, либо цена задачи, которую плагин не может списать. Выберите модель, чтобы исправить."
   }
 }

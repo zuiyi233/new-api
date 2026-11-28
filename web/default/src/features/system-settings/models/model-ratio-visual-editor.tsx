@@ -62,7 +62,11 @@ import {
   isBasePricingUnset,
   type ModelRow,
 } from './model-pricing-snapshots'
-import { buildModelRatioColumns } from './model-ratio-table-columns'
+import {
+  buildModelRatioColumns,
+  PRICE_ATTENTION_FILTER,
+} from './model-ratio-table-columns'
+import { type ModelPricingIssue, useModelPricingIssues } from './pricing-issues'
 
 type ModelRatioVisualEditorProps = {
   savedModelPrice: string
@@ -151,6 +155,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
     pageIndex: 0,
     pageSize: 20,
   })
+  const pricingIssuesQuery = useModelPricingIssues()
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(
     () => {
       const saved = localStorage.getItem(STORAGE_KEY)
@@ -190,6 +195,17 @@ const ModelRatioVisualEditorComponent = forwardRef<
     localStorage.setItem(STORAGE_KEY, JSON.stringify(columnVisibility))
   }, [columnVisibility])
 
+  const pricingIssues = useMemo(() => {
+    const byModel = new Map<string, ModelPricingIssue[]>()
+    for (const issue of pricingIssuesQuery.data ?? []) {
+      byModel.set(issue.model_name, [
+        ...(byModel.get(issue.model_name) ?? []),
+        issue,
+      ])
+    }
+    return byModel
+  }, [pricingIssuesQuery.data])
+
   const models = useMemo(() => {
     const savedRows = buildModelSnapshots({
       modelPrice: savedModelPrice,
@@ -218,10 +234,16 @@ const ModelRatioVisualEditorComponent = forwardRef<
 
     const savedByName = new Map(savedRows.map((row) => [row.name, row]))
     const draftByName = new Map(draftRows.map((row) => [row.name, row]))
+    // A plugin model that was never priced has no saved row; list it so its
+    // pricing issue can be seen and fixed here.
     const modelNames =
       filterMode === 'unset'
         ? new Set(candidateModelNames ?? [])
-        : new Set([...savedByName.keys(), ...draftByName.keys()])
+        : new Set([
+            ...savedByName.keys(),
+            ...draftByName.keys(),
+            ...pricingIssues.keys(),
+          ])
 
     return [...modelNames]
       .map((name) =>
@@ -233,6 +255,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
   }, [
     candidateModelNames,
     filterMode,
+    pricingIssues,
     savedModelPrice,
     savedModelRatio,
     savedCacheRatio,
@@ -254,6 +277,11 @@ const ModelRatioVisualEditorComponent = forwardRef<
     billingMode,
     billingExpr,
   ])
+
+  const attentionCount = useMemo(
+    () => models.filter((model) => pricingIssues.has(model.name)).length,
+    [models, pricingIssues]
+  )
 
   const modeCounts = useMemo(
     () =>
@@ -421,9 +449,10 @@ const ModelRatioVisualEditorComponent = forwardRef<
         onDelete: handleDelete,
         onEdit: handleEdit,
         deleteDisabled: filterMode === 'unset',
+        pricingIssues,
         t,
       }),
-    [handleEdit, handleDelete, filterMode, t]
+    [handleEdit, handleDelete, filterMode, t, pricingIssues]
   )
 
   const ensurePageInRange = useCallback((pageCount: number) => {
@@ -653,6 +682,8 @@ const ModelRatioVisualEditorComponent = forwardRef<
   let emptyStateText = t('No models configured. Use Add model to get started.')
   if (table.getState().globalFilter) {
     emptyStateText = t('No models match your search')
+  } else if (table.getState().columnFilters.length > 0) {
+    emptyStateText = t('No models match the selected filters')
   } else if (filterMode === 'unset') {
     emptyStateText = candidateModelsLoading
       ? t('Loading...')
@@ -686,6 +717,17 @@ const ModelRatioVisualEditorComponent = forwardRef<
                     label: 'Expression',
                     value: 'tiered_expr',
                     count: modeCounts.tiered_expr,
+                  },
+                ],
+              },
+              {
+                columnId: 'name',
+                title: t('Price status'),
+                options: [
+                  {
+                    label: 'Price needs attention',
+                    value: PRICE_ATTENTION_FILTER,
+                    count: attentionCount,
                   },
                 ],
               },
