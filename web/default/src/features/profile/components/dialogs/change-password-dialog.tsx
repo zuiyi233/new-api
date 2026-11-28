@@ -24,6 +24,10 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Dialog } from '@/components/dialog'
 import { PasswordInput } from '@/components/password-input'
+import {
+  PasswordConfirmationStatus,
+  PasswordStrength,
+} from '@/components/password-strength'
 import { updateUserProfile } from '../../api'
 
 // ============================================================================
@@ -163,9 +167,11 @@ export function ChangePasswordDialog({
             minLength={8}
             autoComplete='new-password'
           />
-          <p className='text-muted-foreground text-xs'>
-            {t('Must be at least 8 characters')}
-          </p>
+          <PasswordStrength
+            id='change-password-strength'
+            value={formData.newPassword}
+            quietWhenEmpty
+          />
         </div>
 
         <div className='space-y-2'>
@@ -177,6 +183,10 @@ export function ChangePasswordDialog({
             disabled={loading}
             required
             autoComplete='new-password'
+          />
+          <PasswordConfirmationStatus
+            password={formData.newPassword}
+            confirmation={formData.confirmPassword}
           />
         </div>
       </form>

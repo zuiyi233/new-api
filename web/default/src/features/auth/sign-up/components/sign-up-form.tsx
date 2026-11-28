@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useEffect, useMemo, useState } from 'react'
 import type { z } from 'zod'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Link } from '@tanstack/react-router'
 import { Loader2 } from 'lucide-react'
@@ -46,6 +46,10 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { PasswordInput } from '@/components/password-input'
+import {
+  PasswordConfirmationStatus,
+  PasswordStrength,
+} from '@/components/password-strength'
 import { Turnstile } from '@/components/turnstile'
 import { register, wechatLoginByCode } from '@/features/auth/api'
 import { LegalConsent } from '@/features/auth/components/legal-consent'
@@ -99,6 +103,11 @@ export function SignUpForm(props: AuthFormProps) {
     },
   })
 
+  const passwordValue = useWatch({ control: form.control, name: 'password' })
+  const confirmationValue = useWatch({
+    control: form.control,
+    name: 'confirmPassword',
+  })
   const emailValue = form.watch('email')
   const emailVerificationRequired = !!status?.email_verification
   const hasUserAgreement = Boolean(status?.user_agreement_enabled)
@@ -308,13 +317,18 @@ export function SignUpForm(props: AuthFormProps) {
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>{t('Password')}</FormLabel>
-                  <FormControl>
+                  <FormControl describedBy='sign-up-password-strength'>
                     <PasswordInput
                       placeholder={t('Enter password (8-128 characters)')}
                       maxLength={128}
+                      autoComplete='new-password'
                       {...field}
                     />
                   </FormControl>
+                  <PasswordStrength
+                    id='sign-up-password-strength'
+                    value={passwordValue}
+                  />
                   <FormMessage />
                 </FormItem>
               )}
@@ -324,15 +338,22 @@ export function SignUpForm(props: AuthFormProps) {
             <FormField
               control={form.control}
               name='confirmPassword'
-              render={({ field }) => (
+              render={({ field, fieldState }) => (
                 <FormItem>
                   <FormLabel>{t('Confirm password')}</FormLabel>
-                  <FormControl>
+                  <FormControl describedBy='sign-up-password-confirmation-status'>
                     <PasswordInput
                       placeholder={t('Confirm password')}
+                      autoComplete='new-password'
                       {...field}
                     />
                   </FormControl>
+                  <PasswordConfirmationStatus
+                    id='sign-up-password-confirmation-status'
+                    password={passwordValue}
+                    confirmation={confirmationValue}
+                    hasFieldError={!!fieldState.error}
+                  />
                   <FormMessage />
                 </FormItem>
               )}

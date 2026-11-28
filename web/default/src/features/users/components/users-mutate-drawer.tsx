@@ -23,6 +23,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Pencil } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { useAuthStore } from '@/stores/auth-store'
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
@@ -33,7 +34,6 @@ import {
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import { formatQuota, parseQuotaFromDollars } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
-import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -72,8 +72,19 @@ import {
   sideDrawerFormClassName,
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
-import { createUser, updateUser, getUser, getGroups, getPermissionCatalog } from '../api'
+import { PasswordInput } from '@/components/password-input'
+import { PasswordStrength } from '@/components/password-strength'
+import { SecureVerificationDialog } from '@/features/auth/secure-verification'
+import {
+  createUser,
+  updateUser,
+  getUser,
+  getGroups,
+  getPermissionCatalog,
+} from '../api'
 import { BINDING_FIELDS, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
+import { USER_ROLE } from '../constants'
+import { useSecureUserWrite } from '../hooks/use-secure-user-write'
 import {
   userFormSchema,
   type UserFormValues,
@@ -82,9 +93,6 @@ import {
   transformUserToFormDefaults,
 } from '../lib'
 import { type User } from '../types'
-import { SecureVerificationDialog } from '@/features/auth/secure-verification'
-import { useSecureUserWrite } from '../hooks/use-secure-user-write'
-import { USER_ROLE } from '../constants'
 import { UserQuotaDialog } from './user-quota-dialog'
 import { useUsers } from './users-provider'
 
@@ -177,15 +185,14 @@ export function UsersMutateDrawer({
       // 先无 proof 尝试，403 时由 useSecureUserWrite 拉起验证并按 scope 重放。
       const requiresProof =
         (isUpdate &&
-          Boolean(payload.password || payload.admin_permissions !== undefined)) ||
+          Boolean(
+            payload.password || payload.admin_permissions !== undefined
+          )) ||
         (!isUpdate && (payload.role ?? 0) >= USER_ROLE.ADMIN)
 
       const runWrite = async (proof: string) => {
         const result = isUpdate
-          ? await updateUser(
-              payload as typeof payload & { id: number },
-              proof
-            )
+          ? await updateUser(payload as typeof payload & { id: number }, proof)
           : await createUser(payload, proof)
 
         if (result.success) {
@@ -358,10 +365,17 @@ export function UsersMutateDrawer({
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>{t('Password')}</FormLabel>
-                      <FormControl>
-                        <Input
+                      <FormControl
+                        describedBy={
+                          !isUpdate || field.value
+                            ? 'user-password-strength'
+                            : undefined
+                        }
+                      >
+                        <PasswordInput
                           {...field}
-                          type='password'
+                          value={field.value ?? ''}
+                          autoComplete='new-password'
                           placeholder={
                             isUpdate
                               ? t('Leave empty to keep unchanged')
@@ -369,6 +383,11 @@ export function UsersMutateDrawer({
                           }
                         />
                       </FormControl>
+                      <PasswordStrength
+                        id='user-password-strength'
+                        value={field.value ?? ''}
+                        quietWhenEmpty={isUpdate}
+                      />
                       <FormMessage />
                     </FormItem>
                   )}
@@ -558,7 +577,9 @@ export function UsersMutateDrawer({
                           ADMIN_PERMISSION_RESOURCES.CHANNEL,
                           ADMIN_PERMISSION_ACTIONS.SENSITIVE_WRITE
                         )
-                          ? t('Your account can edit sensitive channel settings.')
+                          ? t(
+                              'Your account can edit sensitive channel settings.'
+                            )
                           : t(
                               'Your account cannot edit sensitive channel settings.'
                             )}
