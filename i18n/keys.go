@@ -2,6 +2,14 @@ package i18n
 
 const MsgTaskPluginUnknownMetaField = "task_plugin.unknown_meta_field"
 
+// Marketplace rules for an uploaded plugin. LOCAL-ADAPT: upstream 7b857f5a1
+// answers these in English from the handler; this fork translates them.
+const (
+	MsgTaskPluginMarketplaceSourceUnknown = "task_plugin.marketplace_source_unknown"
+	MsgTaskPluginCommunityKeyTaken        = "task_plugin.community_key_taken"
+	MsgTaskPluginCommunityKeyPrefix       = "task_plugin.community_key_prefix"
+)
+
 // Message keys for i18n translations
 // Use these constants instead of hardcoded strings
 

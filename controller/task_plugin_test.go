@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -21,6 +23,7 @@ import (
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -1541,6 +1544,7 @@ func TestGetTaskPluginMarketplaceSourcesDefaultWhenUnset(t *testing.T) {
 	require.Equal(t, []setting.TaskPluginMarketplaceSource{
 		{Name: "Official", IndexURL: "https://www.newapi.ai/api/v1/plugins/index.json"},
 		{Name: "GitHub", IndexURL: "https://raw.githubusercontent.com/QuantumNous/new-api-plugins/main/index.json"},
+		{Name: "Community", IndexURL: "https://www.newapi.ai/api/v1/community/index.json"},
 	}, response.Data)
 	var count int64
 	require.NoError(t, model.DB.Model(&model.Option{}).Where("key = ?", setting.TaskPluginMarketplaceSourcesKey).Count(&count).Error)
@@ -1716,4 +1720,379 @@ func TestUploadTaskPluginStoresSidecarIconAndServesIt(t *testing.T) {
 	context.Request = httptest.NewRequest(http.MethodGet, "/api/plugin/task/no-such-plugin/icon", nil)
 	GetTaskPluginIcon(context)
 	assert.Equal(t, http.StatusNotFound, missing.Code)
+}
+
+// The bind options carry what the channel form needs from a provider plugin:
+// its channel config schema, key hint, key check, balance hooks, relay paths
+// and whether it serves the Responses WebSocket.
+func TestGetTaskPluginOptionsReportChannelCapabilities(t *testing.T) {
+	setupTaskPluginControllerTest(t)
+	const head = `export const meta = {apiVersion: 1, key: %q, name: "Caps", version: "1.0.0", author: {name: "Test"}, relay: %s%s};`
+	register := func(key, relay, extra, exports string) {
+		_, err := jsplugin.DefaultRegistry.Register(fmt.Sprintf(head, key, relay, extra)+exports, jsplugin.Options{})
+		require.NoError(t, err)
+		t.Cleanup(func() { jsplugin.DefaultRegistry.Unregister(key) })
+	}
+	register("caps-full", `[
+  {incoming_path: "/v1/responses", upstream_path: "/responses"},
+  {incoming_path: "/v1/chat/completions", upstream_path: "/chat-pro", models: ["pro"]},
+  {incoming_path: "/v1/chat/completions", upstream_path: "/chat"},
+]`, `, channelConfig: {type: "object", properties: {region: {type: "string", title: {en: "Region"}, default: "us"}}}, keyHint: {en: "AccessKey|SecretKey"}`, `
+export function checkKey() {}
+export function buildBalanceRequest() { return {path: "/balance"}; }
+export function parseBalance() { return {unlimited: true}; }
+`)
+	register("caps-bare", `[{incoming_path: "/v1/chat/completions", upstream_path: "/chat"}]`, "", "")
+
+	recorder := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodGet, "/api/task_plugin_options", nil)
+	GetTaskPluginOptions(context)
+
+	var response struct {
+		Success bool `json:"success"`
+		Data    []struct {
+			Key                string                 `json:"key"`
+			ChannelConfig      json.RawMessage        `json:"channelConfig"`
+			KeyHint            jsplugin.LocalizedText `json:"keyHint"`
+			CheckKey           bool                   `json:"checkKey"`
+			Balance            bool                   `json:"balance"`
+			RelayPaths         []string               `json:"relayPaths"`
+			ResponsesWebsocket bool                   `json:"responsesWebsocket"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success)
+	found := 0
+	for _, option := range response.Data {
+		switch option.Key {
+		case "caps-full":
+			found++
+			assert.JSONEq(t, `{"type":"object","properties":{"region":{"type":"string","title":{"en":"Region"},"default":"us"}}}`, string(option.ChannelConfig))
+			assert.Equal(t, jsplugin.LocalizedText{"en": "AccessKey|SecretKey"}, option.KeyHint)
+			assert.True(t, option.CheckKey)
+			assert.True(t, option.Balance)
+			assert.Equal(t, []string{"/v1/responses", "/v1/chat/completions"}, option.RelayPaths, "each incoming path once")
+			assert.True(t, option.ResponsesWebsocket)
+		case "caps-bare":
+			found++
+			assert.Equal(t, "null", string(option.ChannelConfig))
+			assert.Nil(t, option.KeyHint)
+			assert.False(t, option.CheckKey)
+			assert.False(t, option.Balance)
+			assert.Equal(t, []string{"/v1/chat/completions"}, option.RelayPaths)
+			assert.False(t, option.ResponsesWebsocket)
+		}
+	}
+	assert.Equal(t, 2, found)
+}
+
+// The master switch covers task and provider plugin channels only: with it
+// off, a plugin's request processing part is still offered and its instances
+// are still checked when saved.
+func TestMasterSwitchKeepsRequestProcessingPlugins(t *testing.T) {
+	setupTaskPluginControllerTest(t)
+	originalOptions := common.OptionMap
+	common.OptionMap = map[string]string{}
+	t.Cleanup(func() { common.OptionMap = originalOptions })
+	plugin, err := jsplugin.DefaultRegistry.Register(`export const meta = {apiVersion: 1, key: "rp-master-off", name: "Both", version: "1.0.0", author: {name: "Test"}, models: ["m"], fetchMode: "per_task",
+  configSchema: {type: "object", properties: {limit: {type: "integer", title: "Limit", default: 3, minimum: 1}}}};
+export function buildSubmitRequest() { return {}; }
+export function parseSubmitResponse() { return {}; }
+export function buildQueryRequest() { return {}; }
+export function parseTaskResult() { return {}; }
+export function ingress() { return {action: "continue"}; }
+export function validateConfig(config) { if (config.limit === 13) throw new Error("13 is unlucky"); }`, jsplugin.Options{})
+	require.NoError(t, err)
+	cleanupTaskPluginControllerRuntime(t, plugin.Meta.Key)
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{request_plugin_setting.InstancesOption: "[]"}))
+	})
+	originalEnabled := constant.TaskPluginEnabled
+	jsplugin.DefaultRegistry.SetEnabled(false)
+	t.Cleanup(func() {
+		constant.TaskPluginEnabled = originalEnabled
+		jsplugin.DefaultRegistry.SetEnabled(originalEnabled)
+	})
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/task_plugin_options", nil)
+	GetTaskPluginOptions(c)
+	var options struct {
+		Data []struct {
+			Key       string `json:"key"`
+			Task      bool   `json:"task"`
+			Provider  bool   `json:"provider"`
+			Transform bool   `json:"transform"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &options))
+	var listed []string
+	for _, option := range options.Data {
+		listed = append(listed, option.Key)
+		if option.Key == "rp-master-off" {
+			assert.True(t, option.Transform)
+			assert.False(t, option.Task)
+			assert.False(t, option.Provider)
+		}
+	}
+	assert.Contains(t, listed, "rp-master-off")
+	assert.NotContains(t, listed, "kling")
+
+	save := func(body string) (int, string) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPut, "/api/request_plugin/instances", strings.NewReader(body))
+		c.Set("role", common.RoleRootUser)
+		UpdateRequestPluginInstances(c)
+		return recorder.Code, recorder.Body.String()
+	}
+	code, body := save(`{"instances":[{"name":"A","plugin":"rp-master-off","enabled":true,"global":true,"config":{"limit":13}}]}`)
+	assert.Equal(t, http.StatusBadRequest, code)
+	assert.Contains(t, body, "13 is unlucky")
+	code, body = save(`{"instances":[{"name":"A","plugin":"rp-master-off","enabled":true,"global":true}]}`)
+	require.Equal(t, http.StatusOK, code, body)
+	instances := request_plugin_setting.GetInstances()
+	require.Len(t, instances, 1)
+	assert.JSONEq(t, `{"limit":3}`, string(instances[0].Config))
+}
+
+// The plugin list, the plugin detail and the bind options report the same
+// parts, stage hooks and credential hooks for a version the runtime serves. A
+// version it does not serve reports the parts its manifest and exports declare
+// and no credential hooks.
+func TestTaskPluginPagesReportPartsAndCredentialHooks(t *testing.T) {
+	setupTaskPluginControllerTest(t)
+	const head = `export const meta = {apiVersion: 1, key: %q, name: "Parts", version: %q, author: {name: "Test"}, %s};`
+	const task = `models: ["m"], fetchMode: "per_task"`
+	const relay = `relay: [{incoming_path: "/v1/chat/completions", upstream_path: "/chat"}]`
+	const taskPart = `
+export function buildSubmitRequest() { return {}; }
+export function parseSubmitResponse() { return {}; }
+export function buildQueryRequest() { return {}; }
+export function parseTaskResult() { return {}; }
+`
+	const configSchema = `name: {en: "Limit", "zh-cn": "限额"}, optional: true, configSchema: {type: "object", properties: {limit: {type: "integer", title: "Limit", default: 3}}},
+  samples: [{name: "Try", format: "openai", body: {model: "m", messages: []}, reply: "Hi"}]`
+	const stages = "export function egress() {}\nexport function ingress() {}"
+	for _, upload := range []struct {
+		key, version, manifest, exports string
+		enabled                         bool
+	}{
+		{"parts-task", "1.0.0", task, taskPart + "export function login() {}\nexport function refresh() {}", true},
+		{"parts-relay", "1.0.0", relay, "export function login() {}", true},
+		{"parts-both", "1.0.0", task + ", " + relay, taskPart, true},
+		{"parts-both", "2.0.0", task + ", " + relay, taskPart + "export function login() {}", true},
+		{"parts-off", "1.0.0", relay, "export function login() {}", false},
+		{"parts-task-off", "1.0.0", task, taskPart + "export function login() {}\nexport function refresh() {}", false},
+		{"parts-transform", "1.0.0", configSchema, stages, true},
+		{"parts-transform-off", "1.0.0", configSchema, stages, false},
+	} {
+		cleanupTaskPluginControllerRuntime(t, upload.key)
+		source := fmt.Sprintf(head, upload.key, upload.version, upload.manifest) + upload.exports
+		recorder := postTaskPluginUpload(t, map[string]any{"source": source, "enabled": upload.enabled})
+		require.Contains(t, recorder.Body.String(), `"success":true`, upload.key+"@"+upload.version)
+	}
+	type flags struct {
+		Task           bool     `json:"task"`
+		Provider       bool     `json:"provider"`
+		Transform      bool     `json:"transform"`
+		TransformHooks []string `json:"transform_hooks"`
+		Login          bool     `json:"login"`
+		Refresh        bool     `json:"refresh"`
+	}
+	noStages := []string{}
+	transformFlags := flags{Transform: true, TransformHooks: []string{"ingress", "egress"}}
+	get := func(handler gin.HandlerFunc, key, target string, into any) {
+		recorder := httptest.NewRecorder()
+		context, _ := gin.CreateTestContext(recorder)
+		context.Params = gin.Params{{Key: "key", Value: key}}
+		context.Request = httptest.NewRequest(http.MethodGet, target, nil)
+		handler(context)
+		require.Contains(t, recorder.Body.String(), `"success":true`, target)
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), into))
+	}
+	var list struct {
+		Data []struct {
+			Meta struct {
+				Key      string          `json:"key"`
+				NameI18n json.RawMessage `json:"name_i18n"`
+			} `json:"meta"`
+			flags
+		} `json:"data"`
+	}
+	var options struct {
+		Data []struct {
+			Key          string          `json:"key"`
+			Name         string          `json:"name"`
+			NameI18n     json.RawMessage `json:"name_i18n"`
+			ConfigSchema json.RawMessage `json:"configSchema"`
+			Optional     *bool           `json:"optional"`
+			Samples      json.RawMessage `json:"samples"`
+			flags
+		} `json:"data"`
+	}
+	get(ListTaskPlugins, "", "/api/plugin/task", &list)
+	get(GetTaskPluginOptions, "", "/api/task_plugin_options", &options)
+	listed, offered := map[string]flags{}, map[string]flags{}
+	offeredSchemas := map[string]json.RawMessage{}
+	offeredOptional := map[string]*bool{}
+	listedNames, offeredNames := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	for _, item := range list.Data {
+		listed[item.Meta.Key] = item.flags
+		listedNames[item.Meta.Key] = item.Meta.NameI18n
+	}
+	for _, option := range options.Data {
+		offered[option.Key] = option.flags
+		offeredSchemas[option.Key] = option.ConfigSchema
+		offeredOptional[option.Key] = option.Optional
+		offeredNames[option.Key] = option.NameI18n
+		if option.Key == "parts-transform" {
+			assert.Equal(t, "Limit", option.Name)
+			// Samples as written, names as locale objects.
+			assert.JSONEq(t, `[{"name":{"en":"Try"},"format":"openai","body":{"model":"m","messages":[]},"reply":"Hi"}]`, string(option.Samples))
+		} else if strings.HasPrefix(option.Key, "parts-") {
+			assert.JSONEq(t, `[]`, string(option.Samples), option.Key)
+		}
+	}
+	for key, want := range map[string]flags{
+		"parts-task":      {Task: true, TransformHooks: noStages, Login: true, Refresh: true},
+		"parts-relay":     {Provider: true, TransformHooks: noStages, Login: true},
+		"parts-both":      {Task: true, Provider: true, TransformHooks: noStages},
+		"parts-transform": transformFlags,
+	} {
+		var detail struct {
+			Data flags `json:"data"`
+		}
+		get(GetTaskPlugin, key, "/api/plugin/task/"+key, &detail)
+		assert.Equal(t, want, detail.Data, key)
+		assert.Equal(t, want, listed[key], key)
+		assert.Equal(t, want, offered[key], key)
+	}
+	// The instance editor reads the normalized config schema from the detail
+	// meta and from the bind options.
+	const normalizedSchema = `{"type":"object","properties":{"limit":{"type":"integer","title":{"en":"Limit"},"default":3}}}`
+	var transformDetail struct {
+		Data struct {
+			Meta struct {
+				NameI18n     json.RawMessage `json:"name_i18n"`
+				ConfigSchema json.RawMessage `json:"configSchema"`
+			} `json:"meta"`
+		} `json:"data"`
+	}
+	get(GetTaskPlugin, "parts-transform", "/api/plugin/task/parts-transform", &transformDetail)
+	assert.JSONEq(t, normalizedSchema, string(transformDetail.Data.Meta.ConfigSchema))
+	assert.JSONEq(t, normalizedSchema, string(offeredSchemas["parts-transform"]))
+	assert.Equal(t, "null", string(offeredSchemas["parts-task"]))
+	// The request plugin settings read meta.optional from the bind options;
+	// a plugin that does not declare it is offered with false.
+	for key, want := range map[string]bool{"parts-transform": true, "parts-task": false} {
+		require.NotNil(t, offeredOptional[key], key)
+		assert.Equal(t, want, *offeredOptional[key], key)
+	}
+	// A name given in several locales is sent as name_i18n, next to the en
+	// name; a plain name sends none.
+	const nameI18n = `{"en":"Limit","zh-CN":"限额"}`
+	assert.JSONEq(t, nameI18n, string(transformDetail.Data.Meta.NameI18n))
+	assert.JSONEq(t, nameI18n, string(listedNames["parts-transform"]))
+	assert.JSONEq(t, nameI18n, string(offeredNames["parts-transform"]))
+	assert.Nil(t, listedNames["parts-task"])
+	assert.Nil(t, offeredNames["parts-task"])
+
+	// A provider plugin, a task plugin and a request processing plugin are
+	// switched off, and version 2.0.0 of a fourth is stored but not active.
+	for key, want := range map[string]flags{
+		"parts-off":           {Provider: true, TransformHooks: noStages},
+		"parts-task-off":      {Task: true, TransformHooks: noStages},
+		"parts-transform-off": transformFlags,
+	} {
+		var detail struct {
+			Data flags `json:"data"`
+		}
+		get(GetTaskPlugin, key, "/api/plugin/task/"+key, &detail)
+		assert.Equal(t, want, detail.Data, key)
+		assert.Equal(t, want, listed[key], key)
+		assert.NotContains(t, offered, key)
+	}
+	var inactive struct {
+		Data flags `json:"data"`
+	}
+	get(GetTaskPlugin, "parts-both", "/api/plugin/task/parts-both?version=2.0.0", &inactive)
+	assert.Equal(t, flags{Task: true, Provider: true, TransformHooks: noStages}, inactive.Data)
+}
+
+func TestUploadTaskPluginAppliesMarketplaceKeyRulesAndCountsCommunityInstalls(t *testing.T) {
+	// LOCAL-ADAPT: upstream 7b857f5a1 answers these rules in English; this
+	// fork translates them, so the messages below are the English locale.
+	require.NoError(t, i18n.Init())
+	setupTaskPluginFactoryDisableTest(t)
+	// The install count runs beside the request; :memory: needs one connection.
+	sqlDB, err := model.DB.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	received := make(chan map[string]string, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := map[string]string{}
+		_ = common.DecodeJson(r.Body, &body)
+		body["path"] = r.URL.Path
+		received <- body
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	// newapi.ai cannot be reached, so the count goes to the second site.
+	unreachable, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	unreachableURL := "http://" + unreachable.Addr().String() + "/api/v1/community/installs"
+	require.NoError(t, unreachable.Close())
+	previousInstallsURLs := communityPluginInstallsURLs
+	communityPluginInstallsURLs = []string{unreachableURL, server.URL + "/api/v1/community/installs"}
+	t.Cleanup(func() { communityPluginInstallsURLs = previousInstallsURLs })
+
+	const officialURL = "https://www.newapi.ai/api/v1/plugins/index.json"
+	const thirdPartyURL = "https://plugins.example.com/index.json"
+	common.OptionMapRWMutex.Lock()
+	common.OptionMap[setting.TaskPluginMarketplaceSourcesKey] = fmt.Sprintf(`[{"name":"Official","index_url":%q},{"name":"Community","index_url":%q},{"name":"Mirror","index_url":%q}]`,
+		officialURL, setting.CommunityTaskPluginMarketplaceIndexURL, thirdPartyURL)
+	common.OptionMapRWMutex.Unlock()
+
+	upload := func(key, indexURL string) string {
+		body, err := common.Marshal(map[string]any{"source": taskPluginControllerTestSource(key, "1.0.0"), "marketplaceIndexUrl": indexURL})
+		require.NoError(t, err)
+		recorder := httptest.NewRecorder()
+		context, _ := gin.CreateTestContext(recorder)
+		context.Request = httptest.NewRequest(http.MethodPost, "/api/plugin/task", bytes.NewReader(body))
+		context.Request.Header.Set("Content-Type", "application/json")
+		UploadTaskPlugin(context)
+		return recorder.Body.String()
+	}
+	for _, key := range []string{"official-only", "bob_bar", "alice_foo"} {
+		cleanupTaskPluginControllerRuntime(t, key)
+	}
+
+	rejected := []struct{ key, indexURL, message string }{
+		{"alice_foo", "https://unlisted.example.com/index.json", "not in the source list"},
+		{"kling", setting.CommunityTaskPluginMarketplaceIndexURL, "cannot use the key of the built-in plugin kling"},
+		{"foo", setting.CommunityTaskPluginMarketplaceIndexURL, "an underscore, like alice_foo"},
+		{"bar", thirdPartyURL, "an underscore, like alice_foo"},
+	}
+	for _, tc := range rejected {
+		body := upload(tc.key, tc.indexURL)
+		assert.Contains(t, body, `"success":false`, tc.key)
+		assert.Contains(t, body, tc.message, tc.key)
+		_, err := model.GetTaskPluginVersion(tc.key, "1.0.0")
+		assert.ErrorIs(t, err, gorm.ErrRecordNotFound, tc.key)
+	}
+
+	assert.Contains(t, upload("official-only", officialURL), `"success":true`)
+	assert.Contains(t, upload("bob_bar", thirdPartyURL), `"success":true`)
+	assert.Contains(t, upload("alice_foo", setting.CommunityTaskPluginMarketplaceIndexURL), `"success":true`)
+
+	communityInstallReports.Wait()
+	require.Len(t, received, 1, "only the built-in community source counts installs")
+	count := <-received
+	gateway, err := model.GetTaskPluginGatewayID()
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"key": "alice_foo", "version": "1.0.0", "gateway": gateway, "path": "/api/v1/community/installs"}, count)
+	assert.Regexp(t, `^[0-9a-f]{64}$`, gateway)
 }

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -320,4 +321,34 @@ func DeleteTaskPluginVersion(key, version string) (TaskPluginDeleteResult, error
 		BumpSyncTopic(SyncTopicPlugins)
 	}
 	return result, err
+}
+
+// TaskPluginGatewayIDKey names the option row holding the random gateway id
+// sent with community plugin install counts.
+const TaskPluginGatewayIDKey = "TaskPluginGatewayID"
+
+// GetTaskPluginGatewayID returns the gateway id, creating it on first use. The
+// first node to insert the row wins, so every node reads the same value.
+func GetTaskPluginGatewayID() (string, error) {
+	var option Option
+	err := DB.Where(&Option{Key: TaskPluginGatewayIDKey}).First(&option).Error
+	if err == nil {
+		return option.Value, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", err
+	}
+	random := make([]byte, 32)
+	if _, err = rand.Read(random); err != nil {
+		return "", err
+	}
+	candidate := Option{Key: TaskPluginGatewayIDKey, Value: hex.EncodeToString(random)}
+	if err = DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&candidate).Error; err != nil {
+		return "", err
+	}
+	option = Option{}
+	if err = DB.Where(&Option{Key: TaskPluginGatewayIDKey}).First(&option).Error; err != nil {
+		return "", err
+	}
+	return option.Value, nil
 }

@@ -3,6 +3,10 @@
 # Task plugin messages
 task_plugin.unknown_meta_field: 'Plugin metadata contains an unknown field "{{.Field}}". If this plugin was downloaded from the official marketplace, it may require a newer version of new-api. Try updating new-api and installing the plugin again.'
 
+task_plugin.marketplace_source_unknown: "The plugin's marketplace source is not in the source list"
+task_plugin.community_key_taken: 'A community plugin cannot use the key of the built-in plugin {{.Key}}'
+task_plugin.community_key_prefix: "A community plugin's key must start with its author's GitHub name and an underscore, like alice_foo"
+
 # Common messages
 common.invalid_params: "Invalid parameters"
 common.database_error: "Database error, please contact the administrator"
