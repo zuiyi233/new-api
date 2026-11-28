@@ -6764,5 +6764,15 @@
     "Saved price": "已保存价格",
     "Undo changes": "撤销修改",
     "Unsaved price changes": "未保存的价格修改"
+,
+    "{{name}}: {{reason}}": "{{name}}：{{reason}}",
+    "Models needing price updates: {{modelCount}}": "有 {{modelCount}} 个模型的价格需要处理",
+    "Pricing changes needed": "需要修改的内容",
+    "Review prices": "检查价格",
+    "Select this plugin below and reconfigure its price using the current billing fields, then save.": "在下方选择对应插件，按当前计费字段重新配置价格后保存。",
+    "Select this plugin below, remove its saved price, then save.": "在下方选择对应插件，移除已保存的价格，再保存更改。",
+    "Select this plugin below, set a price for this model, then save.": "在下方选择对应插件，为该模型设置价格后保存。",
+    "Show all models": "显示全部模型",
+    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "这些模型尚未设置插件价格，或已有价格已失效。选择模型可查看原因和处理方法。"
   }
 }
