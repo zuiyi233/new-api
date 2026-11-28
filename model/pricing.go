@@ -121,13 +121,24 @@ func GetModelSupportEndpointTypes(model string) []constant.EndpointType {
 }
 
 func getPricingEndpointTypesForAbility(ability AbilityWithChannel, advancedCustomConfigs map[int]*dto.AdvancedCustomConfig) []constant.EndpointType {
-	if ability.ChannelType != constant.ChannelTypeAdvancedCustom {
+	if !pricingUsesRelayRoutes(ability.ChannelType) {
 		return common.GetEndpointTypesByChannelType(ability.ChannelType, ability.Model)
 	}
 	if config := advancedCustomConfigs[ability.ChannelId]; config != nil {
-		return config.SupportedEndpointTypesForModel(ability.Model)
+		endpoints := config.SupportedEndpointTypesForModel(ability.Model)
+		// A task plugin channel also serves the task models of its plugin,
+		// which its relay routes may leave out.
+		if len(endpoints) > 0 || ability.ChannelType == constant.ChannelTypeAdvancedCustom {
+			return endpoints
+		}
 	}
 	return common.GetEndpointTypesByChannelType(ability.ChannelType, ability.Model)
+}
+
+// pricingUsesRelayRoutes reports a channel type whose endpoints come from its
+// relay routes: Advanced Custom settings, or a task plugin's meta.relay.
+func pricingUsesRelayRoutes(channelType int) bool {
+	return channelType == constant.ChannelTypeAdvancedCustom || channelType == constant.ChannelTypeTaskPlugin
 }
 
 // loadPricingAdvancedCustomConfigs runs inside updatePricing while
@@ -142,7 +153,7 @@ func loadPricingAdvancedCustomConfigs(enableAbilities []AbilityWithChannel) map[
 	channelIDs := make([]int, 0)
 	seen := make(map[int]struct{})
 	for _, ability := range enableAbilities {
-		if ability.ChannelType != constant.ChannelTypeAdvancedCustom {
+		if !pricingUsesRelayRoutes(ability.ChannelType) {
 			continue
 		}
 		if _, exists := seen[ability.ChannelId]; exists {
@@ -162,6 +173,10 @@ func loadPricingAdvancedCustomConfigs(enableAbilities []AbilityWithChannel) map[
 		for _, channelID := range channelIDs {
 			if config := channel2advancedCustomConfig[channelID]; config != nil {
 				configs[channelID] = config
+			} else if channel := channelsIDM[channelID]; channel != nil {
+				if config := channelRelayConfig(channel); config != nil {
+					configs[channelID] = config
+				}
 			}
 		}
 		return configs
@@ -171,6 +186,10 @@ func loadPricingAdvancedCustomConfigs(enableAbilities []AbilityWithChannel) map[
 		channel, err := CacheGetChannel(channelID)
 		if err != nil {
 			common.SysLog(fmt.Sprintf("load advanced custom channel settings error: channel_id=%d, error=%v", channelID, err))
+			continue
+		}
+		if config := channelRelayConfig(channel); config != nil {
+			configs[channelID] = config
 			continue
 		}
 		if channel.Type != constant.ChannelTypeAdvancedCustom {

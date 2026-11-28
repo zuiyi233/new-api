@@ -39,11 +39,6 @@ func init() {
 		if i == constant.APITypeAIProxyLibrary {
 			continue
 		}
-		// LOCAL-ADAPT: the provider plugin adaptor is not ported yet; defer
-		// this API type until it lands.
-		if i == constant.APITypeProviderPlugin {
-			continue
-		}
 		adaptor := relay.GetAdaptor(i)
 		channelName := adaptor.GetChannelName()
 		modelNames := adaptor.GetModelList()
