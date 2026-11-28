@@ -115,6 +115,36 @@ func main() {
 	// endpoint inference can read cached route settings on first request.
 	model.GetPricing()
 
+	// The first plugin sync finishes before the server accepts requests, so no
+	// request runs without the uploaded plugins.
+	controller.SyncTaskPluginsOnce()
+
+	// Every node reloads a topic within seconds of a write to it on any node.
+	// The periodic reloads below stay for writes that do not bump a topic.
+	service.RegisterSyncTopic(model.SyncTopicOptions, func(context.Context) error { return model.LoadOptionsFromDatabase() })
+	if common.MemoryCacheEnabled || common.IsMasterNode {
+		service.RegisterSyncTopic(model.SyncTopicChannels, func(context.Context) error {
+			if common.MemoryCacheEnabled {
+				model.InitChannelCache()
+			}
+			// LOCAL-ADAPT: upstream also runs service.ScanScheduledPlugins(ctx)
+			// here; that function belongs to the provider plugin slice.
+			return nil
+		})
+	}
+	service.RegisterSyncTopic(model.SyncTopicAuthz, func(context.Context) error { return authz.ReloadPolicy() })
+	service.RegisterSyncTopic(model.SyncTopicPlugins, controller.SyncTaskPluginsOnceContext)
+	service.RegisterSyncTopic(model.SyncTopicOAuthProviders, func(context.Context) error { return oauth.LoadCustomProviders() })
+	service.RegisterSyncTopic(model.SyncTopicModels, func(context.Context) error {
+		model.RefreshPricing()
+		return nil
+	})
+	if !common.RedisEnabled {
+		// With Redis every node shares the plan cache.
+		service.RegisterSyncTopic(model.SyncTopicSubscriptionPlans, func(context.Context) error { return model.PurgeSubscriptionPlanCache() })
+	}
+	service.StartNodeSync()
+
 	// 热更新配置
 	go model.SyncOptions(common.SyncFrequency)
 	go controller.SyncTaskPlugins()
@@ -322,9 +352,15 @@ func InitResources() error {
 		common.FatalLog("failed to initialize database: " + err.Error())
 		return err
 	}
+	// Before the loads below: a write made while they run is reloaded later.
+	service.ReadStartupSyncRevisions()
 	if err = authz.Init(model.DB); err != nil {
 		common.FatalLog("failed to initialize authorization: " + err.Error())
 		return err
+	}
+	if common.IsMasterNode {
+		// The master rewrote the built-in role policies.
+		model.BumpSyncTopic(model.SyncTopicAuthz)
 	}
 	if common.PasswordLoginEncryptionEnabled {
 		if err = model.InitPasswordEncryption(); err != nil {
@@ -384,6 +420,8 @@ func InitResources() error {
 	if err != nil {
 		common.SysError("failed to load custom OAuth providers: " + err.Error())
 		// Don't return error, custom OAuth is not critical
+		// The node sync loads them again on its first tick.
+		service.SyncTopicLoadFailed(model.SyncTopicOAuthProviders, err)
 	}
 
 	service.StartAuthArtifactCleanup()

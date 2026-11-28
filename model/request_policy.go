@@ -248,6 +248,7 @@ func UpdateRequestPolicyOptions(values map[string]string) error {
 	}); err != nil {
 		return err
 	}
+	BumpSyncTopic(SyncTopicOptions)
 	for key, value := range values {
 		if err := updateOptionMap(key, value); err != nil {
 			return err

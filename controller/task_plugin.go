@@ -21,6 +21,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
+	"github.com/QuantumNous/new-api/relay/requestplugin"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -114,7 +116,7 @@ func UploadTaskPlugin(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if err = syncTaskPluginsOnceContext(c.Request.Context()); err != nil {
+	if err = SyncTaskPluginsOnceContext(c.Request.Context()); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -518,7 +520,7 @@ func DeleteTaskPluginVersion(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if err = syncTaskPluginsOnceContext(c.Request.Context()); err != nil {
+	if err = SyncTaskPluginsOnceContext(c.Request.Context()); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -570,7 +572,7 @@ func ActivateTaskPlugin(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if err = syncTaskPluginsOnceContext(c.Request.Context()); err != nil {
+	if err = SyncTaskPluginsOnceContext(c.Request.Context()); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -681,7 +683,7 @@ func SetTaskPluginStatus(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if err := syncTaskPluginsOnceContext(c.Request.Context()); err != nil {
+	if err := SyncTaskPluginsOnceContext(c.Request.Context()); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -845,10 +847,13 @@ var taskPluginSyncState = struct {
 }{hashes: map[string]string{}, errors: map[string]string{}}
 
 func syncTaskPluginsOnce() error {
-	return syncTaskPluginsOnceContext(context.Background())
+	return SyncTaskPluginsOnceContext(context.Background())
 }
 
-func syncTaskPluginsOnceContext(ctx context.Context) error {
+// SyncTaskPluginsOnceContext loads the enabled plugin rows into the registry
+// and records the ones this node runs differently from the database as the
+// plugins sync topic's errors. A database error keeps the current plugins.
+func SyncTaskPluginsOnceContext(ctx context.Context) error {
 	started := time.Now()
 	taskPluginSyncState.Lock()
 	defer taskPluginSyncState.Unlock()
@@ -967,6 +972,23 @@ func syncTaskPluginsOnceContext(ctx context.Context) error {
 	}
 	pluginErrors := jsplugin.DefaultRegistry.RoutingErrors()
 	maps.Copy(pluginErrors, taskPluginSyncState.errors)
+	// Request plugins fail closed on an enabled plugin this node could not
+	// load. The node registry also lists the plugins that still serve an
+	// earlier version because the new one failed; the plugin page shows which.
+	unloaded := map[string]string{}
+	nodeErrors := map[string]string{}
+	for _, plugin := range databasePlugins {
+		message := pluginErrors[plugin.Key]
+		loaded, _ := jsplugin.DefaultRegistry.GetIgnoringMasterSwitch(plugin.Key)
+		if loaded == nil {
+			unloaded[plugin.Key] = message
+		}
+		if loaded == nil || message != "" {
+			nodeErrors[plugin.Key] = message
+		}
+	}
+	requestplugin.SetUnloadedPlugins(unloaded)
+	service.SetSyncTopicErrors(model.SyncTopicPlugins, nodeErrors)
 	pluginErrorCount := len(pluginErrors)
 	status := "success"
 	if pluginErrorCount > 0 {
@@ -999,8 +1021,9 @@ func SyncTaskPluginsOnce() {
 	}
 }
 
+// SyncTaskPlugins reloads the plugins every 30 seconds after the startup sync,
+// for changes that did not bump the plugins sync topic.
 func SyncTaskPlugins() {
-	SyncTaskPluginsOnce()
 	for range time.NewTicker(30 * time.Second).C {
 		SyncTaskPluginsOnce()
 	}

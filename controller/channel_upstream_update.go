@@ -553,7 +553,9 @@ func checkAndPersistChannelUpstreamModelUpdates(
 		return false, autoAdded, err
 	}
 	if modelsChanged {
-		if err = channel.UpdateAbilities(nil); err != nil {
+		err = channel.UpdateAbilities(nil)
+		model.BumpSyncTopic(model.SyncTopicChannels)
+		if err != nil {
 			return true, autoAdded, err
 		}
 	}
@@ -999,7 +1001,9 @@ func applyChannelUpstreamModelUpdates(
 	}
 
 	if modelsChanged {
-		if err := channel.UpdateAbilities(nil); err != nil {
+		err := channel.UpdateAbilities(nil)
+		model.BumpSyncTopic(model.SyncTopicChannels)
+		if err != nil {
 			return addModels, removeModels, remainingModels, remainingRemoveModels, true, err
 		}
 	}

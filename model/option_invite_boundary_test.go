@@ -32,7 +32,7 @@ func setupInviteQuotaOptionMapTest(t *testing.T) {
 	})
 }
 
-// updateOptionMap 是加载路径的核心：loadOptionsFromDatabase（DB 启动加载）
+// updateOptionMap 是加载路径的核心：LoadOptionsFromDatabase（DB 启动加载）
 // 与 UpdateOption / UpdateOptionsBulk（运行时更新）都会逐条调用它，因此
 // 直接调用 updateOptionMap 等价于测试加载路径的 fail-closed 语义。
 

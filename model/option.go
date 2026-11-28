@@ -223,19 +223,23 @@ func InitOptionMap() {
 	common.OptionMap["theme.frontend"] = "default"
 
 	common.OptionMapRWMutex.Unlock()
-	loadOptionsFromDatabase()
+	if err := LoadOptionsFromDatabase(); err != nil {
+		common.SysError("failed to load options from database: " + err.Error())
+	}
 }
 
-func loadOptionsFromDatabase() {
+// LoadOptionsFromDatabase applies every stored option. A failed read keeps
+// the options in memory as they are.
+func LoadOptionsFromDatabase() error {
 	requestPolicyOptionMutex.Lock()
 	defer requestPolicyOptionMutex.Unlock()
+	passkeyOptionMutex.Lock()
+	defer passkeyOptionMutex.Unlock()
 	defer func() {
 		if err := refreshRequestPolicySnapshot(); err != nil {
 			common.SysError("invalid request policy: " + err.Error())
 		}
 	}()
-	passkeyOptionMutex.Lock()
-	defer passkeyOptionMutex.Unlock()
 	// LOCAL-ADAPT: upstream 2035a82ae — 按 key 排序查询：无主键旧库存在重复 key
 	// 行时，last-wins 的收敛顺序确定可复现（避免随机覆盖）。用 clause.OrderBy
 	// 而非字面量 "key"，规避不同方言对保留字列引号的处理差异。
@@ -243,7 +247,7 @@ func loadOptionsFromDatabase() {
 	if err := DB.Order(clause.OrderBy{
 		Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "key"}}},
 	}).Find(&options).Error; err != nil {
-		common.SysError("failed to load options from database: " + err.Error())
+		return err
 	}
 	// LOCAL-ADAPT: upstream 4fc9d1f1f — 长寿无 PK 实例可能存在重复 key 行；
 	// 发现重复即记日志（last-wins 语义与迁移去重一致），提示运营跑主键重建。
@@ -275,13 +279,16 @@ func loadOptionsFromDatabase() {
 		}
 	}
 	applyPasskeyDomainOptions(passkeyOptions)
+	return nil
 }
 
 func SyncOptions(frequency int) {
 	for {
 		time.Sleep(time.Duration(frequency) * time.Second)
 		common.SysLog("syncing options from database")
-		loadOptionsFromDatabase()
+		if err := LoadOptionsFromDatabase(); err != nil {
+			common.SysError("failed to load options from database: " + err.Error())
+		}
 	}
 }
 
@@ -395,6 +402,7 @@ func UpdateOption(key string, value string) error {
 		// 绝不把调用方传入的值写进运行时，返回错误。
 		return err
 	}
+	BumpSyncTopic(SyncTopicOptions)
 	// Update OptionMap
 	return updateOptionMap(key, value)
 }
@@ -480,6 +488,7 @@ func UpdateOptionsBulk(values map[string]string) error {
 	if err != nil {
 		return err
 	}
+	BumpSyncTopic(SyncTopicOptions)
 	for k, v := range normalized {
 		if err := updateOptionMap(k, v); err != nil {
 			return err
@@ -505,7 +514,7 @@ func updateOptionMap(key string, value string) (err error) {
 	// QuotaForInvitee / QuotaForInviterMaxCount）在写入 OptionMap 之前先解析
 	// 校验（fail-closed）：非法值（负数、非数字、int32 溢出、超过 common.MaxQuota
 	// 等）一律不写 OptionMap、不触碰运行时变量，保留上一次合法值并返回错误。
-	// 启动加载路径（loadOptionsFromDatabase）与运行时更新（UpdateOption /
+	// 启动加载路径（LoadOptionsFromDatabase）与运行时更新（UpdateOption /
 	// UpdateOptionsBulk）共用同一 fail-closed 语义。此前实现先写
 	// common.OptionMap[key] = value 再在 switch 内回写上一安全值，非法值会短暂
 	// 进入全局运行时状态，本实现入口处拦截，消除了该窗口。

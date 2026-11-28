@@ -212,7 +212,7 @@ func TestUpdateOptionMapRestoresPreviousValueOnSwitchError(t *testing.T) {
 
 // TestUpdateOptionValidValuePersistsAndReloadRecoversFromDB 验证合法值完整
 // 闭环：UpdateOption 成功后库与运行时一致；随后人为篡改运行时模拟状态漂移，
-// loadOptionsFromDatabase（启动/定时重载路径）必须以库为准恢复运行时
+// LoadOptionsFromDatabase（启动/定时重载路径）必须以库为准恢复运行时
 // ——库是 durable truth。
 func TestUpdateOptionValidValuePersistsAndReloadRecoversFromDB(t *testing.T) {
 	db := setupOptionDurableTest(t)
@@ -225,7 +225,7 @@ func TestUpdateOptionValidValuePersistsAndReloadRecoversFromDB(t *testing.T) {
 	// 模拟运行时漂移（掉了配置或并发脏读），重载必须以库为准收敛。
 	common.QuotaForInvitee = 1
 	common.OptionMap["QuotaForInvitee"] = "1"
-	loadOptionsFromDatabase()
+	LoadOptionsFromDatabase()
 
 	assert.Equal(t, 66, common.QuotaForInvitee, "重载后运行时必须以 durable truth（DB）为准")
 	assert.Equal(t, "66", common.OptionMap["QuotaForInvitee"], "重载后 OptionMap 以库为准")
@@ -322,7 +322,7 @@ func TestUpdateOptionConcurrentSameKeyNoDuplicateRows(t *testing.T) {
 
 // TestLoadOptionsFromDatabaseDeterministicLastWins 确定性回归：重建无主键旧表
 // （legacy 形状，允许重复 key 行）后直接 SQL 注入含重复 key 的 fixture，
-// 断言 loadOptionsFromDatabase 按 key 排序、重复行 last-wins 收敛到确定值，
+// 断言 LoadOptionsFromDatabase 按 key 排序、重复行 last-wins 收敛到确定值，
 // 且重复重载幂等（不因迭代顺序抖动而翻转）。
 func TestLoadOptionsFromDatabaseDeterministicLastWins(t *testing.T) {
 	db := setupOptionDurableTest(t)
@@ -334,12 +334,12 @@ func TestLoadOptionsFromDatabaseDeterministicLastWins(t *testing.T) {
 	require.NoError(t, db.Exec("INSERT INTO options (key, value) VALUES (?, ?)", "About", "a1").Error)
 	require.NoError(t, db.Exec("INSERT INTO options (key, value) VALUES (?, ?)", "Notice", "v2").Error)
 
-	loadOptionsFromDatabase()
+	LoadOptionsFromDatabase()
 	assert.Equal(t, "a1", common.OptionMap["About"], "单值 key 正常加载")
 	assert.Equal(t, "v2", common.OptionMap["Notice"], "重复 key 按确定性顺序 last-wins 收敛到最后读取值")
 
 	// 幂等收敛：重复加载不得因迭代顺序抖动而翻转 last-wins 结果。
-	loadOptionsFromDatabase()
+	LoadOptionsFromDatabase()
 	assert.Equal(t, "a1", common.OptionMap["About"])
 	assert.Equal(t, "v2", common.OptionMap["Notice"])
 }

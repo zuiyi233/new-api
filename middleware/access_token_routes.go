@@ -214,6 +214,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/system-task/:task_id/retry":         accessTokenScopeRule("ops:write"),
 	"POST /api/system-task/:task_id/cancel":        accessTokenScopeRule("ops:write"),
 	"GET /api/system-info/instances":               accessTokenScopeRule("ops:read"),
+	"GET /api/system-info/sync":                    accessTokenScopeRule("ops:read"),
 	"DELETE /api/system-info/stale-instances":      accessTokenScopeRule("ops:write"),
 	"DELETE /api/system-info/instances/:node_name": accessTokenScopeRule("ops:write"),
 
