@@ -83,6 +83,7 @@ var channelOperationalFields = map[string]struct{}{
 // channel edit endpoint must ignore even if a client sends them.
 var channelReadOnlyFields = map[string]struct{}{
 	"created_time":         {},
+	"balance_detail":       {},
 	"test_time":            {},
 	"response_time":        {},
 	"balance":              {},
@@ -108,6 +109,9 @@ func clearChannelReadOnlyFields(channel *PatchChannel, requestData map[string]an
 	}
 	if _, ok := requestData["used_quota"]; ok {
 		channel.UsedQuota = 0
+	}
+	if _, ok := requestData["balance_detail"]; ok {
+		channel.BalanceDetail = nil
 	}
 }
 

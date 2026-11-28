@@ -1369,9 +1369,7 @@ func UpdateChannel(c *gin.Context) {
 				}
 			} else {
 				// 换行分隔格式
-				existingKeys = strings.Split(strings.Trim(stored, "
-"), "
-")
+				existingKeys = strings.Split(strings.Trim(stored, "\n"), "\n")
 			}
 
 			// 处理 Vertex AI 的特殊情况
@@ -1389,8 +1387,7 @@ func UpdateChannel(c *gin.Context) {
 				}
 			} else {
 				// 普通渠道的处理
-				inputKeys := strings.SplitSeq(channel.Key, "
-")
+				inputKeys := strings.SplitSeq(channel.Key, "\n")
 				for key := range inputKeys {
 					key = strings.TrimSpace(key)
 					if key != "" {
@@ -1421,8 +1418,7 @@ func UpdateChannel(c *gin.Context) {
 			}
 
 			allKeys := append(existingKeys, dedupedNewKeys...)
-			return strings.Join(allKeys, "
-"), nil
+			return strings.Join(allKeys, "\n"), nil
 		}
 	}
 	requestedKey, err := nextKey(originChannel.Key)
