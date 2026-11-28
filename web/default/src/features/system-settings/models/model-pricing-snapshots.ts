@@ -300,3 +300,32 @@ export const getSnapshotSignature = (snapshot?: ModelPricingSnapshot) => {
     requestRuleExpr: snapshot.requestRuleExpr || '',
   })
 }
+
+/** A saved/draft pair for one model, with its change state. */
+export const buildModelRow = (
+  name: string,
+  saved?: ModelPricingSnapshot,
+  draft?: ModelPricingSnapshot
+): ModelRow => ({
+  ...(saved ?? draft ?? { name, billingMode: 'per-token', hasConflict: false }),
+  saved,
+  draft,
+  isDraftChanged: getSnapshotSignature(saved) !== getSnapshotSignature(draft),
+  isDraftDeleted: Boolean(saved && !draft),
+  isDraftNew: Boolean(!saved && draft),
+})
+
+/** Models whose draft price differs from the saved one. */
+export const buildPriceChangeRows = (
+  saved: ModelPricingSnapshot[],
+  draft: ModelPricingSnapshot[]
+): ModelRow[] => {
+  const savedByName = new Map(saved.map((row) => [row.name, row]))
+  const draftByName = new Map(draft.map((row) => [row.name, row]))
+  return [...new Set([...savedByName.keys(), ...draftByName.keys()])]
+    .map((name) =>
+      buildModelRow(name, savedByName.get(name), draftByName.get(name))
+    )
+    .filter((row) => row.isDraftChanged)
+    .sort((a, b) => a.name.localeCompare(b.name))
+}

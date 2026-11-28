@@ -6757,7 +6757,6 @@
     "Pending deletion": "待删除",
     "Price after saving": "保存后价格",
     "Saved price": "已保存价格",
-    "Undo changes": "撤销修改",
     "Unsaved price changes": "未保存的价格修改",
     "{{name}}: {{reason}}": "{{name}}：{{reason}}",
     "Models needing price updates: {{modelCount}}": "有 {{modelCount}} 个模型的价格需要处理",

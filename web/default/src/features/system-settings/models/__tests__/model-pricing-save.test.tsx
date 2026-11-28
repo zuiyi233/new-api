@@ -21,9 +21,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 //    不再静默返回 null/false。
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from 'vitest'
 import { createRef } from 'react'
+
+import { api } from '@/lib/api'
+import { RatioSettingsCard as RatioSettingsCardForReview } from '@/features/system-settings/models/ratio-settings-card'
 
 import {
   ModelPricingEditorPanel,
@@ -34,6 +54,16 @@ import {
   type ModelRatioVisualEditorHandle,
 } from '@/features/system-settings/models/model-ratio-visual-editor'
 import { RatioSettingsCard } from '@/features/system-settings/models/ratio-settings-card'
+
+vi.mock('@/lib/api', () => ({
+  api: {
+    get: vi.fn(),
+    post: vi.fn(),
+    put: vi.fn(),
+    patch: vi.fn(),
+    delete: vi.fn(),
+  },
+}))
 
 const originalGetAnimations = Object.getOwnPropertyDescriptor(
   HTMLElement.prototype,
@@ -336,5 +366,74 @@ describe('ModelRatioVisualEditor commitOpenEditor failure reporting', () => {
     })
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.reason.length).toBeGreaterThan(0)
+  })
+})
+
+describe('model price review before saving', () => {
+  beforeEach(() => {
+    vi.mocked(api.put).mockReset()
+    vi.mocked(api.put).mockResolvedValue({
+      data: { success: true, message: '' },
+    } as never)
+  })
+
+  function renderCard() {
+    const client = createQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <RatioSettingsCardForReview
+          modelDefaults={{ ...modelDefaults }}
+          groupDefaults={groupDefaults}
+          toolPricesDefault='{}'
+          visibleTabs={['models']}
+        />
+      </QueryClientProvider>
+    )
+  }
+
+  async function typeRatio(value: string) {
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to JSON' }))
+    const textarea = screen
+      .getAllByRole('textbox')
+      .find((element) =>
+        (element as HTMLTextAreaElement).value.includes('"a"')
+      )
+    if (!textarea) throw new Error('ModelRatio textarea not found')
+    fireEvent.change(textarea, { target: { value } })
+  }
+
+  test('shows the per-model diff and writes nothing when cancelled', async () => {
+    renderCard()
+    await typeRatio('{"a": 2}')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save model prices' }))
+
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText('Confirm price changes')).toBeTruthy()
+    expect(within(dialog).getByText(/unsaved price changes/)).toBeTruthy()
+    expect(within(dialog).getByText('a')).toBeTruthy()
+    expect(within(dialog).getByText(/Saved price/)).toBeTruthy()
+    expect(within(dialog).getByText(/Price after saving/)).toBeTruthy()
+    expect(api.put).not.toHaveBeenCalled()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
+  test('writes the changed price only after confirmation', async () => {
+    renderCard()
+    await typeRatio('{"a": 2}')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save model prices' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Confirm and save' })
+    )
+
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+    expect(api.put).toHaveBeenCalledWith('/api/option/', {
+      key: 'ModelRatio',
+      value: '{"a":2}',
+    })
   })
 })

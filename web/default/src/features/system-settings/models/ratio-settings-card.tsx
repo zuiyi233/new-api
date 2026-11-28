@@ -23,6 +23,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { resetModelRatios } from '../api'
@@ -30,6 +31,14 @@ import { SettingsPageTitleStatusPortal } from '../components/settings-page-conte
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { GroupRatioForm } from './group-ratio-form'
+import {
+  buildModelSnapshots,
+  buildPriceChangeRows,
+  getModeLabel,
+  getPriceSummary,
+  type ModelPricingSnapshotInput,
+  type ModelRow,
+} from './model-pricing-snapshots'
 import { ModelRatioForm } from './model-ratio-form'
 import { ToolPriceSettings } from './tool-price-settings'
 import { UpstreamRatioSync } from './upstream-ratio-sync'
@@ -167,6 +176,51 @@ function normalizeModelDefaults(modelDefaults: ModelFormValues) {
   }
 }
 
+type ModelNormalizedValues = ReturnType<typeof normalizeModelDefaults>
+
+function toSnapshotInput(
+  values: ModelNormalizedValues
+): ModelPricingSnapshotInput {
+  return {
+    modelPrice: values.ModelPrice,
+    modelRatio: values.ModelRatio,
+    cacheRatio: values.CacheRatio,
+    createCacheRatio: values.CreateCacheRatio,
+    completionRatio: values.CompletionRatio,
+    imageRatio: values.ImageRatio,
+    audioRatio: values.AudioRatio,
+    audioCompletionRatio: values.AudioCompletionRatio,
+    billingMode: values.BillingMode,
+    billingExpr: values.BillingExpr,
+  }
+}
+
+/** Form values to the normalized (sorted JSON) shape that is submitted. */
+function normalizeModelValues(values: ModelFormValues): ModelNormalizedValues {
+  return {
+    ModelPrice: normalizeJsonString(values.ModelPrice),
+    ModelRatio: normalizeJsonString(values.ModelRatio),
+    CacheRatio: normalizeJsonString(values.CacheRatio),
+    CreateCacheRatio: normalizeJsonString(values.CreateCacheRatio),
+    CompletionRatio: normalizeJsonString(values.CompletionRatio),
+    ImageRatio: normalizeJsonString(values.ImageRatio),
+    AudioRatio: normalizeJsonString(values.AudioRatio),
+    AudioCompletionRatio: normalizeJsonString(values.AudioCompletionRatio),
+    ExposeRatioEnabled: values.ExposeRatioEnabled,
+    BillingMode: normalizeJsonString(values.BillingMode),
+    BillingExpr: normalizeJsonString(values.BillingExpr),
+  }
+}
+
+function changedModelKeys(
+  draft: ModelNormalizedValues,
+  saved: ModelNormalizedValues
+): Array<keyof ModelNormalizedValues> {
+  return (Object.keys(draft) as Array<keyof ModelNormalizedValues>).filter(
+    (key) => draft[key] !== saved[key]
+  )
+}
+
 export function RatioSettingsCard({
   modelDefaults,
   groupDefaults,
@@ -178,6 +232,11 @@ export function RatioSettingsCard({
   const updateOption = useUpdateOption()
   const queryClient = useQueryClient()
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [pendingPriceSave, setPendingPriceSave] = useState<{
+    normalized: ModelNormalizedValues
+    updates: Array<keyof ModelNormalizedValues>
+    rows: ModelRow[]
+  } | null>(null)
 
   const resetMutation = useMutation({
     mutationFn: resetModelRatios,
@@ -319,41 +378,14 @@ export function RatioSettingsCard({
     })
   }, [initialGroupNormalizedDefaults, groupDefaults, groupForm])
 
-  const saveModelRatios = useCallback(
-    async (values: ModelFormValues) => {
-      const normalized = {
-        ModelPrice: normalizeJsonString(values.ModelPrice),
-        ModelRatio: normalizeJsonString(values.ModelRatio),
-        CacheRatio: normalizeJsonString(values.CacheRatio),
-        CreateCacheRatio: normalizeJsonString(values.CreateCacheRatio),
-        CompletionRatio: normalizeJsonString(values.CompletionRatio),
-        ImageRatio: normalizeJsonString(values.ImageRatio),
-        AudioRatio: normalizeJsonString(values.AudioRatio),
-        AudioCompletionRatio: normalizeJsonString(values.AudioCompletionRatio),
-        ExposeRatioEnabled: values.ExposeRatioEnabled,
-        BillingMode: normalizeJsonString(values.BillingMode),
-        BillingExpr: normalizeJsonString(values.BillingExpr),
-      }
-
+  const commitModelRatios = useCallback(
+    async (
+      normalized: ModelNormalizedValues,
+      updates: Array<keyof ModelNormalizedValues>
+    ): Promise<boolean> => {
       const apiKeyMap: Record<string, string> = {
         BillingMode: 'billing_setting.billing_mode',
         BillingExpr: 'billing_setting.billing_expr',
-      }
-
-      // Diff against the last-known saved baseline. `values` is the outer form
-      // after the visual draft was written back, so a genuine first-click
-      // change always produces a diff here; the baseline is only refreshed on
-      // real content change or after a successful save (see reset effect), so
-      // the diff can no longer be emptied by a rolled-back form.
-      const updates = (
-        Object.keys(normalized) as Array<keyof ModelFormValues>
-      ).filter(
-        (key) => normalized[key] !== modelNormalizedDefaults.current[key]
-      )
-
-      if (updates.length === 0) {
-        toast.info(t('No model price changes to save'))
-        return
       }
 
       // Per-key PUTs (no bulk option endpoint exists server-side). A failure
@@ -369,15 +401,56 @@ export function RatioSettingsCard({
             value: normalized[key],
           })
         } catch {
-          return
+          return false
         }
       }
 
       modelNormalizedDefaults.current = normalized
       setSavedModelValues(normalized)
+      return true
     },
-    [t, updateOption]
+    [updateOption]
   )
+
+  // Nothing is written until the reviewer confirms the per-model diff.
+  const saveModelRatios = useCallback(
+    async (values: ModelFormValues) => {
+      const normalized = normalizeModelValues(values)
+      // Diff against the last-known saved baseline. `values` is the outer form
+      // after the visual draft was written back, so a genuine first-click
+      // change always produces a diff here; the baseline is only refreshed on
+      // real content change or after a successful save (see reset effect), so
+      // the diff can no longer be emptied by a rolled-back form.
+      const updates = changedModelKeys(
+        normalized,
+        modelNormalizedDefaults.current
+      )
+
+      if (updates.length === 0) {
+        toast.info(t('No model price changes to save'))
+        return
+      }
+
+      setPendingPriceSave({
+        normalized,
+        updates,
+        rows: buildPriceChangeRows(
+          buildModelSnapshots(toSnapshotInput(modelNormalizedDefaults.current)),
+          buildModelSnapshots(toSnapshotInput(normalized))
+        ),
+      })
+    },
+    [t]
+  )
+
+  const handleConfirmPriceSave = useCallback(async () => {
+    if (!pendingPriceSave) return
+    const ok = await commitModelRatios(
+      pendingPriceSave.normalized,
+      pendingPriceSave.updates
+    )
+    if (ok) setPendingPriceSave(null)
+  }, [commitModelRatios, pendingPriceSave])
 
   const saveGroupRatios = useCallback(
     async (values: GroupFormValues) => {
@@ -525,6 +598,69 @@ export function RatioSettingsCard({
           </SettingsSection>
         </Tabs>
       )}
+
+      <ConfirmDialog
+        open={pendingPriceSave !== null}
+        onOpenChange={(open) => {
+          if (!open && !updateOption.isPending) setPendingPriceSave(null)
+        }}
+        title={t('Confirm price changes')}
+        desc={t(
+          'New prices apply to requests as soon as you save. {{count}} models change.',
+          { count: pendingPriceSave?.rows.length ?? 0 }
+        )}
+        confirmText={t('Confirm and save')}
+        isLoading={updateOption.isPending}
+        handleConfirm={() => {
+          void handleConfirmPriceSave()
+        }}
+        className='sm:max-w-lg'
+      >
+        <div className='flex min-h-0 flex-col gap-2'>
+          <div className='text-sm font-medium'>
+            {t('{{count}} unsaved price changes', {
+              count: pendingPriceSave?.rows.length ?? 0,
+            })}
+          </div>
+          <ul
+            aria-label={t('Unsaved price changes')}
+            className='flex max-h-72 min-h-0 flex-col gap-2 overflow-y-auto pe-1'
+          >
+            {(pendingPriceSave?.rows ?? []).map((row) => (
+              <li key={row.name} className='rounded-lg border p-3'>
+                <div className='flex items-center justify-between gap-2'>
+                  <span
+                    className='min-w-0 truncate text-sm font-medium'
+                    title={row.name}
+                  >
+                    {row.name}
+                  </span>
+                  <Badge variant='outline'>
+                    {row.isDraftDeleted ? t('Pending deletion') : t('Modified')}
+                  </Badge>
+                </div>
+                <div className='text-muted-foreground mt-1 flex flex-col gap-0.5 text-xs'>
+                  <span>
+                    {t(getModeLabel((row.draft ?? row.saved)?.billingMode))}
+                  </span>
+                  <span>
+                    {t('Saved price')}:{' '}
+                    {row.saved
+                      ? getPriceSummary(row.saved, t)
+                      : t('Unset price')}
+                  </span>
+                  <span>
+                    {t('Price after saving')}:{' '}
+                    {row.draft
+                      ? getPriceSummary(row.draft, t)
+                      : t('Pending deletion')}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={confirmOpen}

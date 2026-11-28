@@ -6757,7 +6757,6 @@
     "Pending deletion": "Suppression en attente",
     "Price after saving": "Prix après enregistrement",
     "Saved price": "Prix enregistré",
-    "Undo changes": "Annuler les modifications",
     "Unsaved price changes": "Modifications de prix non enregistrées",
     "{{name}}: {{reason}}": "{{name}} : {{reason}}",
     "Models needing price updates: {{modelCount}}": "Modèles dont les tarifs sont à revoir : {{modelCount}}",

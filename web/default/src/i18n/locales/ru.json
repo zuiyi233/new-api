@@ -6757,7 +6757,6 @@
     "Pending deletion": "Ожидает удаления",
     "Price after saving": "Цена после сохранения",
     "Saved price": "Сохранённая цена",
-    "Undo changes": "Вернуть как было",
     "Unsaved price changes": "Несохранённые изменения цен",
     "{{name}}: {{reason}}": "{{name}}: {{reason}}",
     "Models needing price updates: {{modelCount}}": "Модели, требующие обновления цен: {{modelCount}}",

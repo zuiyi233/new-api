@@ -16,15 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type {
-  ColumnFiltersState,
-  OnChangeFn,
-  PaginationState,
-  RowSelectionState,
-  VisibilityState,
-  SortingState,
-} from '@tanstack/react-table'
-import { Copy, Plus } from 'lucide-react'
 import {
   useState,
   useMemo,
@@ -35,7 +26,16 @@ import {
   useImperativeHandle,
   useRef,
 } from 'react'
+import type {
+  ColumnFiltersState,
+  OnChangeFn,
+  PaginationState,
+  RowSelectionState,
+  VisibilityState,
+  SortingState,
+} from '@tanstack/react-table'
 import { useMediaQuery } from '@/hooks'
+import { Copy, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -57,8 +57,8 @@ import {
   type ModelRatioData,
 } from './model-pricing-sheet'
 import {
+  buildModelRow,
   buildModelSnapshots,
-  getSnapshotSignature,
   isBasePricingUnset,
   type ModelRow,
 } from './model-pricing-snapshots'
@@ -224,23 +224,9 @@ const ModelRatioVisualEditorComponent = forwardRef<
         : new Set([...savedByName.keys(), ...draftByName.keys()])
 
     return [...modelNames]
-      .map((name) => {
-        const saved = savedByName.get(name)
-        const draft = draftByName.get(name)
-        const displayed = saved ??
-          draft ?? { name, billingMode: 'per-token', hasConflict: false }
-        const savedSignature = getSnapshotSignature(saved)
-        const draftSignature = getSnapshotSignature(draft)
-
-        return {
-          ...displayed,
-          saved,
-          draft,
-          isDraftChanged: savedSignature !== draftSignature,
-          isDraftDeleted: Boolean(saved && !draft),
-          isDraftNew: Boolean(!saved && draft),
-        }
-      })
+      .map((name) =>
+        buildModelRow(name, savedByName.get(name), draftByName.get(name))
+      )
       .filter((row) => !row.isDraftDeleted)
       .filter((row) => filterMode !== 'unset' || isBasePricingUnset(row.saved))
       .sort((a, b) => a.name.localeCompare(b.name))

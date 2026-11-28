@@ -6757,7 +6757,6 @@
     "Pending deletion": "削除待ち",
     "Price after saving": "保存後の価格",
     "Saved price": "保存済みの価格",
-    "Undo changes": "変更を元に戻す",
     "Unsaved price changes": "未保存の価格変更",
     "{{name}}: {{reason}}": "{{name}}：{{reason}}",
     "Models needing price updates: {{modelCount}}": "価格の見直しが必要なモデル：{{modelCount}} 件",
