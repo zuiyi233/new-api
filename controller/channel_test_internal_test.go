@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
@@ -313,6 +314,35 @@ func TestBuildTestLogOtherInjectsTieredInfo(t *testing.T) {
 	require.Equal(t, "base", fields["matched_tier"])
 	require.Equal(t, requestRules, fields["request_rules"])
 	require.NotEmpty(t, fields["expr_b64"])
+}
+
+// A provider plugin channel tests on a route its plugin serves for the model,
+// not on the chat path a plugin without that route would answer 404 for.
+func TestProviderTestEndpointPicksAServedRoute(t *testing.T) {
+	route := func(path string, models ...string) dto.AdvancedCustomRoute {
+		return dto.AdvancedCustomRoute{IncomingPath: path, UpstreamPath: "/upstream", Models: models}
+	}
+	meta := func(routes ...dto.AdvancedCustomRoute) jsplugin.Meta { return jsplugin.Meta{Relay: routes} }
+	for _, tc := range []struct {
+		name         string
+		meta         jsplugin.Meta
+		requestPath  string
+		model        string
+		wantEndpoint constant.EndpointType
+		wantOK       bool
+	}{
+		{"default endpoint is served", meta(route("/v1/chat/completions"), route("/v1/messages")), "/v1/chat/completions", "m", "", false},
+		{"only Anthropic Messages is served", meta(route("/v1/messages")), "/v1/chat/completions", "claude-x", constant.EndpointTypeAnthropic, true},
+		{"a Gemini route with the model in its path", meta(route("/v1beta/models/{model}:generateContent")), "/v1/chat/completions", "gemini-x", constant.EndpointTypeGemini, true},
+		{"the default endpoint serves other models only", meta(route("/v1/chat/completions", "other"), route("/v1/messages")), "/v1/chat/completions", "claude-x", constant.EndpointTypeAnthropic, true},
+		{"no test endpoint is served", meta(route("/v1/videos")), "/v1/chat/completions", "m", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			endpoint, ok := providerTestEndpoint(tc.meta, nil, tc.requestPath, tc.model)
+			assert.Equal(t, tc.wantOK, ok)
+			assert.Equal(t, tc.wantEndpoint, endpoint)
+		})
+	}
 }
 
 func TestResolveChannelTestUserIDUsesRequestUser(t *testing.T) {
