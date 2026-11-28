@@ -63,3 +63,65 @@ export function translateServerText(
 ): string {
   return t(text, { skipInterpolation: true })
 }
+
+/** Only the origins an error may hide its message in, never request configs. */
+function errorSources(value: unknown): Record<string, unknown>[] {
+  const sources: Record<string, unknown>[] = []
+  const pending = [value]
+  const seen = new Set<object>()
+  for (let index = 0; index < pending.length; index++) {
+    const source = pending[index]
+    if (!isRecord(source) || seen.has(source)) continue
+    seen.add(source)
+    sources.push(source)
+    if (isRecord(source.response)) pending.push(source.response.data)
+    pending.push(source.cause, source.error)
+  }
+  return sources
+}
+
+/**
+ * The message to show for a failed request: the API's own message text when it
+ * carries one, then the thrown error's message, then the fallback.
+ */
+export function getServerErrorMessage(
+  value: unknown,
+  fallback?: string
+): string {
+  const sources = errorSources(value)
+  for (const source of sources) {
+    if (
+      source instanceof Error ||
+      source.isAxiosError ||
+      isRecord(source.response)
+    ) {
+      continue
+    }
+    const detail = isRecord(source.error)
+      ? messageText(source.error.message)
+      : messageText(source.error)
+    const message =
+      getServerMessage(source) || detail || messageText(source.title)
+    if (message) return message
+  }
+  for (const source of sources) {
+    const message = messageText(source.message)
+    if (message) return message
+  }
+  return messageText(value) || (fallback ?? i18next.t('Something went wrong!'))
+}
+
+/** Preserve the payload/cause so every layer can recognize the same failure. */
+export function createServerError(value: unknown, fallback?: string): Error {
+  return new Error(getServerErrorMessage(value, fallback ?? ''), {
+    cause: value,
+  })
+}
+
+/** Queries reject failed business responses without changing the API contract. */
+export function requireServerSuccess<T>(response: T): T {
+  if (isRecord(response) && response.success === false) {
+    throw createServerError(response)
+  }
+  return response
+}

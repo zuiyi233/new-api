@@ -33,11 +33,13 @@ import {
   ListTodo,
   MessageSquare,
   PackageOpen,
+  PlugZap,
   QrCode,
   Radio,
   Send,
   Settings,
   ShoppingCart,
+  Workflow,
   Ticket,
   User,
   Users,
@@ -224,6 +226,16 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
           },
           ...(isRoot
             ? [
+                {
+                  title: t('Task Plugins'),
+                  url: '/task-plugins',
+                  icon: PlugZap,
+                },
+                {
+                  title: t('Request processing'),
+                  url: '/request-processing',
+                  icon: Workflow,
+                },
                 {
                   title: t('System Settings'),
                   url: '/system-settings/site',

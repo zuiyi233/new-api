@@ -34,6 +34,7 @@ export type JsonCodeEditorProps = Omit<ComponentProps<'div'>, 'onChange'> & {
   onChange: (value: string) => void
   disabled?: boolean
   heightClassName?: string
+  placeholder?: string
 }
 
 export function JsonCodeEditor({
@@ -41,6 +42,7 @@ export function JsonCodeEditor({
   onChange,
   disabled,
   heightClassName = 'h-56 min-h-56 max-h-56',
+  placeholder,
   className,
   id,
   'aria-describedby': ariaDescribedBy,
@@ -269,6 +271,7 @@ export function JsonCodeEditor({
           aria-invalid={ariaInvalid}
           value={value}
           disabled={disabled}
+          placeholder={placeholder}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={handleEditorKeyDown}
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
