@@ -159,7 +159,7 @@ func saveManagedKeyStatus(channelID int, change func(stored *model.Channel) erro
 	if err != nil || !written {
 		return err
 	}
-	// LOCAL-ADAPT: BumpSyncTopic(SyncTopicChannels) returns with node sync (stage 3).
+	model.BumpSyncTopic(model.SyncTopicChannels)
 	if statusChanged {
 		return model.UpdateAbilityStatus(channelID, enabled)
 	}
