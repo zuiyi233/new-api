@@ -9,9 +9,9 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/peak_setting"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/vm"
-	"github.com/tidwall/gjson"
 )
 
 // RunExpr compiles (with cache) and executes an expression string.
@@ -131,7 +131,7 @@ func runProgram(prog *vm.Program, requestRules []RequestRuleTrace, usedVars map[
 			if path == "" || len(request.Body) == 0 {
 				return nil
 			}
-			result := gjson.GetBytes(request.Body, path)
+			result := ojson.GetBytes(request.Body, path)
 			if !result.Exists() {
 				return nil
 			}
@@ -157,12 +157,12 @@ func runProgram(prog *vm.Program, requestRules []RequestRuleTrace, usedVars map[
 		// peak() reads the same configuration the channel router uses, so a
 		// request billed at the off-peak price can never be routed to a channel
 		// that skips peak traffic.
-		"peak": func() bool { return peak_setting.IsPeakAt(now) },
-		"max":     math.Max,
-		"min":     math.Min,
-		"abs":     math.Abs,
-		"ceil":    math.Ceil,
-		"floor":   math.Floor,
+		"peak":  func() bool { return peak_setting.IsPeakAt(now) },
+		"max":   math.Max,
+		"min":   math.Min,
+		"abs":   math.Abs,
+		"ceil":  math.Ceil,
+		"floor": math.Floor,
 	}
 
 	out, err := expr.Run(prog, env)
