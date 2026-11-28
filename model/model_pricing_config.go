@@ -241,6 +241,7 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
+	builtins := billing_setting.GetBuiltinBillingExprCopy()
 	if len(names) == 0 {
 		nameSet := make(map[string]bool)
 		for key, entries := range values {
@@ -255,9 +256,14 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 				nameSet[name] = true
 			}
 		}
-		for name := range billing_setting.GetBuiltinBillingExprCopy() {
-			nameSet[name] = true
+		// A built-in price is listed once it is saved or an enabled channel
+		// serves its model; unused built-ins stay out of the full snapshot.
+		for _, name := range GetEnabledModels() {
+			if _, builtin := builtins[name]; builtin {
+				nameSet[name] = true
+			}
 		}
+		maps.DeleteFunc(builtins, func(name, _ string) bool { return !nameSet[name] })
 		for name := range nameSet {
 			names = append(names, name)
 		}
@@ -322,7 +328,7 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 	}
 	// Preserve the existing settings editor's full-map interface. Built-in
 	// expressions are display defaults only; per-model writes do not persist them.
-	for name, expression := range billing_setting.GetBuiltinBillingExprCopy() {
+	for name, expression := range builtins {
 		effective := effectiveModelPricing(values, name)
 		if effective["billing_setting.billing_mode"] != "tiered_expr" {
 			continue
