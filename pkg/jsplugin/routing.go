@@ -8,7 +8,9 @@ import (
 	"sort"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/gin-gonic/gin"
 )
 
 type ProtocolBinding struct {
@@ -59,6 +61,17 @@ type PinnedEndpoint struct {
 	Model       string
 	MappedModel string
 	Candidates  []ProtocolBinding
+}
+
+// DiscardsImmediateResult reports whether this submission delivers a terminal
+// result inline and omits its task data from storage.
+func DiscardsImmediateResult(c *gin.Context) bool {
+	route, _ := common.GetContextKeyType[PinnedRoute](c, ContextKeyPinnedRoute)
+	if route.Route.RetainResult != nil && !*route.Route.RetainResult {
+		return true
+	}
+	endpoint, _ := common.GetContextKeyType[PinnedEndpoint](c, ContextKeyPinnedEndpoint)
+	return endpoint.Protocol == ProtocolOpenAIImage
 }
 
 // RoutingGeneration is an immutable, request-pinnable view of all effective

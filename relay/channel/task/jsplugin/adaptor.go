@@ -549,9 +549,9 @@ func (a *TaskAdaptor) hookFetcher(baseURL, proxy string) pluginruntime.Fetcher {
 			return pluginruntime.FetchResponse{}, err
 		}
 		defer resp.Body.Close()
-		body, err := io.ReadAll(io.LimitReader(resp.Body, pluginruntime.MaxFetchBodyBytes+1))
+		body, err := io.ReadAll(io.LimitReader(resp.Body, request.ResponseBodyLimit()+1))
 		if err != nil {
-			return pluginruntime.FetchResponse{}, err
+			return pluginruntime.FetchResponse{Body: body}, err
 		}
 		headers := make(map[string]string, len(resp.Header))
 		for name, values := range resp.Header {
