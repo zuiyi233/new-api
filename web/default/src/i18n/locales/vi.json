@@ -6725,18 +6725,14 @@
     "Signature type": "Kiểu chữ ký",
     "The Epay merchant private key is missing or invalid": "Khóa riêng người bán Epay bị thiếu hoặc không hợp lệ",
     "The Epay platform public key is missing or invalid": "Khóa công khai nền tảng Epay bị thiếu hoặc không hợp lệ",
-    "Use the same signature type as in your Epay merchant console": "Chọn cùng kiểu chữ ký như trong trang quản trị người bán Epay"
-,
+    "Use the same signature type as in your Epay merchant console": "Chọn cùng kiểu chữ ký như trong trang quản trị người bán Epay",
     "Use Vertex AI v1beta1 endpoint": "Dùng endpoint Vertex AI v1beta1",
     "Switches Gemini and Imagen requests on this Vertex channel from v1 to v1beta1. Some features require v1beta1; check the Vertex AI documentation.": "Chuyển yêu cầu Gemini và Imagen trên kênh Vertex này từ v1 sang v1beta1. Một số tính năng cần v1beta1; hãy xem tài liệu Vertex AI.",
-    "Vertex AI API version must be v1 or v1beta1": "Phiên bản API Vertex AI phải là v1 hoặc v1beta1"
-,
-    "OpenAI Responses to Anthropic Messages": "OpenAI Responses sang Anthropic Messages"
-,
+    "Vertex AI API version must be v1 or v1beta1": "Phiên bản API Vertex AI phải là v1 hoặc v1beta1",
+    "OpenAI Responses to Anthropic Messages": "OpenAI Responses sang Anthropic Messages",
     "Add pinned model": "Ghim mô hình",
     "Choose the default order of the model square. Users can still pick another sort.": "Chọn thứ tự mặc định của quảng trường mô hình. Người dùng vẫn có thể chọn cách sắp xếp khác.",
     "Current order": "Thứ tự hiện tại",
-    "Drag to reorder": "Kéo để sắp xếp lại",
     "Invalid model square order setting": "Cài đặt thứ tự quảng trường mô hình không hợp lệ",
     "Last 1 day": "1 ngày qua",
     "Last 30 days": "30 ngày qua",
@@ -6752,8 +6748,7 @@
     "Pinned + most used": "Ghim + dùng nhiều nhất",
     "Pinned models": "Mô hình được ghim",
     "Rank by": "Tính theo",
-    "Sort method": "Cách sắp xếp"
-,
+    "Sort method": "Cách sắp xếp",
     "{{count}} unsaved price changes": "{{count}} thay đổi giá chưa lưu",
     "Confirm and save": "Xác nhận và lưu",
     "Confirm price changes": "Xác nhận thay đổi giá",
@@ -6763,8 +6758,7 @@
     "Price after saving": "Giá sau khi lưu",
     "Saved price": "Giá đã lưu",
     "Undo changes": "Hoàn tác thay đổi",
-    "Unsaved price changes": "Thay đổi giá chưa lưu"
-,
+    "Unsaved price changes": "Thay đổi giá chưa lưu",
     "{{name}}: {{reason}}": "{{name}}: {{reason}}",
     "Models needing price updates: {{modelCount}}": "Mô hình cần cập nhật giá: {{modelCount}}",
     "Pricing changes needed": "Nội dung giá cần sửa",
@@ -6773,6 +6767,7 @@
     "Select this plugin below, remove its saved price, then save.": "Chọn plugin này bên dưới, xóa giá đã lưu rồi lưu thay đổi.",
     "Select this plugin below, set a price for this model, then save.": "Chọn plugin này bên dưới, đặt giá cho mô hình rồi lưu.",
     "Show all models": "Hiện tất cả mô hình",
-    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "Giá plugin của các mô hình này chưa được đặt hoặc đã lỗi thời. Chọn một mô hình để xem nội dung cần thay đổi."
+    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "Giá plugin của các mô hình này chưa được đặt hoặc đã lỗi thời. Chọn một mô hình để xem nội dung cần thay đổi.",
+    "And {{count}} more models": "Và {{count}} mô hình khác"
   }
 }

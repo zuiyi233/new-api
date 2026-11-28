@@ -6725,18 +6725,14 @@
     "Signature type": "署名方式",
     "The Epay merchant private key is missing or invalid": "Epay マーチャント秘密鍵が未設定か、形式が正しくありません",
     "The Epay platform public key is missing or invalid": "Epay プラットフォーム公開鍵が未設定か、形式が正しくありません",
-    "Use the same signature type as in your Epay merchant console": "Epay マーチャント管理画面で選択した署名方式と同じものを選んでください"
-,
+    "Use the same signature type as in your Epay merchant console": "Epay マーチャント管理画面で選択した署名方式と同じものを選んでください",
     "Use Vertex AI v1beta1 endpoint": "Vertex AI v1beta1 エンドポイントを使用",
     "Switches Gemini and Imagen requests on this Vertex channel from v1 to v1beta1. Some features require v1beta1; check the Vertex AI documentation.": "この Vertex チャネルの Gemini と Imagen のリクエストを v1 から v1beta1 に切り替えます。一部の機能には v1beta1 が必要です。詳しくは Vertex AI のドキュメントを確認してください。",
-    "Vertex AI API version must be v1 or v1beta1": "Vertex AI の API バージョンは v1 または v1beta1 である必要があります"
-,
-    "OpenAI Responses to Anthropic Messages": "OpenAI Responses から Anthropic Messages"
-,
+    "Vertex AI API version must be v1 or v1beta1": "Vertex AI の API バージョンは v1 または v1beta1 である必要があります",
+    "OpenAI Responses to Anthropic Messages": "OpenAI Responses から Anthropic Messages",
     "Add pinned model": "ピン留めするモデルを追加",
     "Choose the default order of the model square. Users can still pick another sort.": "モデル広場の既定の並び順を決めます。ユーザーは別の並べ替えに切り替えられます。",
     "Current order": "現在の順序",
-    "Drag to reorder": "ドラッグで並べ替え",
     "Invalid model square order setting": "モデル広場の並び順の設定が無効です",
     "Last 1 day": "過去 1 日",
     "Last 30 days": "過去 30 日",
@@ -6752,8 +6748,7 @@
     "Pinned + most used": "ピン留め + 利用の多い順",
     "Pinned models": "ピン留めしたモデル",
     "Rank by": "集計基準",
-    "Sort method": "並べ替え方法"
-,
+    "Sort method": "並べ替え方法",
     "{{count}} unsaved price changes": "未保存 {{count}} 件",
     "Confirm and save": "確認して保存",
     "Confirm price changes": "価格の変更を確認",
@@ -6763,8 +6758,7 @@
     "Price after saving": "保存後の価格",
     "Saved price": "保存済みの価格",
     "Undo changes": "変更を元に戻す",
-    "Unsaved price changes": "未保存の価格変更"
-,
+    "Unsaved price changes": "未保存の価格変更",
     "{{name}}: {{reason}}": "{{name}}：{{reason}}",
     "Models needing price updates: {{modelCount}}": "価格の見直しが必要なモデル：{{modelCount}} 件",
     "Pricing changes needed": "価格の変更が必要です",
@@ -6773,6 +6767,7 @@
     "Select this plugin below, remove its saved price, then save.": "下でこのプラグインを選択し、保存済みの価格を削除してから変更を保存してください。",
     "Select this plugin below, set a price for this model, then save.": "下でこのプラグインを選択し、モデルの価格を設定して保存してください。",
     "Show all models": "すべてのモデルを表示",
-    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "これらのモデルのプラグイン価格は未設定、または古くなっています。モデルを選択すると、必要な変更を確認できます。"
+    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "これらのモデルのプラグイン価格は未設定、または古くなっています。モデルを選択すると、必要な変更を確認できます。",
+    "And {{count}} more models": "ほか {{count}} 個のモデル"
   }
 }

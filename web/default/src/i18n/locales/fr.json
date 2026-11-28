@@ -6725,18 +6725,14 @@
     "Signature type": "Type de signature",
     "The Epay merchant private key is missing or invalid": "La clé privée marchand Epay est manquante ou invalide",
     "The Epay platform public key is missing or invalid": "La clé publique de la plateforme Epay est manquante ou invalide",
-    "Use the same signature type as in your Epay merchant console": "Utilisez le même type de signature que dans votre console marchand Epay"
-,
+    "Use the same signature type as in your Epay merchant console": "Utilisez le même type de signature que dans votre console marchand Epay",
     "Use Vertex AI v1beta1 endpoint": "Utiliser le point de terminaison Vertex AI v1beta1",
     "Switches Gemini and Imagen requests on this Vertex channel from v1 to v1beta1. Some features require v1beta1; check the Vertex AI documentation.": "Fait passer les requêtes Gemini et Imagen de ce canal Vertex de v1 à v1beta1. Certaines fonctionnalités nécessitent v1beta1 ; consultez la documentation Vertex AI.",
-    "Vertex AI API version must be v1 or v1beta1": "La version de l'API Vertex AI doit être v1 ou v1beta1"
-,
-    "OpenAI Responses to Anthropic Messages": "OpenAI Responses vers Anthropic Messages"
-,
+    "Vertex AI API version must be v1 or v1beta1": "La version de l'API Vertex AI doit être v1 ou v1beta1",
+    "OpenAI Responses to Anthropic Messages": "OpenAI Responses vers Anthropic Messages",
     "Add pinned model": "Épingler un modèle",
     "Choose the default order of the model square. Users can still pick another sort.": "Choisissez l’ordre par défaut de la place des modèles. Les utilisateurs peuvent toujours choisir un autre tri.",
     "Current order": "Ordre actuel",
-    "Drag to reorder": "Faites glisser pour réorganiser",
     "Invalid model square order setting": "Réglage d’ordre de la place des modèles invalide",
     "Last 1 day": "Dernier jour",
     "Last 30 days": "30 derniers jours",
@@ -6752,8 +6748,7 @@
     "Pinned + most used": "Épinglés + les plus utilisés",
     "Pinned models": "Modèles épinglés",
     "Rank by": "Classer par",
-    "Sort method": "Mode de tri"
-,
+    "Sort method": "Mode de tri",
     "{{count}} unsaved price changes": "{{count}} modifications de prix non enregistrées",
     "Confirm and save": "Confirmer et enregistrer",
     "Confirm price changes": "Confirmer les changements de prix",
@@ -6763,8 +6758,7 @@
     "Price after saving": "Prix après enregistrement",
     "Saved price": "Prix enregistré",
     "Undo changes": "Annuler les modifications",
-    "Unsaved price changes": "Modifications de prix non enregistrées"
-,
+    "Unsaved price changes": "Modifications de prix non enregistrées",
     "{{name}}: {{reason}}": "{{name}} : {{reason}}",
     "Models needing price updates: {{modelCount}}": "Modèles dont les tarifs sont à revoir : {{modelCount}}",
     "Pricing changes needed": "Tarifs à modifier",
@@ -6773,6 +6767,7 @@
     "Select this plugin below, remove its saved price, then save.": "Sélectionnez ce plugin ci-dessous, supprimez son tarif enregistré, puis enregistrez les modifications.",
     "Select this plugin below, set a price for this model, then save.": "Sélectionnez ce plugin ci-dessous, définissez un tarif pour ce modèle, puis enregistrez.",
     "Show all models": "Afficher tous les modèles",
-    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "Les tarifs de plugin de ces modèles sont absents ou obsolètes. Sélectionnez un modèle pour voir les modifications nécessaires."
+    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "Les tarifs de plugin de ces modèles sont absents ou obsolètes. Sélectionnez un modèle pour voir les modifications nécessaires.",
+    "And {{count}} more models": "Et {{count}} autres modèles"
   }
 }

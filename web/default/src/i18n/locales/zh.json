@@ -6725,18 +6725,14 @@
     "Signature type": "签名方式",
     "The Epay merchant private key is missing or invalid": "易支付商户私钥缺失或格式不正确",
     "The Epay platform public key is missing or invalid": "易支付平台公钥缺失或格式不正确",
-    "Use the same signature type as in your Epay merchant console": "与易支付商户后台选择的签名方式保持一致"
-,
+    "Use the same signature type as in your Epay merchant console": "与易支付商户后台选择的签名方式保持一致",
     "Use Vertex AI v1beta1 endpoint": "使用 Vertex AI v1beta1 端点",
     "Switches Gemini and Imagen requests on this Vertex channel from v1 to v1beta1. Some features require v1beta1; check the Vertex AI documentation.": "将此 Vertex 渠道的 Gemini 和 Imagen 请求从 v1 改为 v1beta1。部分功能需要 v1beta1，请以 Vertex AI 文档为准。",
-    "Vertex AI API version must be v1 or v1beta1": "Vertex AI API 版本只能是 v1 或 v1beta1"
-,
-    "OpenAI Responses to Anthropic Messages": "OpenAI Responses 转 Anthropic Messages"
-,
+    "Vertex AI API version must be v1 or v1beta1": "Vertex AI API 版本只能是 v1 或 v1beta1",
+    "OpenAI Responses to Anthropic Messages": "OpenAI Responses 转 Anthropic Messages",
     "Add pinned model": "添加置顶模型",
     "Choose the default order of the model square. Users can still pick another sort.": "决定模型在模型广场里的默认顺序，用户仍可以自己切换排序。",
     "Current order": "当前顺序",
-    "Drag to reorder": "拖动调整顺序",
     "Invalid model square order setting": "模型广场排序设置无效",
     "Last 1 day": "近 1 天",
     "Last 30 days": "近 30 天",
@@ -6752,8 +6748,7 @@
     "Pinned + most used": "置顶 + 使用最多",
     "Pinned models": "置顶模型",
     "Rank by": "按什么算",
-    "Sort method": "排序方式"
-,
+    "Sort method": "排序方式",
     "{{count}} unsaved price changes": "{{count}} 项未保存",
     "Confirm and save": "确认保存",
     "Confirm price changes": "确认价格变更",
@@ -6763,8 +6758,7 @@
     "Price after saving": "保存后价格",
     "Saved price": "已保存价格",
     "Undo changes": "撤销修改",
-    "Unsaved price changes": "未保存的价格修改"
-,
+    "Unsaved price changes": "未保存的价格修改",
     "{{name}}: {{reason}}": "{{name}}：{{reason}}",
     "Models needing price updates: {{modelCount}}": "有 {{modelCount}} 个模型的价格需要处理",
     "Pricing changes needed": "需要修改的内容",
@@ -6773,6 +6767,7 @@
     "Select this plugin below, remove its saved price, then save.": "在下方选择对应插件，移除已保存的价格，再保存更改。",
     "Select this plugin below, set a price for this model, then save.": "在下方选择对应插件，为该模型设置价格后保存。",
     "Show all models": "显示全部模型",
-    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "这些模型尚未设置插件价格，或已有价格已失效。选择模型可查看原因和处理方法。"
+    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "这些模型尚未设置插件价格，或已有价格已失效。选择模型可查看原因和处理方法。",
+    "And {{count}} more models": "另外还有 {{count}} 个模型"
   }
 }

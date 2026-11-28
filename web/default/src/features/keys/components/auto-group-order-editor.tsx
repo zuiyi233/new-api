@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMemo } from 'react'
-import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -27,6 +26,7 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from '@/components/ui/empty'
+import { AutoGroupOrderItem } from '@/components/auto-group-order-item'
 import {
   ApiKeyGroupCombobox,
   type ApiKeyGroupOption,
@@ -47,55 +47,6 @@ type AutoGroupOrderEditorProps = {
   onChange: (value: { groups: string[]; mode: 'inherit' | 'custom' }) => void
   className?: string
   'aria-invalid'?: boolean
-}
-
-function AutoGroupOrderItem(props: {
-  group: string
-  index: number
-  count: number
-  onMove: (index: number, direction: 'up' | 'down') => void
-  onRemove: (group: string) => void
-}) {
-  const { t } = useTranslation()
-
-  return (
-    <li className='bg-background flex items-center gap-2 rounded-lg border px-3 py-2'>
-      <span className='min-w-0 flex-1 truncate text-sm font-medium'>
-        {props.group}
-      </span>
-      <div className='flex shrink-0 gap-1'>
-        <Button
-          type='button'
-          variant='ghost'
-          size='icon-sm'
-          disabled={props.index === 0}
-          aria-label={t('Move {{group}} up', { group: props.group })}
-          onClick={() => props.onMove(props.index, 'up')}
-        >
-          <ArrowUp aria-hidden='true' className='size-4' />
-        </Button>
-        <Button
-          type='button'
-          variant='ghost'
-          size='icon-sm'
-          disabled={props.index === props.count - 1}
-          aria-label={t('Move {{group}} down', { group: props.group })}
-          onClick={() => props.onMove(props.index, 'down')}
-        >
-          <ArrowDown aria-hidden='true' className='size-4' />
-        </Button>
-        <Button
-          type='button'
-          variant='ghost'
-          size='icon-sm'
-          aria-label={t('Remove {{group}}', { group: props.group })}
-          onClick={() => props.onRemove(props.group)}
-        >
-          <X aria-hidden='true' className='size-4' />
-        </Button>
-      </div>
-    </li>
-  )
 }
 
 export function AutoGroupOrderEditor(props: AutoGroupOrderEditorProps) {

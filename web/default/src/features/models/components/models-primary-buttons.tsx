@@ -21,10 +21,13 @@ import {
   MoreHorizontal,
   RefreshCw,
   List,
+  ListOrdered,
   Building2,
   AlertCircle,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { useAuthStore } from '@/stores/auth-store'
+import { ROLE } from '@/lib/roles'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -39,6 +42,10 @@ import { useModels } from './models-provider'
 export function ModelsPrimaryButtons() {
   const { t } = useTranslation()
   const { setOpen, setCurrentRow } = useModels()
+  // The order is a site setting, which only the root user can save.
+  const isRoot = useAuthStore(
+    (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
+  )
 
   const handleCreateModel = () => {
     setCurrentRow(null)
@@ -55,6 +62,10 @@ export function ModelsPrimaryButtons() {
 
   const handlePrefillGroups = () => {
     setOpen('prefill-groups')
+  }
+
+  const handleModelSquareOrder = () => {
+    setOpen('model-square-order')
   }
 
   const handleManageVendors = () => {
@@ -97,6 +108,15 @@ export function ModelsPrimaryButtons() {
               <List className='h-4 w-4' />
             </DropdownMenuShortcut>
           </DropdownMenuItem>
+
+          {isRoot && (
+            <DropdownMenuItem onClick={handleModelSquareOrder}>
+              {t('Model square order')}
+              <DropdownMenuShortcut>
+                <ListOrdered className='h-4 w-4' />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+          )}
 
           <DropdownMenuItem onClick={handleManageVendors}>
             {t('Manage Vendors')}

@@ -6725,18 +6725,14 @@
     "Signature type": "Signature type",
     "The Epay merchant private key is missing or invalid": "The Epay merchant private key is missing or invalid",
     "The Epay platform public key is missing or invalid": "The Epay platform public key is missing or invalid",
-    "Use the same signature type as in your Epay merchant console": "Use the same signature type as in your Epay merchant console"
-,
+    "Use the same signature type as in your Epay merchant console": "Use the same signature type as in your Epay merchant console",
     "Use Vertex AI v1beta1 endpoint": "Use Vertex AI v1beta1 endpoint",
     "Switches Gemini and Imagen requests on this Vertex channel from v1 to v1beta1. Some features require v1beta1; check the Vertex AI documentation.": "Switches Gemini and Imagen requests on this Vertex channel from v1 to v1beta1. Some features require v1beta1; check the Vertex AI documentation.",
-    "Vertex AI API version must be v1 or v1beta1": "Vertex AI API version must be v1 or v1beta1"
-,
-    "OpenAI Responses to Anthropic Messages": "OpenAI Responses to Anthropic Messages"
-,
+    "Vertex AI API version must be v1 or v1beta1": "Vertex AI API version must be v1 or v1beta1",
+    "OpenAI Responses to Anthropic Messages": "OpenAI Responses to Anthropic Messages",
     "Add pinned model": "Add pinned model",
     "Choose the default order of the model square. Users can still pick another sort.": "Choose the default order of the model square. Users can still pick another sort.",
     "Current order": "Current order",
-    "Drag to reorder": "Drag to reorder",
     "Invalid model square order setting": "Invalid model square order setting",
     "Last 1 day": "Last 1 day",
     "Last 30 days": "Last 30 days",
@@ -6752,8 +6748,7 @@
     "Pinned + most used": "Pinned + most used",
     "Pinned models": "Pinned models",
     "Rank by": "Rank by",
-    "Sort method": "Sort method"
-,
+    "Sort method": "Sort method",
     "{{count}} unsaved price changes": "{{count}} unsaved price changes",
     "Confirm and save": "Confirm and save",
     "Confirm price changes": "Confirm price changes",
@@ -6763,8 +6758,7 @@
     "Price after saving": "Price after saving",
     "Saved price": "Saved price",
     "Undo changes": "Undo changes",
-    "Unsaved price changes": "Unsaved price changes"
-,
+    "Unsaved price changes": "Unsaved price changes",
     "{{name}}: {{reason}}": "{{name}}: {{reason}}",
     "Models needing price updates: {{modelCount}}": "Models needing price updates: {{modelCount}}",
     "Pricing changes needed": "Pricing changes needed",
@@ -6773,6 +6767,7 @@
     "Select this plugin below, remove its saved price, then save.": "Select this plugin below, remove its saved price, then save.",
     "Select this plugin below, set a price for this model, then save.": "Select this plugin below, set a price for this model, then save.",
     "Show all models": "Show all models",
-    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "These models have missing or outdated plugin prices. Select a model to see what needs to change."
+    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "These models have missing or outdated plugin prices. Select a model to see what needs to change.",
+    "And {{count}} more models": "And {{count}} more models"
   }
 }

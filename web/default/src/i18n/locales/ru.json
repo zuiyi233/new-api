@@ -6725,18 +6725,14 @@
     "Signature type": "Тип подписи",
     "The Epay merchant private key is missing or invalid": "Закрытый ключ продавца Epay отсутствует или недействителен",
     "The Epay platform public key is missing or invalid": "Открытый ключ платформы Epay отсутствует или недействителен",
-    "Use the same signature type as in your Epay merchant console": "Выберите тот же тип подписи, что и в кабинете продавца Epay"
-,
+    "Use the same signature type as in your Epay merchant console": "Выберите тот же тип подписи, что и в кабинете продавца Epay",
     "Use Vertex AI v1beta1 endpoint": "Использовать эндпоинт Vertex AI v1beta1",
     "Switches Gemini and Imagen requests on this Vertex channel from v1 to v1beta1. Some features require v1beta1; check the Vertex AI documentation.": "Переключает запросы Gemini и Imagen в этом канале Vertex с v1 на v1beta1. Некоторым функциям нужна v1beta1; см. документацию Vertex AI.",
-    "Vertex AI API version must be v1 or v1beta1": "Версия API Vertex AI должна быть v1 или v1beta1"
-,
-    "OpenAI Responses to Anthropic Messages": "OpenAI Responses в Anthropic Messages"
-,
+    "Vertex AI API version must be v1 or v1beta1": "Версия API Vertex AI должна быть v1 или v1beta1",
+    "OpenAI Responses to Anthropic Messages": "OpenAI Responses в Anthropic Messages",
     "Add pinned model": "Закрепить модель",
     "Choose the default order of the model square. Users can still pick another sort.": "Выберите порядок моделей на витрине по умолчанию. Пользователи по-прежнему могут выбрать другую сортировку.",
     "Current order": "Текущий порядок",
-    "Drag to reorder": "Перетащите, чтобы изменить порядок",
     "Invalid model square order setting": "Недопустимая настройка порядка витрины моделей",
     "Last 1 day": "За 1 день",
     "Last 30 days": "За 30 дней",
@@ -6752,8 +6748,7 @@
     "Pinned + most used": "Закреплённые + самые используемые",
     "Pinned models": "Закреплённые модели",
     "Rank by": "Считать по",
-    "Sort method": "Способ сортировки"
-,
+    "Sort method": "Способ сортировки",
     "{{count}} unsaved price changes": "Несохранённых изменений цен: {{count}}",
     "Confirm and save": "Подтвердить и сохранить",
     "Confirm price changes": "Подтвердите изменение цен",
@@ -6763,8 +6758,7 @@
     "Price after saving": "Цена после сохранения",
     "Saved price": "Сохранённая цена",
     "Undo changes": "Вернуть как было",
-    "Unsaved price changes": "Несохранённые изменения цен"
-,
+    "Unsaved price changes": "Несохранённые изменения цен",
     "{{name}}: {{reason}}": "{{name}}: {{reason}}",
     "Models needing price updates: {{modelCount}}": "Модели, требующие обновления цен: {{modelCount}}",
     "Pricing changes needed": "Необходимые изменения цен",
@@ -6773,6 +6767,7 @@
     "Select this plugin below, remove its saved price, then save.": "Выберите этот плагин ниже, удалите сохранённую цену и сохраните изменения.",
     "Select this plugin below, set a price for this model, then save.": "Выберите этот плагин ниже, задайте цену для модели и сохраните изменения.",
     "Show all models": "Показать все модели",
-    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "Цены плагинов для этих моделей не заданы или устарели. Выберите модель, чтобы увидеть необходимые изменения."
+    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "Цены плагинов для этих моделей не заданы или устарели. Выберите модель, чтобы увидеть необходимые изменения.",
+    "And {{count}} more models": "И ещё моделей: {{count}}"
   }
 }

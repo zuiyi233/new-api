@@ -40,6 +40,7 @@ type DialogType =
   | 'sync-wizard'
   | 'upstream-conflict'
   | 'prefill-groups'
+  | 'model-square-order'
   | 'description'
   | null
 
