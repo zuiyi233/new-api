@@ -193,6 +193,7 @@ var (
 	ChannelConfigURL            = pluginkit.ChannelConfigURL
 	ParseCredential             = pluginkit.ParseCredential
 	RedactCredentialLines       = pluginkit.RedactCredentialLines
+	RelayRouteKey               = pluginkit.RelayRouteKey
 	SetParamOverrideFunc        = pluginkit.SetParamOverrideFunc
 	SplitProviderConverter      = pluginkit.SplitProviderConverter
 	UTF16Len                    = pluginkit.UTF16Len

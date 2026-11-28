@@ -191,16 +191,15 @@ func TestProviderChannelSelectionFollowsRelayRoutes(t *testing.T) {
 	}
 }
 
-// Two channels bound to one plugin: the /v1/responses route with enabled_by
-// serves only the channel whose plugin config turns it on.
+// Two channels bound to one plugin: the /v1/responses route declared
+// default_enabled: false serves only the channel whose plugin_routes turn it on.
 func TestProviderChannelSelectionFollowsChannelRouteToggles(t *testing.T) {
 	truncateTables(t)
 	registerModelTestPlugin(t, `
 export const meta = {apiVersion: 1, key: "%KEY%", name: "Toggles", version: "1.0.0", author: {name: "Test"},
-  channelConfig: {type: "object", properties: {responses: {type: "boolean", title: {en: "Accept Responses"}, default: false}}},
   relay: [
     {incoming_path: "/v1/chat/completions", upstream_path: "/chat"},
-    {incoming_path: "/v1/responses", upstream_path: "/chat", converter: "openai_responses_to_openai_chat_completions", enabled_by: "responses"}
+    {incoming_path: "/v1/responses", upstream_path: "/chat", converter: "openai_responses_to_openai_chat_completions", default_enabled: false}
   ]};
 `, "select-toggles")
 	originalMemoryCache := common.MemoryCacheEnabled
@@ -211,7 +210,7 @@ export const meta = {apiVersion: 1, key: "%KEY%", name: "Toggles", version: "1.0
 	for _, channel := range []Channel{
 		{Id: 960011, Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled, Name: "off", Models: "m", Group: "default", Priority: &priority, Weight: &weight, Setting: &setting},
 		{Id: 960012, Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled, Name: "on", Models: "m", Group: "default", Priority: &priority, Weight: &weight, Setting: &setting,
-			OtherSettings: `{"plugin_config":{"responses":true}}`},
+			OtherSettings: `{"plugin_routes":{"/v1/responses":true}}`},
 	} {
 		require.NoError(t, channel.Insert())
 	}
