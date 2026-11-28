@@ -186,6 +186,10 @@ func MergeClaudeUsageNonZero(current *ClaudeUsage, incoming *ClaudeUsage) *Claud
 		merged.ClaudeCacheCreation5mTokens = cacheCreation.Ephemeral5mInputTokens
 		merged.ClaudeCacheCreation1hTokens = cacheCreation.Ephemeral1hInputTokens
 	}
+	if incoming.OutputTokensDetails != nil {
+		outputTokensDetails := *incoming.OutputTokensDetails
+		merged.OutputTokensDetails = &outputTokensDetails
+	}
 	if incoming.ServerToolUse != nil {
 		if merged.ServerToolUse == nil {
 			merged.ServerToolUse = &ClaudeServerToolUse{}
