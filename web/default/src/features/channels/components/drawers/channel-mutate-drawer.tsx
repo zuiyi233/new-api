@@ -1820,6 +1820,35 @@ export function ChannelMutateDrawer({
                             </FormItem>
                           )}
                         />
+                        {/* LOCAL-ADAPT: upstream 94b521664 — 每渠道 v1beta1 端点开关。 */}
+                        <FormField
+                          control={form.control}
+                          name='vertex_api_version'
+                          render={({ field }) => (
+                            <FormItem
+                              className={sideDrawerSwitchItemClassName()}
+                            >
+                              <div className='flex flex-col gap-0.5'>
+                                <FormLabel>
+                                  {t('Use Vertex AI v1beta1 endpoint')}
+                                </FormLabel>
+                                <FormDescription className='text-xs'>
+                                  {t(
+                                    'Switches Gemini and Imagen requests on this Vertex channel from v1 to v1beta1. Some features require v1beta1; check the Vertex AI documentation.'
+                                  )}
+                                </FormDescription>
+                              </div>
+                              <FormControl>
+                                <Switch
+                                  checked={field.value === 'v1beta1'}
+                                  onCheckedChange={(checked) =>
+                                    field.onChange(checked ? 'v1beta1' : 'v1')
+                                  }
+                                />
+                              </FormControl>
+                            </FormItem>
+                          )}
+                        />
                         {/* LOCAL-ADAPT: upstream a0bf6a8a4 — api_key 模式没有
                             project 时官方端点会 404；留空保留 express 形态。 */}
                         {vertexKeyType === 'api_key' && (

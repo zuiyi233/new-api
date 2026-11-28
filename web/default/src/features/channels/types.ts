@@ -130,6 +130,9 @@ export interface ChannelOtherSettings {
   // LOCAL-ADAPT: upstream a0bf6a8a4 — api_key 模式必须带 project，否则官方
   // Vertex 端点会 404（JSON 模式仍从服务账号解析）。
   vertex_project_id?: string
+  // LOCAL-ADAPT: upstream 94b521664 — Google 模型（Gemini、Imagen）请求路径
+  // 版本，"v1"（默认）或 "v1beta1"。
+  vertex_api_version?: 'v1' | 'v1beta1'
   openrouter_enterprise?: boolean
   aws_key_type?: 'ak_sk' | 'api_key'
   // LOCAL-ADAPT: upstream d03220473 — invoke_model（默认）或 mantle 接口。

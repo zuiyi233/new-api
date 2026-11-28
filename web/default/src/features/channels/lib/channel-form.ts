@@ -308,6 +308,8 @@ export const channelFormSchema = z
     // LOCAL-ADAPT: upstream a0bf6a8a4 — api_key 模式可选的 project（不填则
     // 保留 express 形态 URL，填了就走部署 region）。
     vertex_project_id: z.string().optional(), // Vertex AI specific (api_key mode only)
+    // LOCAL-ADAPT: upstream 94b521664 — Google 模型（Gemini、Imagen）请求路径版本。
+    vertex_api_version: z.enum(['v1', 'v1beta1']).optional(), // Vertex AI Google model path version
     aws_key_type: z.enum(['ak_sk', 'api_key']).optional(), // AWS specific
     // LOCAL-ADAPT: upstream d03220473 — Mantle 接口为 opt-in，默认 invoke_model。
     aws_api_type: z.enum(['invoke_model', 'mantle']).optional(), // AWS specific
@@ -539,6 +541,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   is_enterprise_account: false,
   vertex_key_type: 'json',
   vertex_project_id: '',
+  vertex_api_version: 'v1',
   aws_key_type: 'ak_sk',
   aws_api_type: 'invoke_model',
   azure_responses_version: '',
@@ -699,6 +702,7 @@ export function transformChannelToFormDefaults(
   // Parse type-specific settings from settings field
   let vertexKeyType: 'json' | 'api_key' = 'json'
   let vertexProjectId = ''
+  let vertexApiVersion: 'v1' | 'v1beta1' = 'v1'
   let azureResponsesVersion = ''
   let isEnterpriseAccount = false
   let awsKeyType: 'ak_sk' | 'api_key' = 'ak_sk'
@@ -720,6 +724,8 @@ export function transformChannelToFormDefaults(
       const parsed = JSON.parse(channel.settings)
       vertexKeyType = parsed.vertex_key_type || 'json'
       vertexProjectId = parsed.vertex_project_id || ''
+      vertexApiVersion =
+        parsed.vertex_api_version === 'v1beta1' ? 'v1beta1' : 'v1'
       azureResponsesVersion = parsed.azure_responses_version || ''
       isEnterpriseAccount = parsed.openrouter_enterprise === true
       awsKeyType = parsed.aws_key_type || 'ak_sk'
@@ -781,6 +787,7 @@ export function transformChannelToFormDefaults(
     is_enterprise_account: isEnterpriseAccount,
     vertex_key_type: vertexKeyType,
     vertex_project_id: vertexProjectId,
+    vertex_api_version: vertexApiVersion,
     azure_responses_version: azureResponsesVersion,
     aws_key_type: awsKeyType,
     aws_api_type: awsApiType,
@@ -894,9 +901,11 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     } else {
       delete settingsObj.vertex_project_id
     }
+    settingsObj.vertex_api_version = formData.vertex_api_version || 'v1'
   } else {
     delete settingsObj.vertex_key_type
     delete settingsObj.vertex_project_id
+    delete settingsObj.vertex_api_version
   }
 
   // Add azure_responses_version for Azure channels (type 3)

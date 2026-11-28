@@ -6726,5 +6726,9 @@
     "The Epay merchant private key is missing or invalid": "Epay マーチャント秘密鍵が未設定か、形式が正しくありません",
     "The Epay platform public key is missing or invalid": "Epay プラットフォーム公開鍵が未設定か、形式が正しくありません",
     "Use the same signature type as in your Epay merchant console": "Epay マーチャント管理画面で選択した署名方式と同じものを選んでください"
+,
+    "Use Vertex AI v1beta1 endpoint": "Vertex AI v1beta1 エンドポイントを使用",
+    "Switches Gemini and Imagen requests on this Vertex channel from v1 to v1beta1. Some features require v1beta1; check the Vertex AI documentation.": "この Vertex チャネルの Gemini と Imagen のリクエストを v1 から v1beta1 に切り替えます。一部の機能には v1beta1 が必要です。詳しくは Vertex AI のドキュメントを確認してください。",
+    "Vertex AI API version must be v1 or v1beta1": "Vertex AI の API バージョンは v1 または v1beta1 である必要があります"
   }
 }

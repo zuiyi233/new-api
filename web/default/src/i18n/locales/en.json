@@ -6726,5 +6726,9 @@
     "The Epay merchant private key is missing or invalid": "The Epay merchant private key is missing or invalid",
     "The Epay platform public key is missing or invalid": "The Epay platform public key is missing or invalid",
     "Use the same signature type as in your Epay merchant console": "Use the same signature type as in your Epay merchant console"
+,
+    "Use Vertex AI v1beta1 endpoint": "Use Vertex AI v1beta1 endpoint",
+    "Switches Gemini and Imagen requests on this Vertex channel from v1 to v1beta1. Some features require v1beta1; check the Vertex AI documentation.": "Switches Gemini and Imagen requests on this Vertex channel from v1 to v1beta1. Some features require v1beta1; check the Vertex AI documentation.",
+    "Vertex AI API version must be v1 or v1beta1": "Vertex AI API version must be v1 or v1beta1"
   }
 }
