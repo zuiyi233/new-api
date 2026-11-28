@@ -70,8 +70,14 @@ func ShouldDisableChannel(err *types.NewAPIError) bool {
 	if err == nil {
 		return false
 	}
-	if types.IsChannelError(err) {
+	// Channel key and config errors disable. Errors new-api raised itself never
+	// do: they say nothing about the channel, and their message can carry client
+	// input that would otherwise match a disable keyword.
+	switch RelayErrorSource(err) {
+	case "channel":
 		return true
+	case "local":
+		return false
 	}
 	if types.IsSkipRetryError(err) {
 		return false
