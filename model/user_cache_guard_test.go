@@ -50,6 +50,10 @@ func seedCompleteUserHash(t *testing.T, userId int, quota int) {
 		Username:            fmt.Sprintf("cache-user-%d", userId),
 		ConcurrencyOverride: &concurrencyOverride,
 	}
+	userCache.CacheExpiresAt = time.Now().Add(600 * time.Second).UnixMilli()
+	mac, err := userCache.cacheMAC()
+	require.NoError(t, err)
+	userCache.CacheMAC = mac
 	require.NoError(t, common.RedisHSetObj(getUserCacheKey(userId), userCache, 600*time.Second))
 }
 

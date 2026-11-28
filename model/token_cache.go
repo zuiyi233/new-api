@@ -16,6 +16,25 @@ func getTokenCacheKey(key string) string {
 	return fmt.Sprintf("token:%s", common.GenerateHMAC(key))
 }
 
+// cacheMAC signs the token metadata the cache is allowed to vouch for. Quota
+// counters and the access timestamp are maintained by atomic Redis paths and
+// are therefore excluded from the signature.
+func (token Token) cacheMAC() (string, error) {
+	key := getTokenCacheKey(token.Key)
+	token.Key = ""
+	token.RemainQuota = 0
+	token.UsedQuota = 0
+	token.AccessedTime = 0
+	if token.AllowIps != nil && *token.AllowIps == "" {
+		token.AllowIps = nil
+	}
+	return authCacheMAC(key, struct {
+		Token          Token
+		AutoGroups     string
+		CacheExpiresAt int64
+	}{token, token.AutoGroups, token.CacheExpiresAt})
+}
+
 // The fence uses the cache key as its hash tag so cacheInitToken's script
 // reads both keys from one slot on sharded Redis.
 func getTokenCacheFenceKey(key string) string {
@@ -172,6 +191,8 @@ func tokenCacheFields(token Token) map[string]interface{} {
 		"RemainQuota":         token.RemainQuota,
 		"UsedQuota":           token.UsedQuota,
 		"AllowUserQuotaQuery": strconv.FormatBool(token.AllowUserQuotaQuery),
+		"CacheExpiresAt":      token.CacheExpiresAt,
+		"CacheMAC":            token.CacheMAC,
 	}
 }
 
@@ -222,11 +243,12 @@ func tokenCacheQuotaDeltaWithinBounds(remain, used, delta int64) bool {
 		delta <= used-int64(common.MinQuota)
 }
 
-// cacheInitToken 只在缓存冷且无 mutation fence 时发布 DB snapshot；已存在的 hash
-// 只刷新 TTL——其 RemainQuota 可能已先于本 snapshot 被原子预扣推进，snapshot 绝不
-// 能覆盖 live hash 的任何字段。
-// 返回值：0=fence 拦截（不发布）；1=完成初始化；2=hash 已存在，仅刷新 TTL。
-// 并发冲突（WATCH）时重试一次；仍冲突返回错误（由调用方记日志，不影响本次读取）。
+// cacheInitToken publishes database metadata when the cache is cold or its
+// signature no longer verifies. Live quota counters survive repairs because
+// pre-consume can advance Redis before the database catches up, so a repair
+// rewrites metadata and signature while preserving usable counters.
+// Returns 0 when fenced or when an incomplete hash had to be cleared, 1 when
+// the cache was initialized, or 2 when an existing hash was refreshed/repaired.
 func cacheInitToken(token Token) (int, error) {
 	if !common.RedisEnabled || common.RDB == nil {
 		return 0, nil
@@ -234,6 +256,13 @@ func cacheInitToken(token Token) (int, error) {
 	cacheKey := getTokenCacheKey(token.Key)
 	fenceKey := getTokenCacheFenceKey(token.Key)
 	ctx := context.Background()
+	ttl := time.Duration(tokenCacheTTLSeconds()) * time.Second
+	token.CacheExpiresAt = time.Now().Add(ttl).UnixMilli()
+	mac, err := token.cacheMAC()
+	if err != nil {
+		return 0, err
+	}
+	token.CacheMAC = mac
 	var result int
 	attempt := func(tx *redis.Tx) error {
 		fenceExists, err := tx.Exists(ctx, fenceKey).Result()
@@ -248,7 +277,6 @@ func cacheInitToken(token Token) (int, error) {
 		if err != nil {
 			return err
 		}
-		ttl := time.Duration(tokenCacheTTLSeconds()) * time.Second
 		if exists == 1 {
 			hash, err := tx.HGetAll(ctx, cacheKey).Result()
 			if err != nil {
@@ -260,6 +288,21 @@ func cacheInitToken(token Token) (int, error) {
 					return nil
 				})
 				result = 0
+				return err
+			}
+			if !tokenCacheHashSigned(hash, token.Key) {
+				fields := tokenCacheFields(token)
+				for _, field := range []string{"AccessedTime", "RemainQuota", "UsedQuota"} {
+					if value, ok := hash[field]; ok && cacheCounterValue(value) {
+						fields[field] = value
+					}
+				}
+				_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+					pipe.HSet(ctx, cacheKey, fields)
+					pipe.Expire(ctx, cacheKey, ttl)
+					return nil
+				})
+				result = 2
 				return err
 			}
 			_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
@@ -283,7 +326,7 @@ func cacheInitToken(token Token) (int, error) {
 		result = 1
 		return nil
 	}
-	err := common.RDB.Watch(ctx, func(tx *redis.Tx) error {
+	err = common.RDB.Watch(ctx, func(tx *redis.Tx) error {
 		return attempt(tx)
 	}, cacheKey, fenceKey)
 	if err == redis.TxFailedErr {
@@ -295,6 +338,28 @@ func cacheInitToken(token Token) (int, error) {
 		return 0, err
 	}
 	return result, nil
+}
+
+// tokenCacheHashSigned reports whether an existing hash carries a signature
+// that verifies against its own metadata and has not expired.
+func tokenCacheHashSigned(hash map[string]string, key string) bool {
+	var cached Token
+	if err := common.RedisHashDecode(hash, &cached); err != nil {
+		return false
+	}
+	cached.Key = key
+	expected, err := cached.cacheMAC()
+	if err != nil {
+		return false
+	}
+	return validAuthCacheMAC(expected, cached.CacheMAC, cached.CacheExpiresAt)
+}
+
+// cacheCounterValue reports whether a cached field still holds a signed integer
+// so a repair can keep it instead of overwriting a live counter.
+func cacheCounterValue(value string) bool {
+	_, err := strconv.ParseInt(value, 10, 64)
+	return err == nil
 }
 
 func readTokenCacheHash(key string) (map[string]string, error) {
@@ -338,9 +403,11 @@ func readTokenCacheHash(key string) (map[string]string, error) {
 	return data, nil
 }
 
-// cacheGetTokenByKey 从缓存读取 token；残缺的 hash（缺少必备字段）不得作为有效缓存：
-// 只有 cacheInitToken 发布的全字段 snapshot 与守卫式增量才被信任。残缺 hash 触发
-// 上层走 DB 水合路径，而不是把零值/半值当有效余额。
+// cacheGetTokenByKey reads a token from Redis. A hash that is missing
+// required fields or whose signature does not verify is not a valid cache
+// entry: only snapshots published by cacheInitToken carry a signature. Stale
+// or tampered hashes fall back to the database, which repairs the cache on
+// the next read instead of trusting zero or partial values.
 func cacheGetTokenByKey(key string) (*Token, error) {
 	data, err := readTokenCacheHash(key)
 	if err != nil {
@@ -355,6 +422,9 @@ func cacheGetTokenByKey(key string) (*Token, error) {
 	}
 	if !tokenCacheHashComplete(data, token.Id) {
 		return nil, fmt.Errorf("token cache is incomplete or quota fields are invalid")
+	}
+	if !tokenCacheHashSigned(data, key) {
+		return nil, fmt.Errorf("token cache integrity check failed")
 	}
 	token.Key = key
 	return &token, nil

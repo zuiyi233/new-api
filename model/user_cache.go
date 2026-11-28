@@ -50,6 +50,20 @@ type UserBase struct {
 	ConcurrencyOverride *int   `json:"concurrency_override,omitempty"`
 	AuthVersion         int64  `json:"-"`
 	CacheSchema         int    `json:"-"`
+	CacheExpiresAt      int64  `json:"-"`
+	CacheMAC            string `json:"-"`
+}
+
+// cacheMAC signs the metadata the cache is allowed to vouch for. Quota is
+// maintained by the atomic quota-delta paths and is therefore excluded.
+func (user UserBase) cacheMAC() (string, error) {
+	user.Quota = 0
+	return authCacheMAC(getUserCacheKey(user.Id), struct {
+		User           UserBase
+		AuthVersion    int64
+		CacheSchema    int
+		CacheExpiresAt int64
+	}{user, user.AuthVersion, user.CacheSchema, user.CacheExpiresAt})
 }
 
 // userCacheSchemaVersion identifies the current user cache hash schema.
@@ -80,6 +94,10 @@ func (user *UserBase) GetSetting() dkdto.UserSetting {
 }
 
 // getUserCacheKey returns the key for user cache
+// errUserCacheIntegrity marks a cached user hash whose signature does not
+// verify. Callers repair the cache synchronously instead of trusting it.
+var errUserCacheIntegrity = errors.New("user cache integrity check failed")
+
 func getUserCacheKey(userId int) string {
 	return fmt.Sprintf("user:%d", userId)
 }
@@ -150,7 +168,7 @@ func invalidateUserCacheForMutation(userId int) error {
 // becomes an empty-string placeholder) so hashes written by either writer stay
 // interchangeable for userCacheHashComplete. AuthVersion/CacheSchema are
 // carried so the hash satisfies the upstream auth-version floor reader.
-func userCacheFields(user User) map[string]interface{} {
+func userCacheFields(user UserBase) map[string]interface{} {
 	concurrencyOverride := ""
 	if user.ConcurrencyOverride != nil {
 		concurrencyOverride = strconv.Itoa(*user.ConcurrencyOverride)
@@ -167,6 +185,8 @@ func userCacheFields(user User) map[string]interface{} {
 		"ConcurrencyOverride": concurrencyOverride,
 		"AuthVersion":         user.AuthVersion,
 		"CacheSchema":         userCacheSchemaVersion,
+		"CacheExpiresAt":      user.CacheExpiresAt,
+		"CacheMAC":            user.CacheMAC,
 	}
 }
 
@@ -184,6 +204,14 @@ func cacheInitUserBase(user User) (int, error) {
 	cacheKey := getUserCacheKey(user.Id)
 	fenceKey := getUserCacheFenceKey(user.Id)
 	ctx := context.Background()
+	ttl := time.Duration(userCacheTTLSeconds()) * time.Second
+	snapshot := *user.ToBaseUser()
+	snapshot.CacheExpiresAt = time.Now().Add(ttl).UnixMilli()
+	mac, err := snapshot.cacheMAC()
+	if err != nil {
+		return 0, err
+	}
+	snapshot.CacheMAC = mac
 	var result int
 	attempt := func(tx *redis.Tx) error {
 		fenceExists, err := tx.Exists(ctx, fenceKey).Result()
@@ -198,7 +226,6 @@ func cacheInitUserBase(user User) (int, error) {
 		if err != nil {
 			return err
 		}
-		ttl := time.Duration(userCacheTTLSeconds()) * time.Second
 		if exists == 1 {
 			hash, err := tx.HGetAll(ctx, cacheKey).Result()
 			if err != nil {
@@ -212,6 +239,19 @@ func cacheInitUserBase(user User) (int, error) {
 				result = 0
 				return err
 			}
+			if !userCacheHashSigned(hash, user.Id) {
+				fields := userCacheFields(snapshot)
+				if quota, ok := hash["Quota"]; ok && cacheCounterValue(quota) {
+					fields["Quota"] = quota
+				}
+				_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+					pipe.HSet(ctx, cacheKey, fields)
+					pipe.Expire(ctx, cacheKey, ttl)
+					return nil
+				})
+				result = 2
+				return err
+			}
 			_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 				pipe.Expire(ctx, cacheKey, ttl)
 				return nil
@@ -223,7 +263,7 @@ func cacheInitUserBase(user User) (int, error) {
 			return nil
 		}
 		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-			pipe.HSet(ctx, cacheKey, userCacheFields(user))
+			pipe.HSet(ctx, cacheKey, userCacheFields(snapshot))
 			pipe.Expire(ctx, cacheKey, ttl)
 			return nil
 		})
@@ -233,7 +273,7 @@ func cacheInitUserBase(user User) (int, error) {
 		result = 1
 		return nil
 	}
-	err := common.RDB.Watch(ctx, func(tx *redis.Tx) error {
+	err = common.RDB.Watch(ctx, func(tx *redis.Tx) error {
 		return attempt(tx)
 	}, cacheKey, fenceKey)
 	if err == redis.TxFailedErr {
@@ -269,11 +309,30 @@ func getUserCacheFromDB(userId int) (*UserBase, error) {
 // GetUserCache gets complete user cache from hash
 func GetUserCache(userId int) (*UserBase, error) {
 	if common.RedisEnabled {
-		if userCache, err := cacheGetUserBase(userId); err == nil {
+		userCache, err := cacheGetUserBase(userId)
+		if err == nil {
 			return userCache, nil
+		}
+		// A signed hash that no longer verifies is repaired synchronously so the
+		// next read is served from Redis instead of falling back to the database.
+		if errors.Is(err, errUserCacheIntegrity) {
+			return repairUserCacheFromDB(userId)
 		}
 	}
 	return getUserCacheFromDB(userId)
+}
+
+// repairUserCacheFromDB republishes the database snapshot after an integrity
+// failure and returns the authoritative row.
+func repairUserCacheFromDB(userId int) (*UserBase, error) {
+	user, err := GetUserById(userId, false)
+	if err != nil {
+		return nil, err
+	}
+	if _, cacheErr := cacheInitUserBase(*user); cacheErr != nil {
+		common.SysLog("failed to repair user cache: " + cacheErr.Error())
+	}
+	return user.ToBaseUser(), nil
 }
 
 // GetUserCacheForAuth is the authentication-path reader. A cache hit is not
@@ -322,7 +381,6 @@ func GetUserCacheForAuth(userId int) (*UserBase, error) {
 	}
 	return cached, nil
 }
-
 
 // LOCAL-ADAPT: 上游授信事务后的缓存同步入口,委托本地失效语义(cacheIncrUserQuota 同注释)。
 func syncCreditUserQuotaCache(userId int, quota int, operation string) {
@@ -390,7 +448,7 @@ func updateUserSettingCache(userId int, setting string) error {
 // populateUserCache 以本地完整 schema（含 ConcurrencyOverride/AuthVersion/
 // CacheSchema）发布 DB 快照，并记录 committed auth-version floor，使上游
 // auth-version 读取端能拒绝迟到填充。仅在缓存冷且无 mutation fence 时发布
-//（cacheInitUserBase 的 guarded 语义）；floor 通过 publishCommittedUserAuthVersion
+// （cacheInitUserBase 的 guarded 语义）；floor 通过 publishCommittedUserAuthVersion
 // 的 Lua 原子更新。
 func populateUserCache(user User) error {
 	if !common.RedisEnabled || common.RDB == nil {
@@ -409,42 +467,7 @@ func populateUserCache(user User) error {
 // existing user hash without changing the user's authentication version.
 // LOCAL-ADAPT: upstream 2035a82ae verbatim — 供订阅升级/降级与 1B 测试使用。
 func RefreshUserGroupCache(userId int) error {
-	if !common.RedisEnabled {
-		return nil
-	}
-	if userId <= 0 {
-		return fmt.Errorf("invalid user id")
-	}
-	var authoritative User
-	if err := DB.Select("id", "auth_version", commonGroupCol).Where("id = ?", userId).First(&authoritative).Error; err != nil {
-		return err
-	}
-	// Group transitions intentionally keep the same authentication version. A
-	// refresh that read the previous group can therefore arrive after a newer
-	// refresh and still pass the auth-version fence. Re-read after every write
-	// and repair the cache when the authoritative group changed in between.
-	for range 3 {
-		if err := updateUserCacheFieldAtVersion(userId, "Group", authoritative.Group, authoritative.AuthVersion); err != nil {
-			return err
-		}
-
-		var verified User
-		if err := DB.Select("id", "auth_version", commonGroupCol).Where("id = ?", userId).First(&verified).Error; err != nil {
-			return err
-		}
-		if verified.AuthVersion == authoritative.AuthVersion && verified.Group == authoritative.Group {
-			return nil
-		}
-		authoritative = verified
-	}
-
-	// Preserve the freshest snapshot observed even when the row was too busy to
-	// stabilize within the bounded retries. Returning an error lets best-effort
-	// callers emit an operation-specific warning.
-	if err := updateUserCacheFieldAtVersion(userId, "Group", authoritative.Group, authoritative.AuthVersion); err != nil {
-		return err
-	}
-	return fmt.Errorf("user group changed repeatedly during cache refresh")
+	return PublishUserAuthCache(userId)
 }
 
 func cacheGetUserBase(userId int) (*UserBase, error) {
@@ -478,6 +501,9 @@ func cacheGetUserBase(userId int) (*UserBase, error) {
 	if err := common.RedisHashDecode(hash, &userCache); err != nil {
 		return nil, err
 	}
+	if !userCacheHashSigned(hash, userId) {
+		return nil, fmt.Errorf("%w: %s", errUserCacheIntegrity, key)
+	}
 	return &userCache, nil
 }
 
@@ -485,6 +511,23 @@ func cacheGetUserBase(userId int) (*UserBase, error) {
 // redisHashEncode 按结构体 Go 字段名写入所有字段，含 nil 指针的空字符串占位）。
 // 只有全部字段齐备且 Id 与请求 userId 一致的 hash 才被视为完整用户缓存。
 var userCacheRequiredFields = []string{"Id", "Group", "Role", "Email", "Quota", "Status", "Username", "Setting", "ConcurrencyOverride"}
+
+// userCacheHashSigned reports whether an existing hash carries a signature that
+// verifies against its own metadata and has not expired.
+func userCacheHashSigned(hash map[string]string, userId int) bool {
+	var cached UserBase
+	if err := common.RedisHashDecode(hash, &cached); err != nil {
+		return false
+	}
+	if cached.Id != userId {
+		return false
+	}
+	expected, err := cached.cacheMAC()
+	if err != nil {
+		return false
+	}
+	return validAuthCacheMAC(expected, cached.CacheMAC, cached.CacheExpiresAt)
+}
 
 // userCacheHashComplete 校验 hash 是否包含本地定义的完整 cache schema。
 func userCacheHashComplete(hash map[string]string) bool {
