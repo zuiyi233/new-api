@@ -197,9 +197,36 @@ func LookupHostProtocolOperation(method, path string) (string, HostProtocolOpera
 	return "", HostProtocolOperation{}, false
 }
 
+// RouteBinding is one address a plugin serves. Besides each declared route the
+// host registers its copy under /{key} (Pinned), which always reaches this
+// plugin. A declared route whose first segment is the key, or a proper prefix
+// of it (/ali for alibaba, /suno for sunoapi), already does (OwnPrefix) and
+// gets no copy.
 type RouteBinding struct {
-	Plugin *LoadedPlugin
-	Route  Route
+	Plugin    *LoadedPlugin
+	Route     Route
+	Pinned    bool
+	OwnPrefix bool
+}
+
+// RouteGroup is one method and path shape of the inner router with every
+// binding that serves it, in ascending key order. GinPath names each wildcard
+// by its segment position (:s2, *s3), so bindings that name the same position
+// differently share one registration.
+type RouteGroup struct {
+	Method   string
+	Shape    string
+	GinPath  string
+	Bindings []RouteBinding
+}
+
+// SkippedRoute is a declared top-level route the gateway does not register;
+// the plugin's /{key} copy still serves it. Reason is host_namespace,
+// host_route or key_namespace.
+type SkippedRoute struct {
+	PluginKey string
+	Route     Route
+	Reason    string
 }
 
 // FileReference returns the opaque ref of the index-th uploaded file in a
@@ -238,13 +265,16 @@ func ParseFileReference(ref string) (field string, index int, ok bool) {
 // routing hooks. RequestBody contains decoded JSON or multipart text fields;
 // raw binary and multipart file bytes remain host-owned.
 type RouteRequestContext struct {
-	Path        string              `json:"path"`
-	Method      string              `json:"method"`
-	Params      map[string]string   `json:"params"`
-	Query       map[string][]string `json:"query"`
-	Body        any                 `json:"body"`
-	Files       []map[string]any    `json:"-"`
-	RequestBody any                 `json:"-"`
+	Path   string              `json:"path"`
+	Method string              `json:"method"`
+	Params map[string]string   `json:"params"`
+	Query  map[string][]string `json:"query"`
+	Body   any                 `json:"body"`
+	// Headers is the client's request headers without gateway credentials,
+	// which hooks read as requestHeaders.
+	Headers     map[string]string `json:"-"`
+	Files       []map[string]any  `json:"-"`
+	RequestBody any               `json:"-"`
 	// BodyText is the JSON body as the client sent it, which JSValueFor
 	// gives to plugins that preserve JSON order; Body stays the Go value the
 	// host reads. Body storage never changes these bytes, which the engine
@@ -257,19 +287,23 @@ type RouteRequestContext struct {
 // unchanged while a hook runs. Missing params and query still reach hooks as
 // empty objects rather than null.
 func (r RouteRequestContext) JSValue() map[string]any {
-	params, query := r.Params, r.Query
+	params, query, headers := r.Params, r.Query, r.Headers
 	if params == nil {
 		params = map[string]string{}
 	}
 	if query == nil {
 		query = map[string][]string{}
 	}
+	if headers == nil {
+		headers = map[string]string{}
+	}
 	return map[string]any{
-		"path":   r.Path,
-		"method": r.Method,
-		"params": params,
-		"query":  query,
-		"body":   r.Body,
+		"path":           r.Path,
+		"method":         r.Method,
+		"params":         params,
+		"query":          query,
+		"requestHeaders": headers,
+		"body":           r.Body,
 	}
 }
 
@@ -470,9 +504,6 @@ func validateRoute(route *Route) error {
 		if !pathNamePattern.MatchString(route.TaskIDParam) {
 			return fmt.Errorf("query route %s %s has invalid taskIdParam %q", route.Method, route.Path, route.TaskIDParam)
 		}
-		if !pathHasParameter(route.Path, route.TaskIDParam) {
-			return fmt.Errorf("query route %s %s must contain :%s", route.Method, route.Path, route.TaskIDParam)
-		}
 	case RouteTypeDynamic:
 		if route.Decode == "" || route.Render == "" || route.TaskIDParam != "" {
 			return fmt.Errorf("dynamic route %s %s must declare decode and render and must not declare taskIdParam", route.Method, route.Path)
@@ -519,6 +550,37 @@ func validateModelScope(models []string, subject string) error {
 
 func pathHasParameter(routePath, name string) bool {
 	return slices.Contains(strings.Split(routePath, "/"), ":"+name)
+}
+
+// TaskIDInQuery reports whether a query route reads its task id from the
+// query string, as the MiniMax v1 query does (?task_id=): the route's path
+// has no parameter named taskIdParam.
+func (r Route) TaskIDInQuery() bool {
+	return r.Type == RouteTypeQuery && !pathHasParameter(r.Path, r.TaskIDParam)
+}
+
+// routeHasOwnPrefix reports whether a declared route already lives under the
+// plugin's own address: its first segment is the key or a proper prefix of it.
+func routeHasOwnPrefix(key, routePath string) bool {
+	first, _, _ := strings.Cut(strings.TrimPrefix(routePath, "/"), "/")
+	return first != "" && strings.HasPrefix(key, first)
+}
+
+// PluginRouteBindings returns the addresses plugin serves: each declared route
+// and, unless the route lives under the plugin's own prefix, its /{key} copy.
+func PluginRouteBindings(plugin *LoadedPlugin) []RouteBinding {
+	key := plugin.Meta.Key
+	bindings := make([]RouteBinding, 0, 2*len(plugin.Meta.Routes))
+	for _, route := range plugin.Meta.Routes {
+		if routeHasOwnPrefix(key, route.Path) {
+			bindings = append(bindings, RouteBinding{Plugin: plugin, Route: route, OwnPrefix: true})
+			continue
+		}
+		pinned := route
+		pinned.Path = "/" + key + route.Path
+		bindings = append(bindings, RouteBinding{Plugin: plugin, Route: route}, RouteBinding{Plugin: plugin, Route: pinned, Pinned: true})
+	}
+	return bindings
 }
 
 func ResolveRouteAction(route Route, resolvedAction string) string {

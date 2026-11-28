@@ -42,6 +42,10 @@ type RequestDescriptor struct {
 	// BodyText is the body as JSON.stringify wrote it, for a plugin that
 	// preserves JSON order: the upstream gets the members in that order.
 	BodyText json.RawMessage `json:"-"`
+	// ContentPath and MimeType are read from buildContentRequest only: the
+	// artifact's bytes are a base64 string at that path of the JSON reply.
+	ContentPath []any  `json:"contentPath"`
+	MimeType    string `json:"mimeType"`
 }
 
 // RequestPart is one part of a multipart request descriptor.
@@ -67,6 +71,8 @@ type orderedRequestDescriptor struct {
 	RewriteModel   string            `json:"rewriteModel"`
 	BodyType       string            `json:"bodyType"`
 	Parts          []RequestPart     `json:"parts"`
+	ContentPath    []any             `json:"contentPath"`
+	MimeType       string            `json:"mimeType"`
 }
 
 // CallRequestDescriptor runs a request-building hook. A plugin that preserves
@@ -86,6 +92,7 @@ func (p *LoadedPlugin) CallRequestDescriptor(ctx context.Context, hook string, a
 		ResponseType: ordered.ResponseType, URL: ordered.URL, Method: ordered.Method, Headers: ordered.Headers,
 		Credentialless: ordered.Credentialless, Action: ordered.Action, Model: ordered.Model,
 		RewriteModel: ordered.RewriteModel, BodyType: ordered.BodyType, Parts: ordered.Parts,
+		ContentPath: ordered.ContentPath, MimeType: ordered.MimeType,
 	}
 	switch {
 	case len(ordered.Body) == 0 || string(ordered.Body) == "null":
@@ -222,7 +229,7 @@ func ValidateArtifacts(value any) ([]Artifact, error) {
 		if rawMimeType, exists := item["mimeType"]; exists {
 			var mimeTypeOK bool
 			mimeType, mimeTypeOK = rawMimeType.(string)
-			if !mimeTypeOK {
+			if !mimeTypeOK || len(mimeType) > 255 || strings.ContainsAny(mimeType, "\r\n") {
 				return nil, fmt.Errorf("plugin artifact has invalid mimeType")
 			}
 		}

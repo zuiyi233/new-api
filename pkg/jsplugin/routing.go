@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -43,10 +45,15 @@ type PinnedPlugin struct {
 	Plugin     *LoadedPlugin
 }
 
+// PinnedRoute carries the generation and the bindings of the matched native
+// route. Plugin and Route name the binding that decodes or renders; on a path
+// several plugins declare, Candidates lists them all and distribution may
+// rebind Plugin and Route to the candidate the selected channel executes.
 type PinnedRoute struct {
 	Generation *RoutingGeneration
 	Plugin     *LoadedPlugin
 	Route      Route
+	Candidates []RouteBinding
 }
 
 // PinnedEndpoint carries the exact generation and endpoint candidates selected
@@ -85,12 +92,16 @@ type RoutingGeneration struct {
 	modelPlugins         map[string][]*LoadedPlugin
 	canonicalModelByFold map[string]string
 	byChannelType        map[int]*LoadedPlugin
-	routeIndex           map[string]RouteBinding
+	routeIndex           map[string][]RouteBinding
 	protocolIndex        map[string][]ProtocolBinding
 	plugins              []*LoadedPlugin
 	routes               []RouteBinding
 	runtime              http.Handler
 	retainCurrent        map[string]struct{}
+	// factoryKeys are the keys of the built-in plugins, overridden or
+	// switched off in this generation included.
+	factoryKeys map[string]struct{}
+	skipped     []SkippedRoute
 }
 
 func (g *RoutingGeneration) Get(key string) (*LoadedPlugin, bool) {
@@ -149,22 +160,32 @@ func (g *RoutingGeneration) CanonicalModel(model string) (string, bool) {
 	return declared, ok
 }
 
-// LookupDeclaredRoute resolves a manifest path declaration. It does not match
-// an incoming concrete URL; runtime matching is delegated to Gin.
+// LookupDeclaredRoute resolves a manifest path declaration, or its /{key}
+// copy, to the first binding in ascending key order. It does not match an
+// incoming concrete URL; runtime matching is delegated to Gin.
 func (g *RoutingGeneration) LookupDeclaredRoute(method, path string) (RouteBinding, bool) {
-	if g == nil {
+	bindings := g.LookupDeclaredRoutes(method, path)
+	if len(bindings) == 0 {
 		return RouteBinding{}, false
+	}
+	return bindings[0], true
+}
+
+// LookupDeclaredRoutes returns every binding of a path shape, in ascending
+// key order.
+func (g *RoutingGeneration) LookupDeclaredRoutes(method, path string) []RouteBinding {
+	if g == nil {
+		return nil
 	}
 	normalizedMethod, err := NormalizeRouteMethod(method)
 	if err != nil {
-		return RouteBinding{}, false
+		return nil
 	}
 	shape, err := RoutePathShape(path)
 	if err != nil {
-		return RouteBinding{}, false
+		return nil
 	}
-	binding, ok := g.routeIndex[normalizedMethod+" "+shape]
-	return binding, ok
+	return slices.Clone(g.routeIndex[normalizedMethod+" "+shape])
 }
 
 func (g *RoutingGeneration) LookupEndpoint(method, path, model string) (ProtocolBinding, bool) {
@@ -210,6 +231,93 @@ func (g *RoutingGeneration) Routes() []RouteBinding {
 	return append([]RouteBinding(nil), g.routes...)
 }
 
+// RouteGroups returns the inner router's registrations: one per method and
+// path shape, without the skipped routes.
+func (g *RoutingGeneration) RouteGroups() []RouteGroup {
+	if g == nil {
+		return nil
+	}
+	skipped := make(map[string]struct{}, len(g.skipped))
+	for _, route := range g.skipped {
+		skipped[route.PluginKey+" "+route.Route.Method+" "+route.Route.Path] = struct{}{}
+	}
+	groups := make([]RouteGroup, 0, len(g.routes))
+	positions := make(map[string]int, len(g.routes))
+	for _, binding := range g.routes {
+		if _, skip := skipped[binding.Plugin.Meta.Key+" "+binding.Route.Method+" "+binding.Route.Path]; skip {
+			continue
+		}
+		shape, err := RoutePathShape(binding.Route.Path)
+		if err != nil {
+			continue
+		}
+		indexKey := binding.Route.Method + " " + shape
+		position, exists := positions[indexKey]
+		if !exists {
+			segments := strings.Split(strings.TrimPrefix(shape, "/"), "/")
+			for index, segment := range segments {
+				if segment == ":" || segment == "*" {
+					segments[index] = segment + "s" + strconv.Itoa(index)
+				}
+			}
+			position = len(groups)
+			positions[indexKey] = position
+			groups = append(groups, RouteGroup{Method: binding.Route.Method, Shape: shape, GinPath: "/" + strings.Join(segments, "/")})
+		}
+		groups[position].Bindings = append(groups[position].Bindings, binding)
+	}
+	return groups
+}
+
+// RouteParams names the inner router's positional wildcards after the
+// parameters route declares.
+func RouteParams(params gin.Params, route Route) map[string]string {
+	named := make(map[string]string, len(params))
+	for index, segment := range strings.Split(strings.TrimPrefix(route.Path, "/"), "/") {
+		name, wildcard := strings.CutPrefix(segment, ":")
+		if !wildcard {
+			name, wildcard = strings.CutPrefix(segment, "*")
+		}
+		if !wildcard {
+			continue
+		}
+		if value, found := params.Get("s" + strconv.Itoa(index)); found {
+			named[name] = value
+		}
+	}
+	return named
+}
+
+// FactoryKey reports whether key belongs to a built-in plugin, whether or not
+// an override or the disabled list replaces it in this generation.
+func (g *RoutingGeneration) FactoryKey(key string) bool {
+	if g == nil {
+		return false
+	}
+	_, found := g.factoryKeys[key]
+	return found
+}
+
+// SkippedRoutes returns the declared top-level routes the gateway does not
+// register.
+func (g *RoutingGeneration) SkippedRoutes() []SkippedRoute {
+	if g == nil {
+		return nil
+	}
+	return slices.Clone(g.skipped)
+}
+
+// WithSkippedRoutes returns a shallow immutable copy that leaves the given
+// routes out of RouteGroups. Callers use it before publication.
+func (g *RoutingGeneration) WithSkippedRoutes(skipped []SkippedRoute) *RoutingGeneration {
+	if g == nil {
+		return nil
+	}
+	prepared := *g
+	prepared.skipped = slices.Clone(skipped)
+	return &prepared
+}
+
 // RuntimeHandler is the inner router built for this exact generation. It is
 // published in the same atomic pointer as the routing indexes.
 func (g *RoutingGeneration) RuntimeHandler() http.Handler {
@@ -253,6 +361,7 @@ func (g *RoutingGeneration) RebuildWithPlugins(plugins []*LoadedPlugin) (*Routin
 	}
 	rebuilt.PublishedAt = g.PublishedAt
 	rebuilt.retainCurrent = cloneStringSet(g.retainCurrent)
+	rebuilt.factoryKeys = g.factoryKeys
 	return rebuilt, nil
 }
 
@@ -383,7 +492,7 @@ func buildRoutingGenerationFromPlugins(effective map[string]*LoadedPlugin, numbe
 		modelPlugins:         make(map[string][]*LoadedPlugin),
 		canonicalModelByFold: make(map[string]string),
 		byChannelType:        make(map[int]*LoadedPlugin),
-		routeIndex:           make(map[string]RouteBinding),
+		routeIndex:           make(map[string][]RouteBinding),
 		protocolIndex:        make(map[string][]ProtocolBinding),
 		plugins:              make([]*LoadedPlugin, 0, len(effective)),
 	}
@@ -420,17 +529,15 @@ func buildRoutingGenerationFromPlugins(effective map[string]*LoadedPlugin, numbe
 			generation.byChannelType[channelType] = plugin
 		}
 
-		for _, route := range plugin.Meta.Routes {
-			shape, err := RoutePathShape(route.Path)
+		// Plugins may share a path shape; the request resolves which one
+		// serves it (see PinnedRoute).
+		for _, binding := range PluginRouteBindings(plugin) {
+			shape, err := RoutePathShape(binding.Route.Path)
 			if err != nil {
 				return nil, err
 			}
-			indexKey := route.Method + " " + shape
-			if other, exists := generation.routeIndex[indexKey]; exists {
-				return nil, fmt.Errorf("plugin %s route %s %s conflicts with plugin %s route %s", plugin.Meta.Key, route.Method, route.Path, other.Plugin.Meta.Key, other.Route.Path)
-			}
-			binding := RouteBinding{Plugin: plugin, Route: route}
-			generation.routeIndex[indexKey] = binding
+			indexKey := binding.Route.Method + " " + shape
+			generation.routeIndex[indexKey] = append(generation.routeIndex[indexKey], binding)
 			generation.routes = append(generation.routes, binding)
 		}
 

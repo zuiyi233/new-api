@@ -12,7 +12,6 @@ import (
 // namespaces, such as /api, follow the outer router's static routes and are
 // decided at admission.
 var reservedRouteNamespaces = []string{
-	"/api",
 	"/assets",
 	"/setup",
 	"/v1/tasks",

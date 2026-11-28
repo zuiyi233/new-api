@@ -35,8 +35,10 @@ type (
 	ResultError            = pluginkit.ResultError
 	Route                  = pluginkit.Route
 	RouteBinding           = pluginkit.RouteBinding
+	RouteGroup             = pluginkit.RouteGroup
 	RouteRequestContext    = pluginkit.RouteRequestContext
 	RouteType              = pluginkit.RouteType
+	SkippedRoute           = pluginkit.SkippedRoute
 	SubmitResponse         = pluginkit.SubmitResponse
 	TaskResult             = pluginkit.TaskResult
 	UnknownMetaFieldError  = pluginkit.UnknownMetaFieldError
@@ -99,6 +101,7 @@ var (
 	NormalizeRouteMethod        = pluginkit.NormalizeRouteMethod
 	NormalizeRoutePath          = pluginkit.NormalizeRoutePath
 	ParseFileReference          = pluginkit.ParseFileReference
+	PluginRouteBindings         = pluginkit.PluginRouteBindings
 	ResolveRouteAction          = pluginkit.ResolveRouteAction
 	RoutePathShape              = pluginkit.RoutePathShape
 	SchemaV1                    = pluginkit.SchemaV1
@@ -109,6 +112,7 @@ var (
 	ValidPluginKey              = pluginkit.ValidPluginKey
 	ValidateArtifacts           = pluginkit.ValidateArtifacts
 	ValidateIconImage           = pluginkit.ValidateIconImage
+	ValidateJSONPath            = pluginkit.ValidateJSONPath
 	ValidateRequestHeaders      = pluginkit.ValidateRequestHeaders
 	ValidateRequestURL          = pluginkit.ValidateRequestURL
 	ValidateV1Meta              = pluginkit.ValidateV1Meta
