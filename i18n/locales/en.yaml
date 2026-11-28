@@ -123,6 +123,9 @@ quota.insufficient: "Insufficient quota"
 quota.warning_invalid: "Invalid warning type"
 relay.task_usage_price_unsupported: "Model {{.Model}} uses a task usage expression; configure ordinary relay pricing and separate plugin billing expressions"
 relay.shared_task_price_needs_override: "Model {{.Model}} shares its billing expression with task plugin {{.Plugin}}; configure a separate plugin billing expression before using ordinary relay pricing"
+relay.request_rejected: "Request rejected by policy"
+relay.request_plugin_failed: "A request plugin failed"
+relay.response_rejected: "Response stopped by policy"
 quota.threshold_gt_zero: "Warning threshold must be greater than 0"
 
 # Subscription messages

@@ -209,26 +209,6 @@ type RouteBinding struct {
 	OwnPrefix bool
 }
 
-// RouteGroup is one method and path shape of the inner router with every
-// binding that serves it, in ascending key order. GinPath names each wildcard
-// by its segment position (:s2, *s3), so bindings that name the same position
-// differently share one registration.
-type RouteGroup struct {
-	Method   string
-	Shape    string
-	GinPath  string
-	Bindings []RouteBinding
-}
-
-// SkippedRoute is a declared top-level route the gateway does not register;
-// the plugin's /{key} copy still serves it. Reason is host_route or
-// key_namespace.
-type SkippedRoute struct {
-	PluginKey string
-	Route     Route
-	Reason    string
-}
-
 // FileReference returns the opaque ref of the index-th uploaded file in a
 // multipart field. The first file keeps the historical `request_file:<field>`
 // spelling; later files in the same repeated field (`image[]`, `image[]`)

@@ -141,6 +141,9 @@ const (
 const (
 	MsgRelayTaskUsagePriceUnsupported    = "relay.task_usage_price_unsupported"
 	MsgRelaySharedTaskPriceNeedsOverride = "relay.shared_task_price_needs_override"
+	MsgRelayRequestRejected              = "relay.request_rejected"
+	MsgRelayRequestPluginFailed          = "relay.request_plugin_failed"
+	MsgRelayResponseRejected             = "relay.response_rejected"
 )
 
 // Subscription related messages

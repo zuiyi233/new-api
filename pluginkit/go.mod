@@ -3,7 +3,7 @@ module github.com/QuantumNous/new-api/pluginkit
 go 1.25.1
 
 require (
-	github.com/MoeForge/moego v0.1.0-alpha.3
+	github.com/MoeForge/moego v0.1.0-alpha.5
 	github.com/MoeForge/moejs v0.1.0
 	github.com/QuantumNous/new-api/relaykit v0.0.0
 	github.com/golang-jwt/jwt/v5 v5.3.0
