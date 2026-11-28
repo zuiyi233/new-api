@@ -38,8 +38,8 @@
 | M5 前端语言包：en.json ↔ zh/fr/ja/ru/vi.json | 〃 | ja.json 叶子键 | 6692 | ✓ 一致 | 两侧各 6692 项，完全相同 |
 | M5 前端语言包：en.json ↔ zh/fr/ja/ru/vi.json | 〃 | ru.json 叶子键 | 6692 | ✓ 一致 | 两侧各 6692 项，完全相同 |
 | M5 前端语言包：en.json ↔ zh/fr/ja/ru/vi.json | 〃 | vi.json 叶子键 | 6692 | ✓ 一致 | 两侧各 6692 项，完全相同 |
-| M6 任务插件 manifest 字段：registry.go 白名单 ↔ v1.schema.json ↔ v1.d.ts | pkg/jsplugin/registry.go decodeMeta 白名单 | docs/plugin-api/v1.schema.json properties | 23 | ✓ 已登记差异 5 项（见说明） | 仅登记内的 5 项差异，见台账 docs/symbol-map.accepted.json |
-| M6 任务插件 manifest 字段：registry.go 白名单 ↔ v1.schema.json ↔ v1.d.ts | 〃 | docs/plugin-api/v1.d.ts interface Meta 成员 | 23 | ✓ 已登记差异 5 项（见说明） | 仅登记内的 5 项差异，见台账 docs/symbol-map.accepted.json |
+| M6 任务插件 manifest 字段：meta.go 白名单 ↔ v1.schema.json ↔ v1.d.ts | pluginkit/meta.go decodeMeta 白名单 | pluginkit/v1.schema.json properties | 23 | ✓ 已登记差异 5 项（见说明） | 仅登记内的 5 项差异，见台账 docs/symbol-map.accepted.json |
+| M6 任务插件 manifest 字段：meta.go 白名单 ↔ v1.schema.json ↔ v1.d.ts | 〃 | pluginkit/v1.d.ts interface Meta 成员 | 23 | ✓ 已登记差异 5 项（见说明） | 仅登记内的 5 项差异，见台账 docs/symbol-map.accepted.json |
 | M7 默认前端 ↔ 上游 classic 前端（web/default vs web） | web/default/src/features/usage-logs/constants.ts#MJ_TASK_TYPES 键 | web/src/features/usage-logs/constants.ts#MJ_TASK_TYPES 键 | 18 | ✓ 一致 | 两侧各 18 项，完全相同 |
 | M8 数据库表名：AutoMigrate 模型 + 显式 TableName() ↔ 裸 SQL 里的表名 | 已知表集合 | model/ 裸 SQL 表名 | 11 | ✓ 一致 | 基准 81 项 / 对照侧 11 项，子集校验通过（基准独有 70 项不算漂移） |
 | M9 默认端口 3000：Go 默认值 ↔ Dockerfile ↔ docker-compose ↔ .env.example | common/init.go 默认端口 | Dockerfile EXPOSE | 1 | ✓ 一致 | 两侧各 1 项，完全相同 |
@@ -56,7 +56,7 @@
 - **M3** 渠道类型：前端 CHANNEL_TYPES ↔ 后端 ChannelTypeNames —— 前端漏收新渠道号 → 渠道表单里选不到；前端出现后端没有的号 → 存了也用不了。基准取后端，前端必须是其子集。
 - **M4** 后端消息 ID：i18n/keys.go ↔ i18n/locales/*.yaml —— yaml 缺键时 T() 回落成消息 ID 原文，用户会看到 common.invalid_params 这类裸键。（已登记差异：后端 zh-TW 语言包缺 22 个键（email.binding.* / email.security_notice.* / channel.notify_* 等，见 docs/symbol-map.md 的 M4 行）——真缺陷待补翻译；前端已有意删除 zh-TW，但后端 i18n.SupportedLanguages 仍支持它，繁体用户会拿到回落文案。）
 - **M5** 前端语言包：en.json ↔ zh/fr/ja/ru/vi.json —— 缺键的语言直接回落中文或裸英文键名；新增文案必须六语同补，脚本会列出具体缺键。
-- **M6** 任务插件 manifest 字段：registry.go 白名单 ↔ v1.schema.json ↔ v1.d.ts —— 白名单漏字段 → 上传插件直接报 unknown field；schema/d.ts 漏字段 → 插件作者按文档写却被拒。（已登记差异：registry.go 白名单比 v1.schema.json / v1.d.ts 多出 5 个已废弃字段（channelType、compatibleChannelTypes、endpoints、submitPaths、actions），代码里只为给出定向报错而保留，文档故意不发布——属设计意图，非漂移。）
+- **M6** 任务插件 manifest 字段：registry.go 白名单 ↔ v1.schema.json ↔ v1.d.ts —— 白名单漏字段 → 上传插件直接报 unknown field；schema/d.ts 漏字段 → 插件作者按文档写却被拒。（已登记差异：meta.go 白名单比 v1.schema.json / v1.d.ts 多出 5 个已废弃字段（channelType、compatibleChannelTypes、endpoints、submitPaths、actions），代码里只为给出定向报错而保留，文档故意不发布——属设计意图，非漂移。）
 - **M7** 默认前端 ↔ 上游 classic 前端（web/default vs web） —— 本地二开靠人工把 classic 的功能搬到 default；同名常量分叉即两端行为不一致，且不会有报错。
 - **M8** 数据库表名：AutoMigrate 模型 + 显式 TableName() ↔ 裸 SQL 里的表名 —— 改模型名或加显式 TableName 后，裸 SQL 里写死的表名不会报错，只会在运行时找不到表。
 - **M9** 默认端口 3000：Go 默认值 ↔ Dockerfile ↔ docker-compose ↔ .env.example —— 任一处单独改端口，容器能起但健康检查/回调地址会指向错口。
@@ -80,8 +80,8 @@
 | common.OptionMap | common/constants.go | L56 | common/email.go#SendEmail:81；controller/deployment.go#getIoAPIKey:18；controller/misc.go#GetStatus:111；controller/option.go#GetOptions:795；middleware/header_nav.go#getHeaderNavAccess:24；model/chat_log.go#loadChatLogFiltersFromDB:104；…(+6) | 全进程唯一的系统配置内存表（键数见第五节，由 InitOptionMap 播种）。写读都经它，复制一份就会让管理台保存的值与运行时变量脱节。 |
 | model.IsKnownOptionKey | model/option.go | L952-L973 | controller/option.go#isKnownUpdateOptionKey:1316 | options 写入白名单：不在 OptionMap、也不在 config.GlobalConfig 前缀里的键一律拒绝。新增可调项没在这里登记，前端保存会静默失效。 |
 | config.GlobalConfig | setting/config/config.go | L19 | model/option.go#InitOptionMap:205；setting/billing_setting/tiered_billing.go#init:45；setting/console_setting/config.go#init:33；setting/model_setting/claude.go#init:41；setting/model_setting/gemini.go#init:62；setting/model_setting/global.go#init:73；…(+23) | 配置段注册中心（27 个 Register 段，清单见第五节）。段名或 json 标签变更后，DB 里的旧 option 值再也反序列化不回来。 |
-| jsplugin.APIVersion1 | pkg/jsplugin/registry.go | L29 | （无生产引用） | 任务插件 manifest 的协议版本；校验发生在同包的 decodeMeta 里，docs/plugin-api/v1.* 三份表示必须同步递增（镜像组 M6）。 |
-| jsplugin.decodeMeta 字段白名单 | pkg/jsplugin/registry.go | L1025 | — | 上传插件时 manifest 允许出现的字段清单。少一个字段 → 官方市场下发的插件直接被拒（unknown field），多一个字段 → 文档与实现脱节。 |
+| pluginkit.APIVersion1 | pluginkit/meta.go | L29 | （无生产引用） | 任务插件 manifest 的协议版本；校验发生在同模块的 meta.go decodeMeta 里，pluginkit/v1.* 三份表示必须同步递增（镜像组 M6）。 |
+| pluginkit.decodeMeta 字段白名单 | pluginkit/meta.go | L1025 | — | 上传插件时 manifest 允许出现的字段清单。少一个字段 → 官方市场下发的插件直接被拒（unknown field），多一个字段 → 文档与实现脱节。 |
 | plugins.taskPlugins (go:embed tasks) | plugins/embed.go | L12 | — | 12 个内置任务插件以目录形式嵌入二进制；目录改名或新增都会改变可选平台集合，需与 taskPluginKeys 和前端平台下拉一起看。 |
 | ratio_setting.defaultModelRatio | setting/ratio_setting/model_ratio.go | L28 | — | 约 240 条模型倍率内置默认，运行期可被 DB 覆盖（model/model_pricing_config.go）。改这里只影响“从未被管理员设置过”的模型，别指望它覆盖已有定价行。 |
 | model.modelPricingOptionKeys | model/model_pricing_config.go | L66 | — | DB 覆盖层认识的定价 option 键清单，和 ratio_setting 的默认表成对维护；漏一项会让该定价设置在重启后丢失。 |
@@ -165,7 +165,7 @@ option 键样例（按字典序前 12 个）：About、AudioCompletionRatio、Au
 | --- | --- | --- | --- | --- |
 | web/default/src/i18n/locales/{en,zh,fr,ja,ru,vi}.json | web/default/src/i18n/config.ts | L24 | — | 前端文案六语包，键集必须对齐（M5）。少键的语言直接回落，不报错、只是界面变英文。 |
 | i18n/locales/{en,zh-CN,zh-TW}.yaml | i18n/i18n.go | L25 | — | 后端消息目录，键来自 i18n/keys.go 常量值（M4）。zh-TW 在这里仍然是受支持语言，与前端有意删除 zh-TW 的口径不同。 |
-| docs/plugin-api/v1.md + v1.schema.json + v1.d.ts | docs/plugin-api/v1.schema.json | L7 | — | 同一份插件契约的三份手工表示（文档/JSON Schema/TS 类型），加上 registry.go 白名单共四处；任一处漏字段都会让插件作者被拒或写出无效 manifest（M6）。 |
+| pluginkit/v1.md + v1.schema.json + v1.d.ts | pluginkit/v1.schema.json | L7 | — | 同一份插件契约的三份手工表示（文档/JSON Schema/TS 类型），加上 meta.go 白名单共四处；任一处漏字段都会让插件作者被拒或写出无效 manifest（M6）。 |
 | docs/openapi/api.json | docs/openapi/api.json | L61 | — | 对外接口文档，与 router 注册无生成关系、纯手写；文档只覆盖一部分路由前缀（缺口规模见 M12），改路由后要单独同步。 |
 | plugins/tasks/<plugin>/plugin.js | plugins/embed.go | L16 | — | 内置插件目录本身即注册表，meta.key 必须与 relay 的 taskPluginKeys 值一致（M10），usageSchema 的数字字段同时是计费单价入口。 |
 | VERSION | makefile | L19 | — | 仓库里是刻意的空文件（上游 f4450040b 只放了空壳），真实版本号靠构建注入：makefile 的 VITE_REACT_APP_VERSION 与 Go 侧 env VERSION。两条注入链路口径不一致时，前端关于页与 /api/status 显示的版本会分叉。 |

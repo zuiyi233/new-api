@@ -4,8 +4,15 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +24,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/pluginkit"
 	"github.com/gin-contrib/gzip"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -914,4 +922,47 @@ func TestSecurityRoutesDisableCachingBeforeAuthentication(t *testing.T) {
 			assert.Contains(t, response.Header().Get("Cache-Control"), "no-store")
 		})
 	}
+}
+
+// pluginkit.NewAPIReservedKeys lists the keys whose /{key} address collides
+// with a host path: api, the first segment of each route SetRouter registers
+// before the plugin router and of each reserved route namespace, and the
+// prefixes built-in plugins own.
+func TestNewAPIReservedKeysMatchHostRoutes(t *testing.T) {
+	outer := gin.New()
+	SetApiRouter(outer)
+	SetDashboardRouter(outer)
+	SetRelayRouter(outer)
+	SetTaskPluginProtocolRouter(outer)
+	SetVideoRouter(outer)
+	SetTaskRouter(outer)
+	keys := map[string]struct{}{"api": {}}
+	addFirstSegment := func(path string) {
+		first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+		if first != "" && !strings.HasPrefix(first, ":") && !strings.HasPrefix(first, "*") {
+			keys[first] = struct{}{}
+		}
+	}
+	for _, route := range outer.Routes() {
+		addFirstSegment(route.Path)
+	}
+	// The namespaces are unexported in pkg/jsplugin; read them from its source.
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "pkg", "jsplugin", "host.go"), nil, 0)
+	require.NoError(t, err)
+	namespaces := 0
+	ast.Inspect(file, func(node ast.Node) bool {
+		spec, ok := node.(*ast.ValueSpec)
+		if !ok || len(spec.Names) != 1 || spec.Names[0].Name != "reservedRouteNamespaces" {
+			return true
+		}
+		for _, element := range spec.Values[0].(*ast.CompositeLit).Elts {
+			namespace, unquoteErr := strconv.Unquote(element.(*ast.BasicLit).Value)
+			require.NoError(t, unquoteErr)
+			addFirstSegment(namespace)
+			namespaces++
+		}
+		return false
+	})
+	require.NotZero(t, namespaces)
+	assert.Equal(t, slices.Sorted(maps.Keys(keys)), pluginkit.NewAPIReservedKeys())
 }

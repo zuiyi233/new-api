@@ -362,7 +362,7 @@ func (ix *Index) extraDataFiles(root string) []string {
 		"web/default/src/i18n/locales/ja.json",
 		"web/default/src/i18n/locales/ru.json",
 		"web/default/src/i18n/locales/vi.json",
-		"docs/plugin-api/v1.schema.json",
+		"pluginkit/v1.schema.json",
 		"docs/openapi/api.json",
 	} {
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err == nil {
@@ -2065,17 +2065,17 @@ func mirrorSpecs() []mirror {
 			targets: mkLocaleSides("web/default/src/i18n/locales/", []string{"zh", "fr", "ja", "ru", "vi"}),
 		},
 		{
-			id: "M6", title: "任务插件 manifest 字段：registry.go 白名单 ↔ v1.schema.json ↔ v1.d.ts",
+			id: "M6", title: "任务插件 manifest 字段：meta.go 白名单 ↔ v1.schema.json ↔ v1.d.ts",
 			note: "白名单漏字段 → 上传插件直接报 unknown field；schema/d.ts 漏字段 → 插件作者按文档写却被拒。",
-			basis: side{label: "pkg/jsplugin/registry.go decodeMeta 白名单", get: func(c *runCtx) ([]string, error) {
-				return goSwitchCaseStrings(c.root, "pkg/jsplugin/registry.go", "decodeMeta")
+			basis: side{label: "pluginkit/meta.go decodeMeta 白名单", get: func(c *runCtx) ([]string, error) {
+				return goSwitchCaseStrings(c.root, "pluginkit/meta.go", "decodeMeta")
 			}},
 			targets: []side{
-				{label: "docs/plugin-api/v1.schema.json properties", get: func(c *runCtx) ([]string, error) {
-					return jsonNestedKeys(c.root, "docs/plugin-api/v1.schema.json", "properties")
+				{label: "pluginkit/v1.schema.json properties", get: func(c *runCtx) ([]string, error) {
+					return jsonNestedKeys(c.root, "pluginkit/v1.schema.json", "properties")
 				}},
-				{label: "docs/plugin-api/v1.d.ts interface Meta 成员", get: func(c *runCtx) ([]string, error) {
-					return c.ix.tsInterfaceMembers("docs/plugin-api/v1.d.ts", "Meta")
+				{label: "pluginkit/v1.d.ts interface Meta 成员", get: func(c *runCtx) ([]string, error) {
+					return c.ix.tsInterfaceMembers("pluginkit/v1.d.ts", "Meta")
 				}},
 			},
 		},
@@ -2998,11 +2998,11 @@ func curatedRows() map[string][]row {
 				purpose: "配置段注册中心（27 个 Register 段，清单见第五节）。段名或 json 标签变更后，DB 里的旧 option 值再也反序列化不回来。",
 			},
 			{
-				name: "jsplugin.APIVersion1", key: goModule + "/pkg/jsplugin#APIVersion1",
-				purpose: "任务插件 manifest 的协议版本；校验发生在同包的 decodeMeta 里，docs/plugin-api/v1.* 三份表示必须同步递增（镜像组 M6）。",
+				name: "pluginkit.APIVersion1", key: goModule + "/pluginkit#APIVersion1",
+				purpose: "任务插件 manifest 的协议版本；校验发生在同模块的 meta.go decodeMeta 里，pluginkit/v1.* 三份表示必须同步递增（镜像组 M6）。",
 			},
 			{
-				name: "jsplugin.decodeMeta 字段白名单", anchor: `case "requiredCapabilities", "submitResponseTypes"`, anchorFile: "pkg/jsplugin/registry.go",
+				name: "pluginkit.decodeMeta 字段白名单", anchor: `case "requiredCapabilities", "submitResponseTypes"`, anchorFile: "pluginkit/meta.go",
 				purpose: "上传插件时 manifest 允许出现的字段清单。少一个字段 → 官方市场下发的插件直接被拒（unknown field），多一个字段 → 文档与实现脱节。",
 			},
 			{
@@ -3190,8 +3190,8 @@ func curatedRows() map[string][]row {
 				purpose: "后端消息目录，键来自 i18n/keys.go 常量值（M4）。zh-TW 在这里仍然是受支持语言，与前端有意删除 zh-TW 的口径不同。",
 			},
 			{
-				name: "docs/plugin-api/v1.md + v1.schema.json + v1.d.ts", anchor: "apiVersion", anchorFile: "docs/plugin-api/v1.schema.json",
-				purpose: "同一份插件契约的三份手工表示（文档/JSON Schema/TS 类型），加上 registry.go 白名单共四处；任一处漏字段都会让插件作者被拒或写出无效 manifest（M6）。",
+				name: "pluginkit/v1.md + v1.schema.json + v1.d.ts", anchor: "apiVersion", anchorFile: "pluginkit/v1.schema.json",
+				purpose: "同一份插件契约的三份手工表示（文档/JSON Schema/TS 类型），加上 meta.go 白名单共四处；任一处漏字段都会让插件作者被拒或写出无效 manifest（M6）。",
 			},
 			{
 				name: "docs/openapi/api.json", anchor: `"paths"`, anchorFile: "docs/openapi/api.json",

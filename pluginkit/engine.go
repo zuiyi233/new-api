@@ -1,4 +1,4 @@
-package jsplugin
+package pluginkit
 
 import (
 	"context"
@@ -17,8 +17,6 @@ import (
 
 	"github.com/MoeForge/moego/regexp"
 	"github.com/MoeForge/moejs"
-	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/logger"
 )
 
 const (
@@ -327,6 +325,13 @@ func (e *Engine) CallJSONInto(ctx context.Context, target any, exportName string
 	return err
 }
 
+// CallPathJSONInto is CallJSONInto for a function nested below an exported
+// object, such as native.render: objects keep their member order.
+func (e *Engine) CallPathJSONInto(ctx context.Context, target any, exportName string, members []string, args ...any) error {
+	_, _, err := e.call(ctx, callOptions{target: target, stringify: true}, exportName, members, args...)
+	return err
+}
+
 // CallMember invokes a function stored on an exported object, such as a
 // renderer in the renderers export.
 func (e *Engine) CallMember(ctx context.Context, exportName, memberName string, args ...any) (result any, err error) {
@@ -432,7 +437,7 @@ func (e *Engine) call(ctx context.Context, opts callOptions, exportName string, 
 		} else if converted, err = instance.runtime.ParseJSONString(unsafe.String(unsafe.SliceData(raw), len(raw))); err != nil {
 			// JSON.parse stops at a lower nesting depth than the host codec.
 			var decoded any
-			if err = common.Unmarshal(raw, &decoded); err == nil {
+			if err = unmarshalJSON(raw, &decoded); err == nil {
 				converted, err = instance.runtime.FromGo(decoded)
 			}
 		}
@@ -630,7 +635,7 @@ func pluginValue(rt *moejs.Runtime, v any, depth int) (converted any, changed bo
 		}
 		// JSON.parse stops at a lower nesting depth than the host codec.
 		var decoded any
-		if err := common.Unmarshal(typed, &decoded); err != nil {
+		if err := unmarshalJSON(typed, &decoded); err != nil {
 			return v, false
 		}
 		return decoded, true
@@ -701,12 +706,12 @@ func pluginValue(rt *moejs.Runtime, v any, depth int) (converted any, changed bo
 			}
 		}
 	}
-	data, err := common.Marshal(v)
+	data, err := marshalJSON(v)
 	if err != nil {
 		return v, false
 	}
 	var decoded any
-	if err = common.Unmarshal(data, &decoded); err != nil {
+	if err = unmarshalJSON(data, &decoded); err != nil {
 		return v, false
 	}
 	return decoded, true
@@ -809,7 +814,7 @@ func (e *Engine) newRuntime(ctx context.Context) (*runtimeInstance, error) {
 	logOutput := e.log
 	if logOutput == nil {
 		logOutput = func(message string) {
-			logger.LogDebug(logContext.context, "task_plugin subsystem=runtime event=console message=%q", message)
+			debugLog(logContext.context, "task_plugin subsystem=runtime event=console message=%q", message)
 		}
 	}
 	if err := injectGlobals(runtime, func() string {

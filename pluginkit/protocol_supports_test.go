@@ -1,10 +1,9 @@
-package jsplugin
+package pluginkit
 
 import (
 	"fmt"
 	"testing"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -179,23 +178,10 @@ func TestProtocolSupportsHappyPaths(t *testing.T) {
 }
 
 func TestCloneMetaDeepCopiesSupports(t *testing.T) {
-	registry := NewRegistry()
-	_, err := registry.Register(protocolPluginSource(
-		"acme",
-		`["model"]`,
-		`[{name: "openai_responses", supports: ["stream", "sync", "background"]}]`,
-		responsesDecodeBoth,
-	), Options{})
-	require.NoError(t, err)
-
-	snapshot := registry.Snapshot()
-	require.Len(t, snapshot.Override, 1)
-	require.Len(t, snapshot.Override[0].Protocols, 1)
-	snapshot.Override[0].Protocols[0].Supports[0] = "mutated"
-
-	plugin, ok := registry.Get("acme")
-	require.True(t, ok)
-	assert.Equal(t, []string{"stream", "sync", "background"}, plugin.Meta.Protocols[0].Supports)
+	original := Meta{Protocols: []ProtocolClaim{{Name: "openai_responses", Supports: []string{"stream", "sync", "background"}}}}
+	clone := original.Clone()
+	clone.Protocols[0].Supports[0] = "mutated"
+	assert.Equal(t, []string{"stream", "sync", "background"}, original.Protocols[0].Supports)
 }
 
 func TestMetaProtocolSupports(t *testing.T) {
@@ -218,7 +204,7 @@ func TestProtocolClaimMarshalEmitsSupportsInTableOrder(t *testing.T) {
 	plugin, err := compileProtocolPlugin(t, "acme", `["model"]`,
 		`[{name: "openai_responses", supports: ["background", "sync", "stream"]}]`, responsesDecodeBoth)
 	require.NoError(t, err)
-	encoded, err := common.Marshal(plugin.Meta.Protocols[0])
+	encoded, err := marshalJSON(plugin.Meta.Protocols[0])
 	require.NoError(t, err)
 	assert.Equal(t, `{"name":"openai_responses","supports":["stream","sync","background"]}`, string(encoded))
 }
