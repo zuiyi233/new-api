@@ -37,7 +37,7 @@ export const meta = {
     en: "Google Veo and Gemini Omni Flash video generation on Vertex AI (text-to-video and image-to-video)",
     zh: "Google Veo 与 Gemini Omni Flash 视频生成（文生视频、图生视频），Vertex AI 版本",
   },
-  version: "1.4.0",
+  version: "1.5.0",
   channelTypes: [41],
   author: { name: "QuantumNous" },
   models: [
@@ -208,14 +208,24 @@ function omniSubmitRequest(ctx, req, model) {
   if (images.length < 2) body.generation_config = { video_config: { task: task } };
   return { url: interactionsURL(ctx), method: "POST", headers: requestHeaders(ctx), body: body, action: task };
 }
+// isInteraction tells a Gemini Omni interaction from a Vertex long-running
+// operation.
+function isInteraction(body) {
+  return plainObject(body) !== null && (body.object === "interaction" || Array.isArray(body.steps));
+}
 // omniVideo locates the video of a finished interaction: the model_output step
-// holds it inline (data) or at a Cloud Storage uri. Only the uri is exposed
-// here; serving inline bytes takes a content path this plugin does not declare.
+// holds it inline (data) or at a Cloud Storage uri. Like an inline Veo video,
+// the stored interaction keeps the media type only, so the path addresses the
+// bytes for a download that fetches the interaction again.
 function omniVideo(body) {
-  for (const step of Array.isArray(body.steps) ? body.steps : []) {
+  const steps = Array.isArray(body.steps) ? body.steps : [];
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
     if (!plainObject(step) || step.type !== "model_output" || !Array.isArray(step.content)) continue;
-    for (const part of step.content) {
-      if (plainObject(part) && part.type === "video") return { uri: trimmed(part.uri) };
+    for (let j = 0; j < step.content.length; j++) {
+      const part = step.content[j];
+      if (!plainObject(part) || part.type !== "video") continue;
+      return { path: ["steps", i, "content", j, "data"], mimeType: trimmed(part.mime_type) || "video/mp4", uri: trimmed(part.uri) };
     }
   }
   return null;
@@ -502,12 +512,29 @@ export function parseTaskResult(ctx, body) {
 // for the stored operation, which keeps its media type only, so a download
 // fetches the operation again.
 export function listArtifacts(task) {
+  if (isInteraction(task.data)) {
+    const omni = omniVideo(task.data);
+    if (task.status !== "SUCCESS" || !omni || omni.uri) return [];
+    return [{ key: "video", type: "video", mimeType: omni.mimeType }];
+  }
   const video = firstVideo(task.data);
   if (task.status !== "SUCCESS" || !Object.keys(video).length || trimmed(video.gcsUri)) return [];
   return [{ key: "video", type: "video", mimeType: trimmed(video.mimeType) || "video/mp4" }];
 }
 export function buildContentRequest(ctx) {
   if (ctx.artifactKey !== "video") throw new Error("artifact_not_found");
+  if (isInteraction(ctx.data)) {
+    const omni = omniVideo(ctx.data);
+    if (!omni) throw new Error("artifact_not_found");
+    return {
+      url: interactionsURL(ctx, ctx.upstreamTaskId),
+      method: "GET",
+      headers: requestHeaders(ctx),
+      responseType: "json",
+      contentPath: omni.path,
+      mimeType: omni.mimeType,
+    };
+  }
   // Another gateway serves the video as the artifact of its task, the last
   // segment of the operation name.
   if (viaGateway(ctx)) {

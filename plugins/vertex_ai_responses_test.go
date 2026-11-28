@@ -403,20 +403,26 @@ func TestVertexAIOmniQueryAndParse(t *testing.T) {
 		})
 	}
 
-	// Serving the inline bytes of a stored interaction takes a content path,
-	// which this plugin does not declare: it advertises no artifact and fails
-	// the content request instead of leaking raw JSON.
+	// The stored interaction keeps the inline video's media type only, so the
+	// artifact is served by fetching the interaction again and reading the
+	// model_output step.
 	artifacts, err := plugin.Engine.Call(t.Context(), "listArtifacts", map[string]any{"status": "SUCCESS", "data": redacted})
 	require.NoError(t, err)
-	assert.Empty(t, artifacts)
+	assert.Equal(t, []any{map[string]any{"key": "video", "type": "video", "mimeType": "video/mp4"}}, artifacts)
 	artifacts, err = plugin.Engine.Call(t.Context(), "listArtifacts", map[string]any{"status": "SUCCESS", "data": stored})
 	require.NoError(t, err)
 	assert.Empty(t, artifacts)
-	_, err = plugin.Engine.Call(t.Context(), "buildContentRequest", map[string]any{
+	assert.Equal(t, map[string]any{
+		"url":          "https://aiplatform.googleapis.com/v1beta1/projects/p1/locations/global/interactions/int_1",
+		"method":       "GET",
+		"headers":      map[string]any{"Accept": "application/json", "Content-Type": "application/json", "Authorization": "Bearer token", "x-goog-user-project": "p1"},
+		"responseType": "json",
+		"contentPath":  []any{"steps", float64(1), "content", float64(0), "data"},
+		"mimeType":     "video/mp4",
+	}, call("buildContentRequest", map[string]any{
 		"artifactKey": "video", "upstreamTaskId": "int_1", "data": redacted, "authHeader": "Bearer token",
 		"auth": map[string]any{"authHeader": "Bearer token", "projectId": "p1"}, "clientRequest": map[string]any{"method": "GET"},
-	})
-	require.Error(t, err)
+	}))
 }
 
 // The OpenAI video decoder leaves Gemini Omni's duration and resolution to the
