@@ -6718,6 +6718,13 @@
     "Show password": "Показать пароль",
     "Suggestions remaining: {{suggestions}}.": "Остались рекомендации: {{suggestions}}.",
     "This password is easy to guess.": "Этот пароль легко угадать.",
-    "Uppercase and lowercase letters": "Заглавные и строчные буквы"
+    "Uppercase and lowercase letters": "Заглавные и строчные буквы",
+    "Epay signature type must be MD5 or RSA": "Тип подписи Epay должен быть MD5 или RSA",
+    "Merchant private key": "Закрытый ключ продавца",
+    "Platform public key": "Открытый ключ платформы",
+    "Signature type": "Тип подписи",
+    "The Epay merchant private key is missing or invalid": "Закрытый ключ продавца Epay отсутствует или недействителен",
+    "The Epay platform public key is missing or invalid": "Открытый ключ платформы Epay отсутствует или недействителен",
+    "Use the same signature type as in your Epay merchant console": "Выберите тот же тип подписи, что и в кабинете продавца Epay"
   }
 }

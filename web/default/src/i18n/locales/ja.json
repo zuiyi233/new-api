@@ -6718,6 +6718,13 @@
     "Show password": "パスワードを表示",
     "Suggestions remaining: {{suggestions}}.": "残りの推奨条件：{{suggestions}}。",
     "This password is easy to guess.": "このパスワードは推測されやすいです。",
-    "Uppercase and lowercase letters": "英大文字と小文字"
+    "Uppercase and lowercase letters": "英大文字と小文字",
+    "Epay signature type must be MD5 or RSA": "Epay の署名方式は MD5 または RSA のみ指定できます",
+    "Merchant private key": "マーチャント秘密鍵",
+    "Platform public key": "プラットフォーム公開鍵",
+    "Signature type": "署名方式",
+    "The Epay merchant private key is missing or invalid": "Epay マーチャント秘密鍵が未設定か、形式が正しくありません",
+    "The Epay platform public key is missing or invalid": "Epay プラットフォーム公開鍵が未設定か、形式が正しくありません",
+    "Use the same signature type as in your Epay merchant console": "Epay マーチャント管理画面で選択した署名方式と同じものを選んでください"
   }
 }

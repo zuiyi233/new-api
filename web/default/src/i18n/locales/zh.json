@@ -6718,6 +6718,13 @@
     "Show password": "显示密码",
     "Suggestions remaining: {{suggestions}}.": "还可改进：{{suggestions}}。",
     "This password is easy to guess.": "这个密码容易被猜到。",
-    "Uppercase and lowercase letters": "同时包含大写和小写字母"
+    "Uppercase and lowercase letters": "同时包含大写和小写字母",
+    "Epay signature type must be MD5 or RSA": "易支付签名方式只能是 MD5 或 RSA",
+    "Merchant private key": "商户私钥",
+    "Platform public key": "平台公钥",
+    "Signature type": "签名方式",
+    "The Epay merchant private key is missing or invalid": "易支付商户私钥缺失或格式不正确",
+    "The Epay platform public key is missing or invalid": "易支付平台公钥缺失或格式不正确",
+    "Use the same signature type as in your Epay merchant console": "与易支付商户后台选择的签名方式保持一致"
   }
 }

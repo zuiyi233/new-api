@@ -6718,6 +6718,13 @@
     "Show password": "Hiện mật khẩu",
     "Suggestions remaining: {{suggestions}}.": "Gợi ý còn lại: {{suggestions}}.",
     "This password is easy to guess.": "Mật khẩu này dễ đoán.",
-    "Uppercase and lowercase letters": "Có chữ hoa và chữ thường"
+    "Uppercase and lowercase letters": "Có chữ hoa và chữ thường",
+    "Epay signature type must be MD5 or RSA": "Kiểu chữ ký Epay phải là MD5 hoặc RSA",
+    "Merchant private key": "Khóa riêng của người bán",
+    "Platform public key": "Khóa công khai của nền tảng",
+    "Signature type": "Kiểu chữ ký",
+    "The Epay merchant private key is missing or invalid": "Khóa riêng người bán Epay bị thiếu hoặc không hợp lệ",
+    "The Epay platform public key is missing or invalid": "Khóa công khai nền tảng Epay bị thiếu hoặc không hợp lệ",
+    "Use the same signature type as in your Epay merchant console": "Chọn cùng kiểu chữ ký như trong trang quản trị người bán Epay"
   }
 }

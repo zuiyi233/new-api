@@ -6718,6 +6718,13 @@
     "Show password": "Afficher le mot de passe",
     "Suggestions remaining: {{suggestions}}.": "Suggestions restantes : {{suggestions}}.",
     "This password is easy to guess.": "Ce mot de passe est facile à deviner.",
-    "Uppercase and lowercase letters": "Majuscules et minuscules"
+    "Uppercase and lowercase letters": "Majuscules et minuscules",
+    "Epay signature type must be MD5 or RSA": "Le type de signature Epay doit être MD5 ou RSA",
+    "Merchant private key": "Clé privée du marchand",
+    "Platform public key": "Clé publique de la plateforme",
+    "Signature type": "Type de signature",
+    "The Epay merchant private key is missing or invalid": "La clé privée marchand Epay est manquante ou invalide",
+    "The Epay platform public key is missing or invalid": "La clé publique de la plateforme Epay est manquante ou invalide",
+    "Use the same signature type as in your Epay merchant console": "Utilisez le même type de signature que dans votre console marchand Epay"
   }
 }
