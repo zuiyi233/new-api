@@ -6732,5 +6732,26 @@
     "Vertex AI API version must be v1 or v1beta1": "Vertex AI の API バージョンは v1 または v1beta1 である必要があります"
 ,
     "OpenAI Responses to Anthropic Messages": "OpenAI Responses から Anthropic Messages"
+,
+    "Add pinned model": "ピン留めするモデルを追加",
+    "Choose the default order of the model square. Users can still pick another sort.": "モデル広場の既定の並び順を決めます。ユーザーは別の並べ替えに切り替えられます。",
+    "Current order": "現在の順序",
+    "Drag to reorder": "ドラッグで並べ替え",
+    "Invalid model square order setting": "モデル広場の並び順の設定が無効です",
+    "Last 1 day": "過去 1 日",
+    "Last 30 days": "過去 30 日",
+    "Last 7 days": "過去 7 日",
+    "Manual order": "手動で指定",
+    "Model order": "モデルの順序",
+    "Model square order": "モデル広場の並び順",
+    "Models not in the list follow by name.": "リストにないモデルは名前順で後に続きます。",
+    "Most requests": "リクエスト数順",
+    "Most tokens": "トークン数順",
+    "Most used": "利用の多い順",
+    "No usage data, so models are ordered by name.": "利用データがないため、モデルは名前順に並びます。",
+    "Pinned + most used": "ピン留め + 利用の多い順",
+    "Pinned models": "ピン留めしたモデル",
+    "Rank by": "集計基準",
+    "Sort method": "並べ替え方法"
   }
 }

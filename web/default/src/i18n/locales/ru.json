@@ -6732,5 +6732,26 @@
     "Vertex AI API version must be v1 or v1beta1": "Версия API Vertex AI должна быть v1 или v1beta1"
 ,
     "OpenAI Responses to Anthropic Messages": "OpenAI Responses в Anthropic Messages"
+,
+    "Add pinned model": "Закрепить модель",
+    "Choose the default order of the model square. Users can still pick another sort.": "Выберите порядок моделей на витрине по умолчанию. Пользователи по-прежнему могут выбрать другую сортировку.",
+    "Current order": "Текущий порядок",
+    "Drag to reorder": "Перетащите, чтобы изменить порядок",
+    "Invalid model square order setting": "Недопустимая настройка порядка витрины моделей",
+    "Last 1 day": "За 1 день",
+    "Last 30 days": "За 30 дней",
+    "Last 7 days": "За 7 дней",
+    "Manual order": "Вручную",
+    "Model order": "Порядок моделей",
+    "Model square order": "Порядок на витрине моделей",
+    "Models not in the list follow by name.": "Модели не из списка идут следом по названию.",
+    "Most requests": "Больше всего запросов",
+    "Most tokens": "Больше всего токенов",
+    "Most used": "Самые используемые",
+    "No usage data, so models are ordered by name.": "Нет данных об использовании, поэтому модели упорядочены по названию.",
+    "Pinned + most used": "Закреплённые + самые используемые",
+    "Pinned models": "Закреплённые модели",
+    "Rank by": "Считать по",
+    "Sort method": "Способ сортировки"
   }
 }

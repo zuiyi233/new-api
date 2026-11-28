@@ -6732,5 +6732,26 @@
     "Vertex AI API version must be v1 or v1beta1": "Phiên bản API Vertex AI phải là v1 hoặc v1beta1"
 ,
     "OpenAI Responses to Anthropic Messages": "OpenAI Responses sang Anthropic Messages"
+,
+    "Add pinned model": "Ghim mô hình",
+    "Choose the default order of the model square. Users can still pick another sort.": "Chọn thứ tự mặc định của quảng trường mô hình. Người dùng vẫn có thể chọn cách sắp xếp khác.",
+    "Current order": "Thứ tự hiện tại",
+    "Drag to reorder": "Kéo để sắp xếp lại",
+    "Invalid model square order setting": "Cài đặt thứ tự quảng trường mô hình không hợp lệ",
+    "Last 1 day": "1 ngày qua",
+    "Last 30 days": "30 ngày qua",
+    "Last 7 days": "7 ngày qua",
+    "Manual order": "Thủ công",
+    "Model order": "Thứ tự mô hình",
+    "Model square order": "Thứ tự quảng trường mô hình",
+    "Models not in the list follow by name.": "Các mô hình không có trong danh sách sẽ xếp sau theo tên.",
+    "Most requests": "Nhiều yêu cầu nhất",
+    "Most tokens": "Nhiều mã thông báo nhất",
+    "Most used": "Dùng nhiều nhất",
+    "No usage data, so models are ordered by name.": "Không có dữ liệu sử dụng, nên mô hình được xếp theo tên.",
+    "Pinned + most used": "Ghim + dùng nhiều nhất",
+    "Pinned models": "Mô hình được ghim",
+    "Rank by": "Tính theo",
+    "Sort method": "Cách sắp xếp"
   }
 }

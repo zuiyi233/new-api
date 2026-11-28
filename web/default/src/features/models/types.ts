@@ -211,6 +211,22 @@ export interface MissingModelsResponse {
   data?: string[]
 }
 
+// LOCAL-ADAPT: upstream c27abf362 — 模型广场排序用的模型用量。
+export type ModelSquareUsage = {
+  model_name: string
+  icon?: string
+  vendor_name?: string
+  vendor_icon?: string
+  requests: number
+  tokens: number
+}
+
+export interface ModelSquareUsageResponse {
+  success: boolean
+  message?: string
+  data?: ModelSquareUsage[]
+}
+
 /**
  * Prefill groups response
  */
