@@ -300,6 +300,9 @@ func validateOptionValue(key string, value string) error {
 	if err := operation_setting.ValidateEpaySignOption(key, value); err != nil {
 		return err
 	}
+	if err := operation_setting.ValidateModelSquareOption(key, value); err != nil {
+		return err
+	}
 	// LOCAL-ADAPT: upstream 32e587406 — resend 邮件服务商配置校验：激活方式为
 	// resend 时，改动任一设置项都必须保持可发信；未激活的草稿在切换到 resend 时校验。
 	if key == "EmailProvider" || key == "ResendApiKey" || key == "ResendFrom" {
