@@ -6753,5 +6753,16 @@
     "Pinned models": "Закреплённые модели",
     "Rank by": "Считать по",
     "Sort method": "Способ сортировки"
+,
+    "{{count}} unsaved price changes": "Несохранённых изменений цен: {{count}}",
+    "Confirm and save": "Подтвердить и сохранить",
+    "Confirm price changes": "Подтвердите изменение цен",
+    "Modified": "Изменено",
+    "New prices apply to requests as soon as you save. {{count}} models change.": "Новые цены применяются к запросам сразу после сохранения. Изменяется моделей: {{count}}.",
+    "Pending deletion": "Ожидает удаления",
+    "Price after saving": "Цена после сохранения",
+    "Saved price": "Сохранённая цена",
+    "Undo changes": "Вернуть как было",
+    "Unsaved price changes": "Несохранённые изменения цен"
   }
 }

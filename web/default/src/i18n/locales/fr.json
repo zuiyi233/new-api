@@ -6753,5 +6753,16 @@
     "Pinned models": "Modèles épinglés",
     "Rank by": "Classer par",
     "Sort method": "Mode de tri"
+,
+    "{{count}} unsaved price changes": "{{count}} modifications de prix non enregistrées",
+    "Confirm and save": "Confirmer et enregistrer",
+    "Confirm price changes": "Confirmer les changements de prix",
+    "Modified": "Modifié",
+    "New prices apply to requests as soon as you save. {{count}} models change.": "Les nouveaux prix s'appliquent aux requêtes dès l'enregistrement. {{count}} modèles changent.",
+    "Pending deletion": "Suppression en attente",
+    "Price after saving": "Prix après enregistrement",
+    "Saved price": "Prix enregistré",
+    "Undo changes": "Annuler les modifications",
+    "Unsaved price changes": "Modifications de prix non enregistrées"
   }
 }

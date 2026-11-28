@@ -6753,5 +6753,16 @@
     "Pinned models": "置顶模型",
     "Rank by": "按什么算",
     "Sort method": "排序方式"
+,
+    "{{count}} unsaved price changes": "{{count}} 项未保存",
+    "Confirm and save": "确认保存",
+    "Confirm price changes": "确认价格变更",
+    "Modified": "已修改",
+    "New prices apply to requests as soon as you save. {{count}} models change.": "保存后新价格立即用于计费，共 {{count}} 个模型有变更。",
+    "Pending deletion": "待删除",
+    "Price after saving": "保存后价格",
+    "Saved price": "已保存价格",
+    "Undo changes": "撤销修改",
+    "Unsaved price changes": "未保存的价格修改"
   }
 }

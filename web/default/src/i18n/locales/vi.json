@@ -6753,5 +6753,16 @@
     "Pinned models": "Mô hình được ghim",
     "Rank by": "Tính theo",
     "Sort method": "Cách sắp xếp"
+,
+    "{{count}} unsaved price changes": "{{count}} thay đổi giá chưa lưu",
+    "Confirm and save": "Xác nhận và lưu",
+    "Confirm price changes": "Xác nhận thay đổi giá",
+    "Modified": "Đã sửa",
+    "New prices apply to requests as soon as you save. {{count}} models change.": "Giá mới áp dụng cho yêu cầu ngay khi lưu. Có {{count}} mô hình thay đổi.",
+    "Pending deletion": "Chờ xóa",
+    "Price after saving": "Giá sau khi lưu",
+    "Saved price": "Giá đã lưu",
+    "Undo changes": "Hoàn tác thay đổi",
+    "Unsaved price changes": "Thay đổi giá chưa lưu"
   }
 }

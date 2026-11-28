@@ -6753,5 +6753,16 @@
     "Pinned models": "Pinned models",
     "Rank by": "Rank by",
     "Sort method": "Sort method"
+,
+    "{{count}} unsaved price changes": "{{count}} unsaved price changes",
+    "Confirm and save": "Confirm and save",
+    "Confirm price changes": "Confirm price changes",
+    "Modified": "Modified",
+    "New prices apply to requests as soon as you save. {{count}} models change.": "New prices apply to requests as soon as you save. {{count}} models change.",
+    "Pending deletion": "Pending deletion",
+    "Price after saving": "Price after saving",
+    "Saved price": "Saved price",
+    "Undo changes": "Undo changes",
+    "Unsaved price changes": "Unsaved price changes"
   }
 }

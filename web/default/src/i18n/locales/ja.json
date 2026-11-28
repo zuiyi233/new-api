@@ -6753,5 +6753,16 @@
     "Pinned models": "ピン留めしたモデル",
     "Rank by": "集計基準",
     "Sort method": "並べ替え方法"
+,
+    "{{count}} unsaved price changes": "未保存 {{count}} 件",
+    "Confirm and save": "確認して保存",
+    "Confirm price changes": "価格の変更を確認",
+    "Modified": "変更済み",
+    "New prices apply to requests as soon as you save. {{count}} models change.": "保存するとすぐに新しい価格で課金されます。変更されるモデルは {{count}} 件です。",
+    "Pending deletion": "削除待ち",
+    "Price after saving": "保存後の価格",
+    "Saved price": "保存済みの価格",
+    "Undo changes": "変更を元に戻す",
+    "Unsaved price changes": "未保存の価格変更"
   }
 }
