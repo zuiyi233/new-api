@@ -95,7 +95,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
+  SideDrawerSection,
+  SideDrawerSectionHeader,
   sideDrawerContentClassName,
   sideDrawerFooterClassName,
   sideDrawerFormClassName,
@@ -118,6 +121,7 @@ import {
   getAllModels,
   getChannel,
   getChannelKey,
+  getChannelPluginOptions,
   getGroups,
   getPrefillGroups,
   refreshCodexCredential,
@@ -125,6 +129,7 @@ import {
 import {
   ADD_MODE_OPTIONS,
   CHANNEL_TYPE_OPTIONS,
+  CHANNEL_TYPE_TASK_PLUGIN,
   CHANNEL_TYPE_WARNINGS,
   ERROR_MESSAGES,
   FIELD_DESCRIPTIONS,
@@ -153,13 +158,16 @@ import {
   hasModelConfigChanged,
   findMissingModelsInMapping,
   validateModelMappingJson,
+  readPluginRouteToggles,
+  servesNoPluginRelayRoute,
 } from '../../lib'
 import {
   collectInvalidStatusCodeEntries,
   collectNewDisallowedStatusCodeRedirects,
 } from '../../lib/status-code-risk-guard'
-import type { Channel } from '../../types'
+import type { Channel, ChannelPluginRelayRoute } from '../../types'
 import { AvailabilityFields } from '../availability-fields'
+import { ChannelPluginRoutes } from '../channel-plugin-routes'
 import { useChannels } from '../channels-provider'
 import { AdvancedCustomEditorDialog } from '../dialogs/advanced-custom-editor-dialog'
 import { FetchModelsDialog } from '../dialogs/fetch-models-dialog'
@@ -323,6 +331,10 @@ export function ChannelMutateDrawer({
     ((action: MissingModelsAction) => void) | null
   >(null)
   const [advancedSettingsOpen, setAdvancedSettingsOpen] = useState(false)
+  const [noServedRoutesOpen, setNoServedRoutesOpen] = useState(false)
+  const noServedRoutesResolveRef = useRef<
+    ((confirmed: boolean) => void) | null
+  >(null)
   const [paramOverrideEditorOpen, setParamOverrideEditorOpen] = useState(false)
   const [advancedCustomEditorOpen, setAdvancedCustomEditorOpen] =
     useState(false)
@@ -412,8 +424,84 @@ export function ChannelMutateDrawer({
   const httpProtocol = form.watch('http_protocol')
   const currentSettings = form.watch('settings')
   const currentAdvancedCustom = form.watch('advanced_custom')
+  const currentTaskPluginKey = form.watch('task_plugin_key')
+  const currentPluginRoutes = form.watch('plugin_routes')
   const shouldPreviewUnsavedModels =
     !isEditing || currentType === CHANNEL_TYPE_ADVANCED_CUSTOM
+
+  // A task plugin channel runs on one plugin; its relay routes are the
+  // switches the channel stores in other_settings.plugin_routes.
+  const isTaskPluginChannel = currentType === CHANNEL_TYPE_TASK_PLUGIN
+  const { data: pluginOptions = [], isLoading: isLoadingPluginOptions } =
+    useQuery({
+      queryKey: ['channel-plugin-options'],
+      queryFn: getChannelPluginOptions,
+      enabled: isTaskPluginChannel,
+    })
+  const currentPlugin = useMemo(
+    () =>
+      isTaskPluginChannel
+        ? pluginOptions.find((option) => option.key === currentTaskPluginKey)
+        : undefined,
+    [currentTaskPluginKey, isTaskPluginChannel, pluginOptions]
+  )
+  const currentPluginRelayRoutes: ChannelPluginRelayRoute[] = useMemo(
+    () => currentPlugin?.relayRoutes ?? [],
+    [currentPlugin]
+  )
+  // What the saved channel serves, so the live routes stay visible while the
+  // edits are still unsaved.
+  const savedPluginRouteToggles = useMemo(() => {
+    if (!isEditing || !isTaskPluginChannel) return undefined
+    let stored: unknown
+    try {
+      stored = JSON.parse(channelData?.data?.settings || '{}').plugin_routes
+    } catch {
+      stored = undefined
+    }
+    return readPluginRouteToggles(currentPluginRelayRoutes, stored)
+  }, [
+    channelData?.data?.settings,
+    currentPluginRelayRoutes,
+    isEditing,
+    isTaskPluginChannel,
+  ])
+
+  const handleTaskPluginChange = useCallback(
+    (nextPluginKey: string | null) => {
+      const pluginKey = nextPluginKey ?? ''
+      form.setValue('task_plugin_key', pluginKey, {
+        shouldDirty: true,
+        shouldValidate: true,
+      })
+      // Another plugin declares other routes: its toggles start from scratch.
+      form.setValue('plugin_routes', {}, { shouldDirty: true })
+      const plugin = pluginOptions.find((option) => option.key === pluginKey)
+      if (plugin?.baseUrl && !form.getValues('base_url')?.trim()) {
+        form.setValue('base_url', plugin.baseUrl, { shouldDirty: true })
+      }
+    },
+    [form, pluginOptions]
+  )
+
+  const pluginOptionsForSelect = useMemo(() => {
+    const options = pluginOptions.map((option) => ({
+      value: option.key,
+      label: option.name,
+    }))
+    // A channel bound to a plugin that is no longer listed keeps its key
+    // visible instead of showing an empty field.
+    if (
+      currentTaskPluginKey &&
+      !options.some((option) => option.value === currentTaskPluginKey)
+    ) {
+      options.push({
+        value: currentTaskPluginKey,
+        label: currentTaskPluginKey,
+      })
+    }
+    return options
+  }, [currentTaskPluginKey, pluginOptions])
 
   const applyConnectionInfo = useCallback(
     (connectionInfo: ChannelConnectionInfo) => {
@@ -957,6 +1045,7 @@ export function ChannelMutateDrawer({
       advanced_custom: form.getValues('advanced_custom'),
       header_override: form.getValues('header_override'),
       proxy: form.getValues('proxy'),
+      task_plugin_key: form.getValues('task_plugin_key') || undefined,
     })
     if (response.success && response.data) {
       return response.data
@@ -1090,11 +1179,32 @@ export function ChannelMutateDrawer({
     }
   }, [])
 
+  const confirmNoServedPluginRoutes = useCallback(
+    (): Promise<boolean> =>
+      new Promise((resolve) => {
+        noServedRoutesResolveRef.current = resolve
+        setNoServedRoutesOpen(true)
+      }),
+    []
+  )
+
+  const handleNoServedPluginRoutesAction = useCallback((confirmed: boolean) => {
+    setNoServedRoutesOpen(false)
+    if (noServedRoutesResolveRef.current) {
+      noServedRoutesResolveRef.current(confirmed)
+      noServedRoutesResolveRef.current = null
+    }
+  }, [])
+
   useEffect(() => {
     return () => {
       if (statusCodeRiskResolveRef.current) {
         statusCodeRiskResolveRef.current(false)
         statusCodeRiskResolveRef.current = null
+      }
+      if (noServedRoutesResolveRef.current) {
+        noServedRoutesResolveRef.current(false)
+        noServedRoutesResolveRef.current = null
       }
     }
   }, [])
@@ -1118,6 +1228,27 @@ export function ChannelMutateDrawer({
           message: ERROR_MESSAGES.REQUIRED_KEY,
         })
         return
+      }
+
+      // A task plugin channel names the plugin it runs on.
+      if (
+        data.type === CHANNEL_TYPE_TASK_PLUGIN &&
+        !data.task_plugin_key?.trim()
+      ) {
+        form.setError('task_plugin_key', {
+          type: 'manual',
+          message: t('Select the plugin this channel runs on'),
+        })
+        return
+      }
+
+      // A channel that serves no plugin route answers nothing; say so once
+      // more before it is saved.
+      if (
+        servesNoPluginRelayRoute(currentPluginRelayRoutes, data.plugin_routes)
+      ) {
+        const confirmed = await confirmNoServedPluginRoutes()
+        if (!confirmed) return
       }
 
       // Validate status_code_mapping entries
@@ -1198,6 +1329,8 @@ export function ChannelMutateDrawer({
       form,
       confirmMissingModelMappings,
       confirmStatusCodeRisk,
+      confirmNoServedPluginRoutes,
+      currentPluginRelayRoutes,
       channelMutation,
       t,
     ]
@@ -2162,6 +2295,54 @@ export function ChannelMutateDrawer({
                     )}
 
                     <ChannelAuthSection>
+                      {isTaskPluginChannel && (
+                        <FormField
+                          control={form.control}
+                          name='task_plugin_key'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('Plugin *')}</FormLabel>
+                              <FormControl>
+                                <Select
+                                  items={pluginOptionsForSelect}
+                                  onValueChange={handleTaskPluginChange}
+                                  value={field.value || null}
+                                  disabled={isLoadingPluginOptions}
+                                >
+                                  <SelectTrigger>
+                                    <SelectValue
+                                      placeholder={
+                                        isLoadingPluginOptions
+                                          ? t('Loading plugins...')
+                                          : t('Select plugin')
+                                      }
+                                    />
+                                  </SelectTrigger>
+                                  <SelectContent alignItemWithTrigger={false}>
+                                    <SelectGroup>
+                                      {pluginOptionsForSelect.map((option) => (
+                                        <SelectItem
+                                          key={option.value}
+                                          value={option.value}
+                                        >
+                                          {option.label}
+                                        </SelectItem>
+                                      ))}
+                                    </SelectGroup>
+                                  </SelectContent>
+                                </Select>
+                              </FormControl>
+                              <FormDescription>
+                                {t(
+                                  'The plugin this channel runs on. Its routes, models and credential format come from the plugin.'
+                                )}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      )}
+
                       {!isEditing && (
                         <FormField
                           control={form.control}
@@ -2839,6 +3020,32 @@ export function ChannelMutateDrawer({
                       </div>
                     </div>
                   </ChannelModelsSection>
+
+                  {isTaskPluginChannel &&
+                    currentPluginRelayRoutes.length > 0 && (
+                      <SideDrawerSection>
+                        <SideDrawerSectionHeader
+                          title={t('Plugin Routes')}
+                          description={t(
+                            'The relay routes this channel serves on its plugin.'
+                          )}
+                          icon={
+                            <Route className='h-4 w-4' aria-hidden='true' />
+                          }
+                        />
+                        <ChannelPluginRoutes
+                          routes={currentPluginRelayRoutes}
+                          toggles={currentPluginRoutes ?? {}}
+                          savedToggles={savedPluginRouteToggles}
+                          onChange={(toggles) =>
+                            form.setValue('plugin_routes', toggles, {
+                              shouldDirty: true,
+                              shouldValidate: true,
+                            })
+                          }
+                        />
+                      </SideDrawerSection>
+                    )}
 
                   <ChannelAdvancedSection
                     open={advancedSettingsOpen}
@@ -4292,6 +4499,21 @@ export function ChannelMutateDrawer({
         missingModels={missingModelsList}
         onConfirm={handleMissingModelsAction}
         onOpenChange={setMissingModelsDialogOpen}
+      />
+
+      {/* No plugin route served confirmation */}
+      <ConfirmDialog
+        open={noServedRoutesOpen}
+        onOpenChange={(open) => {
+          if (!open) handleNoServedPluginRoutesAction(false)
+        }}
+        title={t('This channel will serve no route')}
+        desc={t(
+          'Every route of the plugin is switched off. Saving leaves this channel answering no request.'
+        )}
+        confirmText={t('Save anyway')}
+        destructive
+        handleConfirm={() => handleNoServedPluginRoutesAction(true)}
       />
 
       <StatusCodeRiskDialog

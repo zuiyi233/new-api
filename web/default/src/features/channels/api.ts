@@ -26,6 +26,7 @@ import type {
   BatchSetTagParams,
   Channel,
   ChannelBalanceResponse,
+  ChannelPluginOption,
   ChannelTestResponse,
   CopyChannelParams,
   CopyChannelResponse,
@@ -528,6 +529,7 @@ export async function fetchModels(data: {
   advanced_custom?: string
   header_override?: string
   proxy?: string
+  task_plugin_key?: string
 }): Promise<FetchModelsResponse> {
   const res = await api.post(
     '/api/channel/fetch_models',
@@ -639,4 +641,27 @@ export async function getPrefillGroups(
 }> {
   const res = await api.get('/api/prefill_group', { params: { type } })
   return res.data
+}
+
+// ============================================================================
+// Task Plugin Channels
+// ============================================================================
+
+/**
+ * The plugins a task plugin channel (type 61) can run on. Only plugins with a
+ * channel part are offered: a request processing plugin never becomes a
+ * channel, and the server rejects one.
+ */
+export async function getChannelPluginOptions(): Promise<
+  ChannelPluginOption[]
+> {
+  const res = await api.get<
+    | { success: boolean; message?: string; data?: ChannelPluginOption[] }
+    | { success: boolean; message?: string; data?: null }
+  >('/api/task_plugin_options')
+  const options = res.data?.data ?? []
+  // An older server leaves `task` out, which counts as a task part.
+  return options.filter(
+    (option) => option.provider === true || option.task !== false
+  )
 }

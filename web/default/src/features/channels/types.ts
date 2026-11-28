@@ -80,6 +80,8 @@ export type Channel = z.infer<typeof channelSchema>
 // ============================================================================
 
 export interface ChannelSettings {
+  /** The plugin a task plugin channel (type 61) runs on. */
+  task_plugin_key?: string
   force_format?: boolean
   thinking_to_content?: boolean
   proxy?: string
@@ -150,6 +152,39 @@ export interface ChannelOtherSettings {
   upstream_model_update_last_check_time?: number
   upstream_model_update_last_detected_models?: string[]
   advanced_custom?: AdvancedCustomConfig
+  /**
+   * The relay routes a task plugin channel switched away from their default,
+   * keyed by route. The server keeps only entries that differ from the
+   * plugin's default, so an empty map means "every route as declared".
+   */
+  plugin_routes?: Record<string, boolean>
+}
+
+/**
+ * One relay route of a plugin, as the plugin option endpoint lists it. `key`
+ * is the `plugin_routes` key; `default_enabled` is false for a route a channel
+ * serves only after switching it on.
+ */
+export interface ChannelPluginRelayRoute {
+  key?: string
+  incoming_path: string
+  upstream_path?: string
+  converter?: string
+  models?: string[]
+  default_enabled?: boolean
+}
+
+/** A plugin the channel form offers to bind a task plugin channel to. */
+export interface ChannelPluginOption {
+  key: string
+  name: string
+  name_i18n?: Record<string, string>
+  description?: string | Record<string, string>
+  baseUrl?: string
+  channelTypes?: number[] | null
+  task?: boolean
+  provider?: boolean
+  relayRoutes?: ChannelPluginRelayRoute[]
 }
 
 export interface AdvancedCustomConfig {

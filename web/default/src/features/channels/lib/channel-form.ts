@@ -20,6 +20,7 @@ import { z } from 'zod'
 import {
   CHANNEL_STATUS,
   CHANNEL_TYPE_NEW_API,
+  CHANNEL_TYPE_TASK_PLUGIN,
   ERROR_MESSAGES,
   MODEL_FETCHABLE_TYPES,
 } from '../constants'
@@ -250,6 +251,10 @@ export const channelFormSchema = z
       .optional()
       .refine(isOptionalJsonObject, ERROR_MESSAGES.INVALID_JSON),
     advanced_custom: z.string().optional(),
+    // Task plugin channel (type 61): the bound plugin and the relay routes the
+    // channel switched away from the plugin's defaults.
+    task_plugin_key: z.string().max(30).optional(),
+    plugin_routes: z.record(z.string(), z.boolean()).optional(),
     other: z.string().optional(),
     // Multi-key options (not sent to backend directly)
     multi_key_mode: z.enum(['single', 'batch', 'multi_to_single']).optional(),
@@ -557,6 +562,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   upstream_model_update_auto_sync_enabled: false,
   upstream_model_update_ignored_models: '',
   advanced_custom: '',
+  task_plugin_key: '',
+  plugin_routes: {},
 }
 
 // ============================================================================
@@ -599,6 +606,7 @@ export function transformChannelToFormDefaults(
     | 'schedule_timezone'
     | 'schedule_windows'
     | 'peak_skip_models'
+    | 'task_plugin_key'
   > = {
     force_format: false,
     thinking_to_content: false,
@@ -627,6 +635,7 @@ export function transformChannelToFormDefaults(
     schedule_timezone: 'Asia/Shanghai',
     schedule_windows: [],
     peak_skip_models: [],
+    task_plugin_key: '',
   }
 
   if (channel.setting) {
@@ -692,6 +701,10 @@ export function transformChannelToFormDefaults(
                 typeof model === 'string' && model.trim() !== ''
             )
           : [],
+        task_plugin_key:
+          typeof parsed.task_plugin_key === 'string'
+            ? parsed.task_plugin_key.trim()
+            : '',
       }
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -718,6 +731,7 @@ export function transformChannelToFormDefaults(
   let upstreamModelUpdateAutoSyncEnabled = false
   let upstreamModelUpdateIgnoredModels = ''
   let advancedCustom = ''
+  let pluginRoutes: Record<string, boolean> = {}
 
   if (channel.settings) {
     try {
@@ -748,6 +762,18 @@ export function transformChannelToFormDefaults(
         : ''
       if (parsed.advanced_custom) {
         advancedCustom = stringifyAdvancedCustomConfig(parsed.advanced_custom)
+      }
+      if (
+        parsed.plugin_routes &&
+        typeof parsed.plugin_routes === 'object' &&
+        !Array.isArray(parsed.plugin_routes)
+      ) {
+        pluginRoutes = Object.entries(
+          parsed.plugin_routes as Record<string, unknown>
+        ).reduce<Record<string, boolean>>((routes, [key, value]) => {
+          if (typeof value === 'boolean') routes[key] = value
+          return routes
+        }, {})
       }
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -802,6 +828,7 @@ export function transformChannelToFormDefaults(
     upstream_model_update_auto_sync_enabled: upstreamModelUpdateAutoSyncEnabled,
     upstream_model_update_ignored_models: upstreamModelUpdateIgnoredModels,
     advanced_custom: advancedCustom,
+    plugin_routes: pluginRoutes,
   }
 }
 
@@ -872,6 +899,12 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
   }
   if (httpShards > 1) {
     settingObj.http2_connection_shards = httpShards
+  }
+  // A task plugin channel names the plugin it runs on; its key lives in the
+  // channel setting, so every other channel type leaves it out.
+  const taskPluginKey = String(formData.task_plugin_key || '').trim()
+  if (formData.type === CHANNEL_TYPE_TASK_PLUGIN && taskPluginKey) {
+    settingObj.task_plugin_key = taskPluginKey
   }
   return JSON.stringify(settingObj)
 }
@@ -1002,6 +1035,18 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     }
   } else if ('advanced_custom' in settingsObj) {
     delete settingsObj.advanced_custom
+  }
+
+  // A task plugin channel switches its plugin's relay routes off and on; the
+  // map holds only the routes switched away from the plugin's default.
+  const pluginRoutes = formData.plugin_routes ?? {}
+  if (
+    formData.type === CHANNEL_TYPE_TASK_PLUGIN &&
+    Object.keys(pluginRoutes).length > 0
+  ) {
+    settingsObj.plugin_routes = pluginRoutes
+  } else {
+    delete settingsObj.plugin_routes
   }
 
   return JSON.stringify(settingsObj)
