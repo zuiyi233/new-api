@@ -22,3 +22,13 @@ func unmarshalJSON(data []byte, v any) error {
 func unmarshalJSONString(data string, v any) error {
 	return json.Unmarshal(unsafe.Slice(unsafe.StringData(data), len(data)), v)
 }
+
+// ConvertJSON rewrites a hook result into target through the module's JSON
+// codec, so number forms and member handling match every other plugin value.
+func ConvertJSON(value any, target any) error {
+	data, err := marshalJSON(value)
+	if err != nil {
+		return err
+	}
+	return unmarshalJSON(data, target)
+}

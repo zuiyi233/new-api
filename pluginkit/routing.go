@@ -284,8 +284,8 @@ type RouteRequestContext struct {
 
 // JSValue shares the request with hooks without copying it: the engine never
 // writes JavaScript changes back into Go values, so the request must only stay
-// unchanged while a hook runs. Missing params and query still reach hooks as
-// empty objects rather than null.
+// unchanged while a hook runs. Missing params, query and headers still reach
+// hooks as empty objects rather than null.
 func (r RouteRequestContext) JSValue() map[string]any {
 	params, query, headers := r.Params, r.Query, r.Headers
 	if params == nil {
@@ -362,6 +362,8 @@ var (
 	memberNamePattern  = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 )
 
+// NormalizeRouteMethod returns the canonical spelling of a plugin route
+// method, rejecting methods routes may not use.
 func NormalizeRouteMethod(method string) (string, error) {
 	method = strings.ToUpper(strings.TrimSpace(method))
 	if !routeMethodPattern.MatchString(method) {
@@ -424,6 +426,9 @@ func NormalizeRoutePath(routePath string) (string, error) {
 	return routePath, nil
 }
 
+// RoutePathShape is a route path with every parameter name left out (":"
+// for a parameter, "*" for a catch-all): two routes of one method and shape
+// match the same requests.
 func RoutePathShape(routePath string) (string, error) {
 	normalized, err := NormalizeRoutePath(routePath)
 	if err != nil {
@@ -441,7 +446,7 @@ func RoutePathShape(routePath string) (string, error) {
 }
 
 func intersectingReservedNamespace(routePath string) (string, bool) {
-	for _, namespace := range reservedRouteNamespaces() {
+	for _, namespace := range hostConfig().ReservedRouteNamespaces {
 		if routePatternIntersectsNamespace(routePath, namespace) {
 			return namespace, true
 		}

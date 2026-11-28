@@ -32,9 +32,6 @@ func TestLookupHostProtocolOperationExcludesRetrieveWithoutModelField(t *testing
 	}
 }
 
-// The OpenAI Images protocol is claimed in bare-string form, binds both image
-// endpoints for every declared model, and requires the render hook that shapes
-// the synchronous response.
 func TestFileReferenceRoundTripAddressesRepeatedFieldFiles(t *testing.T) {
 	assert.Equal(t, "request_file:image[]", FileReference("image[]", 0))
 	assert.Equal(t, "request_file:image[]#2", FileReference("image[]", 2))
@@ -299,6 +296,124 @@ export function decodeJob(ctx) {
 	assert.Equal(t, "safe.png", files[0]["filename"])
 }
 
+// configureTestHost sets the host for one test and restores the previous one.
+func configureTestHost(t *testing.T, host Host) {
+	t.Helper()
+	previous := *hostConfig()
+	Configure(host)
+	t.Cleanup(func() { Configure(previous) })
+}
+
+func TestDeclarativeRouteValidationProtectsNamespacesAndCanonicalSyntax(t *testing.T) {
+	configureTestHost(t, Host{
+		ReservedRouteNamespaces: []string{"/assets", "/v1/tasks", "/console", "/request-processing", "/security"},
+		ReservedKeys:            []string{"api"},
+	})
+	tests := []struct {
+		name          string
+		route         Route
+		expectedError string
+	}{
+		{
+			name:          "static assets",
+			route:         Route{Method: "GET", Path: "/assets/x", Type: RouteTypeQuery, Render: "native"},
+			expectedError: "reserved namespace /assets",
+		},
+		{
+			name:          "generic task management",
+			route:         Route{Method: "GET", Path: "/v1/tasks/:task_id", Type: RouteTypeQuery, Render: "native"},
+			expectedError: "reserved namespace /v1/tasks",
+		},
+		{
+			name:          "SPA root",
+			route:         Route{Method: "POST", Path: "/console/jobs", Type: RouteTypeSubmit},
+			expectedError: "reserved namespace /console",
+		},
+		{
+			name:          "request processing page",
+			route:         Route{Method: "GET", Path: "/request-processing", Type: RouteTypeQuery, Render: "native"},
+			expectedError: "reserved namespace /request-processing",
+		},
+		{
+			name:          "security page",
+			route:         Route{Method: "GET", Path: "/security/:section", Type: RouteTypeQuery, Render: "native"},
+			expectedError: "reserved namespace /security",
+		},
+		{
+			name:          "dynamic root can claim reserved subtree",
+			route:         Route{Method: "POST", Path: "/:root/jobs", Type: RouteTypeSubmit},
+			expectedError: "intersects reserved namespace",
+		},
+		{
+			name:          "dynamic v1 namespace can claim task management",
+			route:         Route{Method: "POST", Path: "/v1/:namespace", Type: RouteTypeSubmit},
+			expectedError: "reserved namespace /v1/tasks",
+		},
+		{
+			name:          "root catch-all can claim reserved subtree",
+			route:         Route{Method: "POST", Path: "/*rest", Type: RouteTypeSubmit},
+			expectedError: "intersects reserved namespace",
+		},
+		{
+			name:          "repeated slash",
+			route:         Route{Method: "POST", Path: "/vendor//jobs", Type: RouteTypeSubmit},
+			expectedError: "empty segments",
+		},
+		{
+			name:          "noncanonical method",
+			route:         Route{Method: " post ", Path: "/vendor/jobs", Type: RouteTypeSubmit},
+			expectedError: "canonical uppercase",
+		},
+		{
+			name:          "non-terminal catch-all",
+			route:         Route{Method: "POST", Path: "/vendor/*rest/jobs", Type: RouteTypeSubmit},
+			expectedError: "invalid catch-all",
+		},
+		{
+			name:          "query declares decoder",
+			route:         Route{Method: "GET", Path: "/vendor/jobs/:task_id", Type: RouteTypeQuery, Decode: "decode", Render: "show"},
+			expectedError: "must not declare decode",
+		},
+		{
+			name:          "submit missing presenter",
+			route:         Route{Method: "POST", Path: "/vendor/jobs", Type: RouteTypeSubmit, Decode: "decode"},
+			expectedError: "must declare decode and render",
+		},
+		{
+			name:          "dynamic missing decoder",
+			route:         Route{Method: "POST", Path: "/vendor/query", Type: RouteTypeDynamic, Render: "show"},
+			expectedError: "must declare decode and render",
+		},
+		{
+			name:          "dynamic missing presenter",
+			route:         Route{Method: "POST", Path: "/vendor/query", Type: RouteTypeDynamic, Decode: "decode"},
+			expectedError: "must declare decode and render",
+		},
+		{
+			name:          "query declares action",
+			route:         Route{Method: "GET", Path: "/vendor/jobs/:task_id", Type: RouteTypeQuery, Render: "show", Action: "retrieve"},
+			expectedError: "must not declare action",
+		},
+		{
+			name:          "submit declares task id parameter",
+			route:         Route{Method: "POST", Path: "/vendor/jobs", Type: RouteTypeSubmit, Decode: "decode", Render: "created", TaskIDParam: "task_id"},
+			expectedError: "must not declare taskIdParam",
+		},
+		{
+			name:          "dynamic declares task id parameter",
+			route:         Route{Method: "POST", Path: "/vendor/query", Type: RouteTypeDynamic, Decode: "decode", Render: "show", TaskIDParam: "task_id"},
+			expectedError: "must not declare taskIdParam",
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			meta := Meta{APIVersion: 1, Key: "validation", Name: "Validation", Version: "1.0.0", Author: AuthorMeta{Name: "Test"}, Models: []string{"model"}, FetchMode: "per_task", Routes: []Route{testCase.route}}
+			require.ErrorContains(t, ValidateV1Meta(meta), testCase.expectedError)
+		})
+	}
+}
+
 func TestRemovedEndpointsAndProtocolHooksAreValidatedAtCompileTime(t *testing.T) {
 	removed := routingTestPluginSource(
 		"removed-endpoint",
@@ -466,17 +581,28 @@ export const protocols = {
 	require.ErrorContains(t, err, "inspection interrupted")
 }
 
+func TestReservedNamespaceChecksUseSegmentBoundaries(t *testing.T) {
+	// The host namespaces the outer router reveals, /api among them, are
+	// decided at admission, so these routes compile.
+	for _, routePath := range []string{"/apiary/jobs", "/api/plugin", "/api/:version/jobs", "/api/v3/contents/generations/tasks", "/api/common/v3/submit_task_v2"} {
+		meta := Meta{
+			APIVersion: 1,
+			Key:        "apiary",
+			Name:       "Apiary",
+			Version:    "1.0.0",
+			Author:     AuthorMeta{Name: "Test"},
+			Models:     []string{"model"},
+			FetchMode:  "per_task",
+			Routes:     []Route{{Method: "POST", Path: routePath, Type: RouteTypeSubmit, Decode: "decode", Render: "render"}},
+		}
+		require.NoError(t, ValidateV1Meta(meta), routePath)
+	}
+}
+
 func TestResolveRouteActionPrefersResolvedAction(t *testing.T) {
 	route := Route{Action: "manifest-action"}
 	assert.Equal(t, "hook-action", ResolveRouteAction(route, "hook-action"))
 	assert.Equal(t, "manifest-action", ResolveRouteAction(route, ""))
-}
-
-func mustCompileRoutingPlugin(t *testing.T, key string, channelType int, models, metaFields, exports string) *LoadedPlugin {
-	t.Helper()
-	plugin, err := CompilePlugin(routingTestPluginSource(key, channelType, models, metaFields, exports), Options{})
-	require.NoError(t, err)
-	return plugin
 }
 
 func routingTestPluginSource(key string, channelType int, models, metaFields, exports string) string {
@@ -510,26 +636,4 @@ func routingProtocolExport(name string) string {
 		renderEvents: function() { return {events: [], state: null, done: false}; },
 		renderFinal: function(ctx, task) { return task; }
 	}};`, name)
-}
-
-func TestDefaultHostReservesItsRouteNamespaces(t *testing.T) {
-	meta := Meta{
-		APIVersion: 1, Key: "namespace", Name: "Namespace", Version: "1.0.0",
-		Author: AuthorMeta{Name: "Test"}, Models: []string{"model"}, FetchMode: "per_task",
-	}
-	for _, path := range []string{"/assets/jobs", "/v1/tasks/jobs"} {
-		reserved := meta
-		reserved.Routes = []Route{{Method: "POST", Path: path, Type: RouteTypeSubmit, Decode: "decode", Render: "render"}}
-		require.ErrorContains(t, ValidateV1Meta(reserved), "intersects reserved namespace", path)
-	}
-
-	Configure(Host{ReservedRouteNamespaces: []string{"/vendor-space"}})
-	t.Cleanup(func() { Configure(Host{}) })
-	configured := meta
-	configured.Routes = []Route{{Method: "POST", Path: "/vendor-space/jobs", Type: RouteTypeSubmit, Decode: "decode", Render: "render"}}
-	require.ErrorContains(t, ValidateV1Meta(configured), "intersects reserved namespace /vendor-space")
-
-	defaulted := meta
-	defaulted.Routes = []Route{{Method: "POST", Path: "/assets/jobs", Type: RouteTypeSubmit, Decode: "decode", Render: "render"}}
-	require.NoError(t, ValidateV1Meta(defaulted), "a host that configures its own namespaces replaces the defaults")
 }

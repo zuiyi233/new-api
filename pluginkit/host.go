@@ -31,22 +31,22 @@ const (
 // MaxPluginKeyLength is the longest plugin key, in bytes.
 const MaxPluginKeyLength = 30
 
-// newAPIReservedKeys are the keys whose /{key} address would collide with a
-// new-api path: api, the first segments of its routes and reserved route
+// newAPIReservedKeys are the keys new-api refuses because /{key} would collide
+// with its own paths: api, the first segments of its routes and reserved route
 // namespaces, and the route prefixes its built-in plugins own. A root-module
 // test derives the set from new-api's routers and checks this list.
 var newAPIReservedKeys = []string{
-	"401", "403", "404", "500", "503", "about", "api", "assets", "channels", "chat", "chat2link",
+	"401", "403", "404", "500", "503", "about", "ali", "api", "assets", "channels", "chat", "chat2link",
 	"console", "dashboard", "errors", "forbidden", "forgot-password", "keys", "login", "mj", "models",
 	"oauth", "otp", "pg", "playground", "pricing", "privacy-policy", "profile", "rankings",
-	"redemption-codes", "register", "reset", "setup", "sign-in", "sign-up", "subscriptions",
-	"system-info", "system-settings", "task-plugins", "usage-logs", "user", "user-agreement", "users",
-	"v1", "v1beta", "wallet",
+	"redemption-codes", "register", "request-processing", "reset", "security", "setup", "sign-in",
+	"sign-up", "subscriptions", "suno", "system-info", "system-settings", "task-plugins", "usage-logs",
+	"user", "user-agreement", "users", "v1", "v1beta", "wallet",
 }
 
-// NewAPIReservedKeys returns, sorted, the plugin keys whose /{key} address
-// collides with a new-api path, for another host that warns authors of plugins
-// meant for new-api too. Each call returns a new slice.
+// NewAPIReservedKeys returns, sorted, the plugin keys new-api refuses because
+// they collide with its own paths, for another host that warns authors of
+// plugins meant for new-api too. Each call returns a new slice.
 func NewAPIReservedKeys() []string {
 	return slices.Clone(newAPIReservedKeys)
 }
@@ -63,10 +63,24 @@ const (
 // Host is what the gateway running the plugins sets for all of them. A zero
 // member keeps the default the API v1 document gives.
 type Host struct {
+	// MemoryLimit is the memory, in bytes, the JavaScript of one hook call
+	// may keep; 0 or less means no limit. Nil keeps 512 MiB. It is read when
+	// a runtime is created.
+	MemoryLimit func() int64
+	// MaxRequestBodyBytes bounds a request a converter builds; 0 or less
+	// keeps 128 MiB. It is read on every conversion.
+	MaxRequestBodyBytes func() int
+	// MaxStreamEventBytes bounds a converter's state and the event data of
+	// one call; 0 or less keeps 128 MiB. It is read on every conversion.
+	MaxStreamEventBytes func() int
 	// ReservedRouteNamespaces are host paths a plugin route may not enter,
-	// such as "/v1/tasks". A key may not be the first segment of one. Empty
-	// keeps the default namespaces.
+	// such as "/v1/tasks". A key may not be the first segment of one.
 	ReservedRouteNamespaces []string
+	// ReservedKeys are other keys a plugin may not take, such as "api".
+	ReservedKeys []string
+	// ParamOverride runs utils.paramOverride; nil leaves the utility
+	// unavailable on this host.
+	ParamOverride ParamOverrideFunc
 	// Debug receives the console output of plugins and other debug lines;
 	// nil discards them.
 	Debug func(ctx context.Context, format string, args ...any)
@@ -74,6 +88,7 @@ type Host struct {
 
 var defaultHost = Host{
 	ReservedRouteNamespaces: []string{"/assets", "/v1/tasks"},
+	ReservedKeys:            []string{"api"},
 }
 
 var currentHost atomic.Pointer[Host]
@@ -89,17 +104,46 @@ func Configure(host Host) {
 	currentHost.Store(&host)
 }
 
+// SetParamOverrideFunc sets the function utils.paramOverride calls and keeps
+// the rest of the host; nil removes it.
+func SetParamOverrideFunc(fn ParamOverrideFunc) {
+	host := *hostConfig()
+	host.ParamOverride = fn
+	currentHost.Store(&host)
+}
+
 func hostConfig() *Host {
 	return currentHost.Load()
 }
 
-// reservedRouteNamespaces is the configured list, or the default when the
-// host set none: a zero Host keeps every default the API v1 document gives.
-func reservedRouteNamespaces() []string {
-	if namespaces := hostConfig().ReservedRouteNamespaces; len(namespaces) > 0 {
-		return namespaces
+// callMemoryLimit is the memory, in bytes, the JavaScript of one hook call may
+// keep before the runtime stops it; 0 means no limit. When the call's
+// allocations reach it, the runtime measures what is still in use, so garbage
+// does not count. Each call starts a new budget.
+func callMemoryLimit() int64 {
+	limit := hostConfig().MemoryLimit
+	if limit == nil {
+		return 512 << 20
 	}
-	return defaultHost.ReservedRouteNamespaces
+	return max(limit(), 0)
+}
+
+func maxConvertedBodyBytes() int {
+	if limit := hostConfig().MaxRequestBodyBytes; limit != nil {
+		if bytes := limit(); bytes > 0 {
+			return bytes
+		}
+	}
+	return 128 << 20
+}
+
+func maxConvertedEventBytes() int {
+	if limit := hostConfig().MaxStreamEventBytes; limit != nil {
+		if bytes := limit(); bytes > 0 {
+			return bytes
+		}
+	}
+	return 128 << 20
 }
 
 func debugLog(ctx context.Context, format string, args ...any) {

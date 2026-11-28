@@ -1191,5 +1191,16 @@ func TestNewAPIReservedKeysMatchHostRoutes(t *testing.T) {
 		return false
 	})
 	require.NotZero(t, namespaces)
+	generation := jsplugin.DefaultRegistry.Generation()
+	for _, plugin := range generation.Plugins() {
+		if !generation.FactoryKey(plugin.Meta.Key) {
+			continue
+		}
+		for _, binding := range jsplugin.PluginRouteBindings(plugin) {
+			if first, _, _ := strings.Cut(strings.TrimPrefix(binding.Route.Path, "/"), "/"); binding.OwnPrefix && first != plugin.Meta.Key {
+				keys[first] = struct{}{}
+			}
+		}
+	}
 	assert.Equal(t, slices.Sorted(maps.Keys(keys)), pluginkit.NewAPIReservedKeys())
 }

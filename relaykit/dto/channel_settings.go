@@ -479,6 +479,12 @@ const (
 	AdvancedCustomBalancePath = "/v1/dashboard/billing/credit_grants"
 )
 
+// AcceptsModel reports whether the route's Models list admits model, as
+// MatchPathForModel matches it; an empty list admits every model.
+func (r AdvancedCustomRoute) AcceptsModel(model string) bool {
+	return matchAdvancedCustomRouteModel(r.Models, strings.TrimSpace(model))
+}
+
 // IsNative reports whether the route forwards requests without protocol
 // conversion. Validate normalizes an empty converter to none, but callers may
 // see configurations that were never saved.

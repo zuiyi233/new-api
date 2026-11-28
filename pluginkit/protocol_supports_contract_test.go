@@ -177,13 +177,6 @@ func TestProtocolSupportsHappyPaths(t *testing.T) {
 	}
 }
 
-func TestCloneMetaDeepCopiesSupports(t *testing.T) {
-	original := Meta{Protocols: []ProtocolClaim{{Name: "openai_responses", Supports: []string{"stream", "sync", "background"}}}}
-	clone := original.Clone()
-	clone.Protocols[0].Supports[0] = "mutated"
-	assert.Equal(t, []string{"stream", "sync", "background"}, original.Protocols[0].Supports)
-}
-
 func TestMetaProtocolSupports(t *testing.T) {
 	streamOnly, err := compileProtocolPlugin(t, "acme", `["model"]`,
 		`[{name: "openai_responses", supports: ["stream"]}]`, responsesDecodeEvents)

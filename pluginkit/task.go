@@ -11,9 +11,18 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/regexp"
+)
+
+// MaxSubmitStateBytes bounds the JSON state of a submission stream and the
+// result parseSubmitEventDelta accumulates; MaxSubmitControlStateBytes bounds
+// the control state parseSubmitEventDelta passes to its next event.
+const (
+	MaxSubmitStateBytes        = 1 << 20
+	MaxSubmitControlStateBytes = 64 << 10
 )
 
 // MaxTaskArtifacts is the most artifacts listArtifacts may return.
@@ -26,7 +35,8 @@ var taskArtifactKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~-]{0,1
 var ErrSubmitClientResponse = errors.New("parseSubmitResponse must not return clientResponse")
 
 // RequestDescriptor is the request a request-building hook returns
-// (buildSubmitRequest, buildQueryRequest, buildBatchQueryRequest).
+// (buildSubmitRequest, buildQueryRequest, buildBatchQueryRequest,
+// buildContentRequest).
 type RequestDescriptor struct {
 	ResponseType   string            `json:"responseType"`
 	URL            string            `json:"url"`
@@ -39,21 +49,14 @@ type RequestDescriptor struct {
 	RewriteModel   string            `json:"rewriteModel"`
 	BodyType       string            `json:"bodyType"`
 	Parts          []RequestPart     `json:"parts"`
-	// BodyText is the body as JSON.stringify wrote it, for a plugin that
-	// preserves JSON order: the upstream gets the members in that order.
-	BodyText json.RawMessage `json:"-"`
+
 	// ContentPath and MimeType are read from buildContentRequest only: the
 	// artifact's bytes are a base64 string at that path of the JSON reply.
 	ContentPath []any  `json:"contentPath"`
 	MimeType    string `json:"mimeType"`
-}
-
-// RequestPart is one part of a multipart request descriptor.
-type RequestPart struct {
-	Name     string `json:"name"`
-	Value    any    `json:"value"`
-	FileRef  string `json:"fileRef"`
-	Filename string `json:"filename"`
+	// BodyText is the body as JSON.stringify wrote it, for a plugin that
+	// preserves JSON order: the upstream gets the members in that order.
+	BodyText json.RawMessage `json:"-"`
 }
 
 // orderedRequestDescriptor is RequestDescriptor as a plugin that preserves
@@ -71,8 +74,17 @@ type orderedRequestDescriptor struct {
 	RewriteModel   string            `json:"rewriteModel"`
 	BodyType       string            `json:"bodyType"`
 	Parts          []RequestPart     `json:"parts"`
-	ContentPath    []any             `json:"contentPath"`
-	MimeType       string            `json:"mimeType"`
+
+	ContentPath []any  `json:"contentPath"`
+	MimeType    string `json:"mimeType"`
+}
+
+// RequestPart is one part of a multipart request descriptor.
+type RequestPart struct {
+	Name     string `json:"name"`
+	Value    any    `json:"value"`
+	FileRef  string `json:"fileRef"`
+	Filename string `json:"filename"`
 }
 
 // CallRequestDescriptor runs a request-building hook. A plugin that preserves
@@ -109,7 +121,9 @@ func (p *LoadedPlugin) CallRequestDescriptor(ctx context.Context, hook string, a
 	return descriptor, nil
 }
 
-// TaskResult is a terminal or in-progress task a parse hook reports.
+// TaskResult is the task state parseTaskResult returns, and the immediate
+// result of parseSubmitResponse. The token counts are the plugin's numbers,
+// unbounded; the host converts them.
 type TaskResult struct {
 	Code             int     `json:"code"`
 	TaskID           string  `json:"taskId"`
@@ -120,78 +134,233 @@ type TaskResult struct {
 	RemoteURL        string  `json:"remoteUrl"`
 	CompletionTokens float64 `json:"completionTokens"`
 	TotalTokens      float64 `json:"totalTokens"`
-	State            any     `json:"state"`
+	// State is the JSON of the returned state; nil when the result has
+	// none, a null one or one that does not encode.
+	State json.RawMessage `json:"-"`
 }
 
-// SubmitResponse is what a parseSubmitResponse hook receives: the upstream
-// reply as the host read it.
+// SubmitResponse is the upstream reply parseSubmitResponse reads.
 type SubmitResponse struct {
-	StatusCode int                 `json:"statusCode"`
-	Headers    map[string][]string `json:"headers"`
-	Body       any                 `json:"body"`
+	StatusCode int
+	Headers    map[string][]string
+	Body       any
 }
 
-// ParsedSubmitResponse is the decoded result of parseSubmitResponse. State is
-// the plugin state the hook returned, kept as JSON text; nil when it returned
-// none.
-type ParsedSubmitResponse struct {
+// SubmitResult is what parseSubmitResponse returns. TaskData is the hook's
+// value, which may be a host value.
+type SubmitResult struct {
 	TaskID    string
 	TaskData  any
 	Immediate *TaskResult
-	State     []byte
+	// State is the JSON of the returned state; nil when the result has
+	// none, a null one or one that does not encode.
+	State json.RawMessage
 }
 
-// CallParseSubmitResponse runs parseSubmitResponse, rejects the removed
-// clientResponse member, and requires a task id. A result the host cannot
-// decode is a *ResultError; a hook failure is whatever the engine returned.
-func (p *LoadedPlugin) CallParseSubmitResponse(ctx context.Context, driver map[string]any, response SubmitResponse) (ParsedSubmitResponse, error) {
-	value, err := p.Engine.Call(ctx, "parseSubmitResponse", driver, response)
+// CallParseSubmitResponse runs parseSubmitResponse with the driver context.
+// A result of the wrong shape, without a taskId or with clientResponse
+// (ErrSubmitClientResponse) is a *ResultError; other errors are the hook's.
+func (p *LoadedPlugin) CallParseSubmitResponse(ctx context.Context, driver map[string]any, response SubmitResponse) (SubmitResult, error) {
+	value, err := p.Engine.Call(ctx, "parseSubmitResponse", driver, map[string]any{"statusCode": response.StatusCode, "headers": response.Headers, "body": response.Body})
 	if err != nil {
-		return ParsedSubmitResponse{}, err
+		return SubmitResult{}, err
 	}
 	if object, ok := value.(map[string]any); ok {
 		if _, forbidden := object["clientResponse"]; forbidden {
-			return ParsedSubmitResponse{}, ErrSubmitClientResponse
+			return SubmitResult{}, &ResultError{err: ErrSubmitClientResponse}
 		}
 	}
 	var parsed struct {
 		TaskID    string      `json:"taskId"`
 		TaskData  any         `json:"taskData"`
 		Immediate *TaskResult `json:"immediate"`
-		State     any         `json:"state"`
 	}
-	if err := ConvertJSON(value, &parsed); err != nil {
-		return ParsedSubmitResponse{}, &ResultError{err: err}
+	if err = convertJSON(value, &parsed); err != nil {
+		return SubmitResult{}, &ResultError{err: err}
 	}
 	if strings.TrimSpace(parsed.TaskID) == "" {
-		return ParsedSubmitResponse{}, &ResultError{err: fmt.Errorf("plugin returned an empty taskId")}
+		return SubmitResult{}, &ResultError{err: fmt.Errorf("plugin returned an empty taskId")}
 	}
-	result := ParsedSubmitResponse{TaskID: parsed.TaskID, TaskData: parsed.TaskData, Immediate: parsed.Immediate}
-	if parsed.State != nil {
-		if result.State, err = marshalJSON(parsed.State); err != nil {
-			return ParsedSubmitResponse{}, err
+	state, _ := returnedState(value)
+	return SubmitResult{TaskID: parsed.TaskID, TaskData: parsed.TaskData, Immediate: parsed.Immediate, State: state}, nil
+}
+
+// HookHTTPResponse is the {status, headers} argument of the parse hooks for
+// an upstream reply: the first value of each header.
+func HookHTTPResponse(resp *http.Response) map[string]any {
+	headers := map[string]string{}
+	status := 0
+	if resp != nil {
+		status = resp.StatusCode
+		for name, values := range resp.Header {
+			if len(values) > 0 {
+				headers[name] = values[0]
+			}
 		}
 	}
-	return result, nil
+	return map[string]any{"status": status, "headers": headers}
 }
 
-// Artifact is one task output listArtifacts declares.
+// CallParseTaskResult runs parseTaskResult with the task query context, the
+// upstream body (parsed JSON, else text) and HookHTTPResponse. A result of
+// the wrong shape is a *ResultError; other errors are the hook's.
+func (p *LoadedPlugin) CallParseTaskResult(ctx context.Context, query map[string]any, body any, response map[string]any) (TaskResult, error) {
+	value, err := p.Engine.Call(ctx, "parseTaskResult", query, body, response)
+	if err != nil {
+		return TaskResult{}, err
+	}
+	var parsed TaskResult
+	if err = convertJSON(value, &parsed); err != nil {
+		return TaskResult{}, &ResultError{err: err}
+	}
+	parsed.State, _ = returnedState(value)
+	return parsed, nil
+}
+
+// BatchResultItem is one task of a parseBatchResult result. State is the
+// hook's value, which may be a host value.
+type BatchResultItem struct {
+	TaskID     string `json:"taskId"`
+	Action     string `json:"action"`
+	Status     string `json:"status"`
+	Progress   string `json:"progress"`
+	Reason     string `json:"reason"`
+	URL        string `json:"url"`
+	SubmitTime int64  `json:"submitTime"`
+	StartTime  int64  `json:"startTime"`
+	FinishTime int64  `json:"finishTime"`
+	Data       any    `json:"data"`
+	State      any    `json:"state"`
+}
+
+// CallParseBatchResult runs parseBatchResult with the batch query context,
+// the upstream body and HookHTTPResponse. A result of the wrong shape is a
+// *ResultError; other errors are the hook's.
+func (p *LoadedPlugin) CallParseBatchResult(ctx context.Context, batch map[string]any, body any, response map[string]any) ([]BatchResultItem, error) {
+	var items []BatchResultItem
+	if err := p.Engine.CallInto(ctx, &items, "parseBatchResult", batch, body, response); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// errUsageNotObject is the error of a usage hook result that is neither an
+// object nor null.
+var errUsageNotObject = errors.New("plugin usage hook must return an object")
+
+// CallUsage runs a usage hook (extractUsage, extractUsageOnSubmit,
+// extractUsageOnComplete) and returns its facts as the plugin reported them:
+// nil for a null or undefined result. The host validates and bounds them. A
+// result that is not an object is a *ResultError; other errors are the
+// hook's.
+func (p *LoadedPlugin) CallUsage(ctx context.Context, hook string, args ...any) (map[string]any, error) {
+	value, err := p.Engine.Call(ctx, hook, args...)
+	if err != nil {
+		return nil, err
+	}
+	if value == nil {
+		return nil, nil
+	}
+	facts, ok := value.(map[string]any)
+	if !ok {
+		return nil, &ResultError{err: errUsageNotObject}
+	}
+	return facts, nil
+}
+
+// SubmitEvent is one server-sent event of a submission stream.
+type SubmitEvent struct {
+	Event string
+	ID    string
+	Data  string
+}
+
+// SubmitEventResult is what parseSubmitEvent or parseSubmitEventDelta
+// returns. State is the hook's value, which may be a host value, and
+// StateJSON its encoding. Changes is set by parseSubmitEventDelta only.
+type SubmitEventResult struct {
+	State     any
+	StateJSON json.RawMessage
+	Done      bool
+	Changes   any
+}
+
+// CallSubmitEvent runs hook, parseSubmitEvent or parseSubmitEventDelta (see
+// UsesSubmitEventDelta), on one event with the previous state, and checks
+// the result's shape and state size. Errors are those of the hook or of an
+// invalid result.
+func (p *LoadedPlugin) CallSubmitEvent(ctx context.Context, hook string, driver map[string]any, event SubmitEvent, previous any) (SubmitEventResult, error) {
+	value, err := p.Engine.Call(ctx, hook, driver, map[string]any{"event": event.Event, "id": event.ID, "data": event.Data}, previous)
+	if err != nil {
+		return SubmitEventResult{}, err
+	}
+	result, ok := value.(map[string]any)
+	if !ok {
+		return SubmitEventResult{}, fmt.Errorf("%s must return an object", hook)
+	}
+	state, hasState := result["state"]
+	done, hasDone := result["done"].(bool)
+	if !hasState || !hasDone {
+		return SubmitEventResult{}, fmt.Errorf("%s must return state and a boolean done", hook)
+	}
+	encoded, err := marshalJSON(state)
+	if err != nil {
+		return SubmitEventResult{}, fmt.Errorf("invalid submit stream state: %w", err)
+	}
+	if len(encoded) > MaxSubmitStateBytes {
+		return SubmitEventResult{}, fmt.Errorf("task submit stream state exceeds size limit")
+	}
+	parsed := SubmitEventResult{State: state, StateJSON: encoded, Done: done}
+	if hook == "parseSubmitEventDelta" {
+		if len(result) != 3 {
+			return SubmitEventResult{}, fmt.Errorf("parseSubmitEventDelta must return only changes, state and done")
+		}
+		// Control state is separate from the full result and is the only
+		// snapshot passed back to JS on the next event.
+		if len(encoded) > MaxSubmitControlStateBytes {
+			return SubmitEventResult{}, fmt.Errorf("task submit stream control state exceeds size limit")
+		}
+		parsed.Changes = result["changes"]
+	}
+	return parsed, nil
+}
+
+// Artifact is one artifact listArtifacts names.
 type Artifact struct {
-	Key      string `json:"key"`
-	Type     string `json:"type"`
-	MimeType string `json:"mimeType,omitempty"`
+	Key      string
+	Type     string
+	MimeType string
 }
 
-// ValidArtifactKey reports whether key is a well-formed artifact key.
-func ValidArtifactKey(key string) bool {
-	return taskArtifactKeyPattern.MatchString(key)
+// CallListArtifacts runs listArtifacts with the artifact context of a task
+// and validates the list. An invalid list is a *ResultError; other errors
+// are the hook's.
+func (p *LoadedPlugin) CallListArtifacts(ctx context.Context, task map[string]any) ([]Artifact, error) {
+	value, err := p.Engine.Call(ctx, "listArtifacts", task)
+	if err != nil {
+		return nil, err
+	}
+	artifacts, err := validateArtifacts(value)
+	if err != nil {
+		return nil, &ResultError{err: err}
+	}
+	return artifacts, nil
 }
 
-// ValidateArtifacts checks a listArtifacts result and returns it.
+// ValidateArtifacts checks a listArtifacts value and returns it. It is the
+// exported form of the check CallListArtifacts runs, for hosts that read the
+// hook result themselves.
 func ValidateArtifacts(value any) ([]Artifact, error) {
+	return validateArtifacts(value)
+}
+
+func validateArtifacts(value any) ([]Artifact, error) {
 	encoded, err := marshalJSON(value)
 	if err != nil {
 		return nil, fmt.Errorf("plugin returned invalid artifacts")
+	}
+	if trimmed := strings.TrimSpace(string(encoded)); trimmed == "" || trimmed[0] != '[' {
+		return nil, fmt.Errorf("plugin listArtifacts must return an array")
 	}
 	var items []map[string]any
 	if err = unmarshalJSON(encoded, &items); err != nil {
@@ -238,22 +407,6 @@ func ValidateArtifacts(value any) ([]Artifact, error) {
 	return artifacts, nil
 }
 
-// HookHTTPResponse is the response summary a parse hook receives for an
-// upstream reply it did not decode itself.
-func HookHTTPResponse(resp *http.Response) map[string]any {
-	headers := map[string]string{}
-	status := 0
-	if resp != nil {
-		status = resp.StatusCode
-		for name, values := range resp.Header {
-			if len(values) > 0 {
-				headers[name] = values[0]
-			}
-		}
-	}
-	return map[string]any{"status": status, "headers": headers}
-}
-
 // gatewayCredentialHeaders carry the client's gateway credentials. Driver
 // hooks receive every other request header.
 var gatewayCredentialHeaders = []string{"Authorization", "Proxy-Authorization", "Cookie", "X-Api-Key", "X-Goog-Api-Key", "Mj-Api-Secret"}
@@ -275,22 +428,23 @@ func ClientRequestHeaders(header http.Header) map[string]string {
 	return headers
 }
 
-// EncodeFilePlaceholders replaces every file placeholder in a hook body with
-// its bytes: base64 or a data URL, bounded per file by limit and in total by
-// limit.
+// EncodeFilePlaceholders replaces, in body itself, each file placeholder of
+// a JSON request descriptor body with the encoded bytes of the uploaded file
+// it names, and returns the result. limit bounds each file and all of them
+// together. body must be the host's own copy: its maps and slices change.
 func EncodeFilePlaceholders(body any, form *multipart.Form, limit int64) (any, error) {
 	var total int64
-	return encodeFilePlaceholders(body, form, limit, &total)
+	return replaceFilePlaceholders(body, form, limit, &total)
 }
 
-func encodeFilePlaceholders(value any, form *multipart.Form, limit int64, total *int64) (any, error) {
+func replaceFilePlaceholders(value any, form *multipart.Form, limit int64, total *int64) (any, error) {
 	switch typed := value.(type) {
 	case map[string]any:
 		if _, isPlaceholder := typed["__fileRef"]; isPlaceholder {
 			return encodeFilePlaceholder(typed, form, limit, total)
 		}
 		for key, item := range typed {
-			replaced, err := encodeFilePlaceholders(item, form, limit, total)
+			replaced, err := replaceFilePlaceholders(item, form, limit, total)
 			if err != nil {
 				return nil, err
 			}
@@ -299,7 +453,7 @@ func encodeFilePlaceholders(value any, form *multipart.Form, limit int64, total 
 		return typed, nil
 	case []any:
 		for index, item := range typed {
-			replaced, err := encodeFilePlaceholders(item, form, limit, total)
+			replaced, err := replaceFilePlaceholders(item, form, limit, total)
 			if err != nil {
 				return nil, err
 			}
@@ -338,7 +492,7 @@ func encodeFilePlaceholder(placeholder map[string]any, form *multipart.Form, lim
 	header := files[index]
 	maxBytes := limit
 	if raw, exists := placeholder["maxBytes"]; exists {
-		n, ok := placeholderNumber(raw)
+		n, ok := usageExampleNumber(raw)
 		if !ok || n <= 0 || n != math.Trunc(n) {
 			return "", fmt.Errorf("invalid file placeholder")
 		}
@@ -377,22 +531,15 @@ func encodeFilePlaceholder(placeholder map[string]any, form *multipart.Form, lim
 	return base64.EncodeDataURL(mimeType, data), nil
 }
 
-func placeholderNumber(value any) (float64, bool) {
-	switch number := value.(type) {
-	case float64:
-		return number, true
-	case int64:
-		return float64(number), true
-	case int:
-		return float64(number), true
-	default:
-		return 0, false
-	}
+// ReturnedState is returnedState for hosts that read a hook result themselves
+// instead of through the calls that persist it.
+func ReturnedState(value any) ([]byte, bool) {
+	return returnedState(value)
 }
 
-// ReturnedState is the state member of a hook result as JSON text, false when
-// the result carries none.
-func ReturnedState(value any) ([]byte, bool) {
+// returnedState is the JSON of a hook result's state member, which the host
+// stores only when the hook returns one: not when it is absent or null.
+func returnedState(value any) ([]byte, bool) {
 	object, ok := value.(map[string]any)
 	if !ok {
 		return nil, false
@@ -408,12 +555,46 @@ func ReturnedState(value any) ([]byte, bool) {
 	return data, true
 }
 
-// ConvertJSON rewrites a hook result into target through the module's JSON
-// codec, so number forms and member handling match every other plugin value.
-func ConvertJSON(value any, target any) error {
+func convertJSON(value any, target any) error {
 	data, err := marshalJSON(value)
 	if err != nil {
 		return err
 	}
 	return unmarshalJSON(data, target)
+}
+
+// ValidArtifactKey reports whether key may name a task artifact.
+func ValidArtifactKey(key string) bool {
+	return taskArtifactKeyPattern.MatchString(key)
+}
+
+// DecodedRequest is what a decoder returns: a native route's decode hook or
+// a protocol's decodeRequest.
+type DecodedRequest struct {
+	// Value is the hook's result and Result the same value when it is an
+	// object, else nil.
+	Value  any
+	Result map[string]any
+	// RequestBodyText is the JSON.stringify text of the result's
+	// requestBody for a plugin that preserves JSON order, else nil.
+	RequestBodyText json.RawMessage
+}
+
+// CallRouteDecode runs native[decode] on the request of a native route.
+// admissionTimeout is as for Engine.CallPathWithAdmissionTimeout; 0 is the
+// default.
+func (p *LoadedPlugin) CallRouteDecode(ctx context.Context, admissionTimeout time.Duration, decode string, request RouteRequestContext) (DecodedRequest, error) {
+	return p.callDecode(ctx, admissionTimeout, "native", []string{decode}, request.JSValueFor(p.Meta))
+}
+
+// CallProtocolDecode runs protocols[protocol].decodeRequest on the request of
+// a host protocol.
+func (p *LoadedPlugin) CallProtocolDecode(ctx context.Context, admissionTimeout time.Duration, protocol string, request ProtocolRequestContext) (DecodedRequest, error) {
+	return p.callDecode(ctx, admissionTimeout, "protocols", []string{protocol, "decodeRequest"}, request.JSValueFor(p.Meta))
+}
+
+func (p *LoadedPlugin) callDecode(ctx context.Context, admissionTimeout time.Duration, exportName string, members []string, request map[string]any) (DecodedRequest, error) {
+	value, text, err := p.Engine.CallPathWithMemberJSON(ctx, admissionTimeout, p.Meta.JSONTextMember("requestBody"), exportName, members, request)
+	result, _ := value.(map[string]any)
+	return DecodedRequest{Value: value, Result: result, RequestBodyText: text}, err
 }

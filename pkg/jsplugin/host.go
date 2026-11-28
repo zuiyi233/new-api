@@ -3,6 +3,7 @@ package jsplugin
 import (
 	"context"
 
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/pluginkit"
 )
@@ -47,6 +48,8 @@ var reservedRouteNamespaces = []string{
 	"/playground",
 	"/profile",
 	"/redemption-codes",
+	"/request-processing",
+	"/security",
 	"/subscriptions",
 	"/system-info",
 	"/task-plugins",
@@ -55,9 +58,15 @@ var reservedRouteNamespaces = []string{
 	"/wallet",
 }
 
+// The settings are read on every use, so values loaded from the environment
+// after this runs still apply.
 func init() {
 	pluginkit.Configure(pluginkit.Host{
+		MemoryLimit:             func() int64 { return int64(max(constant.PluginMemoryLimitMB, 0)) << 20 },
+		MaxRequestBodyBytes:     func() int { return constant.MaxRequestBodyMB << 20 },
+		MaxStreamEventBytes:     func() int { return constant.StreamScannerMaxBufferMB << 20 },
 		ReservedRouteNamespaces: reservedRouteNamespaces,
+		ReservedKeys:            []string{"api"},
 		Debug:                   logger.LogDebug,
 	})
 }
