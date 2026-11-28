@@ -6730,5 +6730,7 @@
     "Use Vertex AI v1beta1 endpoint": "Utiliser le point de terminaison Vertex AI v1beta1",
     "Switches Gemini and Imagen requests on this Vertex channel from v1 to v1beta1. Some features require v1beta1; check the Vertex AI documentation.": "Fait passer les requêtes Gemini et Imagen de ce canal Vertex de v1 à v1beta1. Certaines fonctionnalités nécessitent v1beta1 ; consultez la documentation Vertex AI.",
     "Vertex AI API version must be v1 or v1beta1": "La version de l'API Vertex AI doit être v1 ou v1beta1"
+,
+    "OpenAI Responses to Anthropic Messages": "OpenAI Responses vers Anthropic Messages"
   }
 }

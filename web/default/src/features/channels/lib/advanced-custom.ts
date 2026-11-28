@@ -53,6 +53,10 @@ export const ADVANCED_CUSTOM_CONVERTER_OPTIONS: Array<{
     label: 'OpenAI Responses to OpenAI Chat',
   },
   {
+    value: 'openai_responses_to_claude_messages',
+    label: 'OpenAI Responses to Anthropic Messages',
+  },
+  {
     value: 'gemini_generate_content_to_openai_chat_completions',
     label: 'Gemini Generate Content to OpenAI Chat',
   },
@@ -349,7 +353,10 @@ export function getAdvancedCustomUpstreamPathPlaceholder(
   if (converter === 'openai_chat_completions_to_gemini_generate_content') {
     return '/v1beta/models/{model}:generateContent'
   }
-  if (converter === 'openai_chat_completions_to_anthropic_messages') {
+  if (
+    converter === 'openai_chat_completions_to_anthropic_messages' ||
+    converter === 'openai_responses_to_claude_messages'
+  ) {
     return '/v1/messages'
   }
   if (converter === 'openai_responses_to_openai_chat_completions') {
@@ -733,7 +740,10 @@ function isConverterPathAllowed(
   ) {
     return incomingPath === '/v1/chat/completions'
   }
-  if (converter === 'openai_responses_to_openai_chat_completions') {
+  if (
+    converter === 'openai_responses_to_openai_chat_completions' ||
+    converter === 'openai_responses_to_claude_messages'
+  ) {
     return incomingPath === '/v1/responses'
   }
   return (
