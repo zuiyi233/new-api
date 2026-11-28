@@ -6762,11 +6762,9 @@
     "Models needing price updates: {{modelCount}}": "有 {{modelCount}} 个模型的价格需要处理",
     "Pricing changes needed": "需要修改的内容",
     "Review prices": "检查价格",
-    "Select this plugin below and reconfigure its price using the current billing fields, then save.": "在下方选择对应插件，按当前计费字段重新配置价格后保存。",
-    "Select this plugin below, remove its saved price, then save.": "在下方选择对应插件，移除已保存的价格，再保存更改。",
-    "Select this plugin below, set a price for this model, then save.": "在下方选择对应插件，为该模型设置价格后保存。",
     "Show all models": "显示全部模型",
-    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "这些模型尚未设置插件价格，或已有价格已失效。选择模型可查看原因和处理方法。",
-    "And {{count}} more models": "另外还有 {{count}} 个模型"
+    "And {{count}} more models": "另外还有 {{count}} 个模型",
+    "These models have no usable price, or set a fixed price together with ratios. Select a model to fix it.": "这些模型还没有可用的价格，或同时设置了按次价格与倍率。选择模型即可修正。",
+    "Price needs attention": "价格待处理"
   }
 }

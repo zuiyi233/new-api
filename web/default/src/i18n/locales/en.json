@@ -6762,11 +6762,9 @@
     "Models needing price updates: {{modelCount}}": "Models needing price updates: {{modelCount}}",
     "Pricing changes needed": "Pricing changes needed",
     "Review prices": "Review prices",
-    "Select this plugin below and reconfigure its price using the current billing fields, then save.": "Select this plugin below and reconfigure its price using the current billing fields, then save.",
-    "Select this plugin below, remove its saved price, then save.": "Select this plugin below, remove its saved price, then save.",
-    "Select this plugin below, set a price for this model, then save.": "Select this plugin below, set a price for this model, then save.",
     "Show all models": "Show all models",
-    "These models have missing or outdated plugin prices. Select a model to see what needs to change.": "These models have missing or outdated plugin prices. Select a model to see what needs to change.",
-    "And {{count}} more models": "And {{count}} more models"
+    "And {{count}} more models": "And {{count}} more models",
+    "These models have no usable price, or set a fixed price together with ratios. Select a model to fix it.": "These models have no usable price, or set a fixed price together with ratios. Select a model to fix it.",
+    "Price needs attention": "Price needs attention"
   }
 }

@@ -20,12 +20,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as z from 'zod'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toIntlLocale } from '@/i18n/languages'
+import { AlertTriangle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { formatNumber } from '@/lib/format'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { getEnabledModels } from '@/features/channels/api'
 import { resetModelRatios } from '../api'
 import { SettingsPageTitleStatusPortal } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
@@ -36,6 +42,7 @@ import {
   buildPriceChangeRows,
   getModeLabel,
   getPriceSummary,
+  isBasePricingUnset,
   type ModelPricingSnapshotInput,
   type ModelRow,
 } from './model-pricing-snapshots'
@@ -178,6 +185,8 @@ function normalizeModelDefaults(modelDefaults: ModelFormValues) {
 
 type ModelNormalizedValues = ReturnType<typeof normalizeModelDefaults>
 
+const PRICE_ATTENTION_PREVIEW = 5
+
 function toSnapshotInput(
   values: ModelNormalizedValues
 ): ModelPricingSnapshotInput {
@@ -228,10 +237,13 @@ export function RatioSettingsCard({
   titleKey = 'Pricing Ratios',
   visibleTabs = ['models', 'groups', 'tool-prices', 'upstream-sync'],
 }: RatioSettingsCardProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const updateOption = useUpdateOption()
   const queryClient = useQueryClient()
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [activeTab, setActiveTab] = useState<RatioTabId>(
+    visibleTabs[0] ?? 'models'
+  )
   const [pendingPriceSave, setPendingPriceSave] = useState<{
     normalized: ModelNormalizedValues
     updates: Array<keyof ModelNormalizedValues>
@@ -378,6 +390,37 @@ export function RatioSettingsCard({
     })
   }, [initialGroupNormalizedDefaults, groupDefaults, groupForm])
 
+  // Models an enabled channel serves, for the price attention summary.
+  const enabledModelsQuery = useQuery({
+    queryKey: ['enabled-models'],
+    queryFn: getEnabledModels,
+  })
+
+  const savedModelSnapshots = useMemo(
+    () => buildModelSnapshots(toSnapshotInput(savedModelValues)),
+    [savedModelValues]
+  )
+
+  // Models that need pricing work: served models without a usable price, and
+  // saved rows that carry both a fixed price and ratios.
+  const priceAttention = useMemo(() => {
+    const savedByName = new Map(
+      savedModelSnapshots.map((row) => [row.name, row])
+    )
+    const issues: Array<{ name: string; reason: string }> = []
+    for (const name of enabledModelsQuery.data?.data ?? []) {
+      if (isBasePricingUnset(savedByName.get(name))) {
+        issues.push({ name, reason: 'Unset price' })
+      }
+    }
+    for (const row of savedModelSnapshots) {
+      if (row.hasConflict) {
+        issues.push({ name: row.name, reason: 'Price needs attention' })
+      }
+    }
+    return issues.sort((a, b) => a.name.localeCompare(b.name))
+  }, [enabledModelsQuery.data, savedModelSnapshots])
+
   const commitModelRatios = useCallback(
     async (
       normalized: ModelNormalizedValues,
@@ -523,18 +566,93 @@ export function RatioSettingsCard({
     }[visibleTabs.length] ?? 'grid-cols-4'
   const defaultTab = visibleTabs[0] ?? 'models'
 
+  const renderPriceAttention = (tab: RatioTabId) => {
+    if (priceAttention.length === 0) return null
+    const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+    const preview = priceAttention.slice(0, PRICE_ATTENTION_PREVIEW)
+    const hiddenCount = priceAttention.length - preview.length
+    const title = t('Pricing changes needed')
+
+    return (
+      <Alert
+        role='status'
+        aria-label={t('Price needs attention')}
+        className='border-warning/40 bg-warning/5'
+      >
+        <AlertTriangle aria-hidden='true' className='text-warning' />
+        <AlertTitle>
+          {t('Models needing price updates: {{modelCount}}', {
+            modelCount: formatNumber(priceAttention.length, locale),
+          })}
+        </AlertTitle>
+        <AlertDescription className='flex min-w-0 flex-col gap-3'>
+          <p className='min-w-0'>
+            {t(
+              'These models have no usable price, or set a fixed price together with ratios. Select a model to fix it.'
+            )}
+          </p>
+          <div className='flex min-w-0 flex-col gap-1'>
+            <p className='text-foreground font-medium'>{title}</p>
+            <ul
+              aria-label={title}
+              className='flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]'
+            >
+              {preview.map((issue) => (
+                <li key={issue.name}>
+                  {t('{{name}}: {{reason}}', {
+                    name: issue.name,
+                    reason: t(issue.reason),
+                  })}
+                </li>
+              ))}
+            </ul>
+            {hiddenCount > 0 && (
+              <p className='text-muted-foreground'>
+                {t('And {{count}} more models', { count: hiddenCount })}
+              </p>
+            )}
+          </div>
+          <div className='flex shrink-0 flex-wrap gap-2'>
+            {tab === 'unset-models' && visibleTabs.includes('models') && (
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                onClick={() => setActiveTab('models')}
+              >
+                {t('Show all models')}
+              </Button>
+            )}
+            {tab === 'models' && visibleTabs.includes('unset-models') && (
+              <Button
+                type='button'
+                size='sm'
+                onClick={() => setActiveTab('unset-models')}
+              >
+                {t('Review prices')}
+              </Button>
+            )}
+          </div>
+        </AlertDescription>
+      </Alert>
+    )
+  }
+
   const renderTabContent = (tab: RatioTabId) => {
     if (tab === 'models' || tab === 'unset-models') {
       return (
-        <ModelRatioForm
-          form={modelForm}
-          savedValues={savedModelValues}
-          onSave={saveModelRatios}
-          onReset={handleResetRatios}
-          isSaving={updateOption.isPending}
-          isResetting={resetMutation.isPending}
-          variant={tab === 'unset-models' ? 'unset' : 'default'}
-        />
+        <div className='flex min-h-0 flex-col gap-4'>
+          {renderPriceAttention(tab)}
+          <ModelRatioForm
+            form={modelForm}
+            savedValues={savedModelValues}
+            onSave={saveModelRatios}
+            onReset={handleResetRatios}
+            isSaving={updateOption.isPending}
+            isResetting={resetMutation.isPending}
+            variant={tab === 'unset-models' ? 'unset' : 'default'}
+          />
+        </div>
       )
     }
     if (tab === 'groups') {
@@ -584,7 +702,11 @@ export function RatioSettingsCard({
           {renderTabContent(defaultTab)}
         </SettingsSection>
       ) : (
-        <Tabs defaultValue={defaultTab} className='h-full min-h-0 gap-6'>
+        <Tabs
+          value={activeTab}
+          onValueChange={(value) => setActiveTab(value as RatioTabId)}
+          className='h-full min-h-0 gap-6'
+        >
           <SettingsPageTitleStatusPortal>
             {renderTabSwitcher()}
           </SettingsPageTitleStatusPortal>

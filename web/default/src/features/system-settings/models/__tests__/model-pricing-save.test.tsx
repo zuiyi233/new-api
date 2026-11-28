@@ -20,7 +20,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 // ② commitDraft / commitOpenEditor 在任何校验失败分支返回 { ok:false, reason },
 //    不再静默返回 null/false。
 // @vitest-environment jsdom
+import { createRef } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import '@/i18n/config'
 import {
   act,
   cleanup,
@@ -40,11 +42,7 @@ import {
   test,
   vi,
 } from 'vitest'
-import { createRef } from 'react'
-
 import { api } from '@/lib/api'
-import { RatioSettingsCard as RatioSettingsCardForReview } from '@/features/system-settings/models/ratio-settings-card'
-
 import {
   ModelPricingEditorPanel,
   type ModelPricingEditorPanelHandle,
@@ -53,6 +51,7 @@ import {
   ModelRatioVisualEditor,
   type ModelRatioVisualEditorHandle,
 } from '@/features/system-settings/models/model-ratio-visual-editor'
+import { RatioSettingsCard as RatioSettingsCardForReview } from '@/features/system-settings/models/ratio-settings-card'
 import { RatioSettingsCard } from '@/features/system-settings/models/ratio-settings-card'
 
 vi.mock('@/lib/api', () => ({
@@ -232,9 +231,9 @@ describe('RatioSettingsCard form reset gating', () => {
       rerenderWithDefaults(modelDefaults)
     })
 
-    const stillThere = screen.getAllByRole('textbox').find((element) =>
-      (element as HTMLTextAreaElement).value.includes('"a"')
-    )
+    const stillThere = screen
+      .getAllByRole('textbox')
+      .find((element) => (element as HTMLTextAreaElement).value.includes('"a"'))
     expect((stillThere as HTMLTextAreaElement | undefined)?.value).toBe(typed)
   })
 })
@@ -346,7 +345,9 @@ describe('ModelRatioVisualEditor commitOpenEditor failure reporting', () => {
     const ref = createRef<ModelRatioVisualEditorHandle>()
     renderVisualEditor(ref)
 
-    let result!: Awaited<ReturnType<ModelRatioVisualEditorHandle['commitOpenEditor']>>
+    let result!: Awaited<
+      ReturnType<ModelRatioVisualEditorHandle['commitOpenEditor']>
+    >
     await act(async () => {
       result = await ref.current!.commitOpenEditor()
     })
@@ -360,7 +361,9 @@ describe('ModelRatioVisualEditor commitOpenEditor failure reporting', () => {
     // Open the add-model editor, whose empty name fails draft validation.
     fireEvent.click(screen.getAllByRole('button', { name: 'Add model' })[0])
 
-    let result!: Awaited<ReturnType<ModelRatioVisualEditorHandle['commitOpenEditor']>>
+    let result!: Awaited<
+      ReturnType<ModelRatioVisualEditorHandle['commitOpenEditor']>
+    >
     await act(async () => {
       result = await ref.current!.commitOpenEditor()
     })
@@ -395,9 +398,7 @@ describe('model price review before saving', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Switch to JSON' }))
     const textarea = screen
       .getAllByRole('textbox')
-      .find((element) =>
-        (element as HTMLTextAreaElement).value.includes('"a"')
-      )
+      .find((element) => (element as HTMLTextAreaElement).value.includes('"a"'))
     if (!textarea) throw new Error('ModelRatio textarea not found')
     fireEvent.change(textarea, { target: { value } })
   }
@@ -435,5 +436,62 @@ describe('model price review before saving', () => {
       key: 'ModelRatio',
       value: '{"a":2}',
     })
+  })
+})
+
+describe('model price attention guidance', () => {
+  beforeEach(() => {
+    vi.mocked(api.get).mockReset()
+    vi.mocked(api.get).mockResolvedValue({
+      data: { success: true, data: ['ghost-model'] },
+    } as never)
+  })
+
+  test('counts served models without a usable price and links to the unset tab', async () => {
+    const client = createQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <RatioSettingsCardForReview
+          modelDefaults={{ ...modelDefaults }}
+          groupDefaults={groupDefaults}
+          toolPricesDefault='{}'
+          visibleTabs={['models', 'unset-models']}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(
+      await screen.findByText('Models needing price updates: 1')
+    ).toBeTruthy()
+    expect(screen.getByText('ghost-model: Unset price')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Review prices' }))
+
+    expect(
+      await screen.findByRole('button', { name: 'Show all models' })
+    ).toBeTruthy()
+  })
+
+  test('counts saved rows that set a fixed price together with ratios', async () => {
+    const client = createQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <RatioSettingsCardForReview
+          modelDefaults={{
+            ...modelDefaults,
+            ModelPrice: '{"priced": 0.02}',
+            ModelRatio: '{"priced": 1}',
+          }}
+          groupDefaults={groupDefaults}
+          toolPricesDefault='{}'
+          visibleTabs={['models']}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(
+      await screen.findByText('Models needing price updates: 2')
+    ).toBeTruthy()
+    expect(screen.getByText('priced: Price needs attention')).toBeTruthy()
   })
 })
