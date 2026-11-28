@@ -616,6 +616,10 @@ func executeTaskSubmissionWith(
 	}
 
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+		relayInfo.RetryIndex = retryParam.GetRetry()
+		relayInfo.RuntimeHeadersOverride = nil
+		relayInfo.UseRuntimeHeadersOverride = false
+
 		stage = "select_channel"
 		releaseCurrentEgress(c) // 防御：上一轮未释放的出口租约在此回收
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
