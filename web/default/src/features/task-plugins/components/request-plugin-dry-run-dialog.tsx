@@ -58,8 +58,11 @@ import {
   requestPluginDryRunExample,
   requestPluginDryRunPath,
 } from '../lib/request-plugins'
-import type { RequestPluginOption } from '../types'
-import type { RequestPluginDryRunResult, RequestPluginInstance } from '../types'
+import type {
+  RequestPluginDryRunResult,
+  RequestPluginInstance,
+  RequestPluginOption,
+} from '../types'
 import { SourceDiff } from './source-diff'
 
 type RequestPluginDryRunDialogProps = {

@@ -27,13 +27,28 @@ import { useFilters } from '../../hooks/use-filters'
 import type { ModelOrder, PricingModel } from '../../types'
 import { compareModelUsage, sortModels } from '../filters'
 
-vi.mock('@tanstack/react-router', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@tanstack/react-router')>()),
+// LOCAL-ADAPT: vi.mocked is missing from the bun test runner, which the repo
+// runs by default (package.json test script); the values are already mocks.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type MockArgs = any[]
+type MockedApi<T> = T & {
+  mockReturnValue: (v: unknown) => void
+  mockReset: () => void
+  mockResolvedValue: (v: unknown) => void
+  mockImplementation: (f: (...args: MockArgs) => unknown) => void
+}
+function mocked<T>(value: T) {
+  return value as MockedApi<T>
+}
+
+// LOCAL-ADAPT: bun's vi.mock does not pass importOriginal, and the hook under
+// test only reads useSearch, so the mock stays a plain stub.
+vi.mock('@tanstack/react-router', () => ({
   useSearch: vi.fn(() => ({})),
 }))
 
 afterEach(() => {
-  vi.mocked(useSearch).mockReturnValue({})
+  mocked(useSearch).mockReturnValue({})
 })
 
 function pricingModel(
@@ -196,7 +211,7 @@ describe('model order sorting', () => {
   })
 
   test('keeps name order for old links with sort=name', () => {
-    vi.mocked(useSearch).mockReturnValue({ sort: 'name' })
+    mocked(useSearch).mockReturnValue({ sort: 'name' })
 
     const { result } = renderHook(() => useFilters(squareModels, order))
 

@@ -110,7 +110,7 @@ export function ModelSquareOrderDialog(props: ModelSquareOrderDialogProps) {
 
   // Every square model, whichever group can see it, with its usage
   const usageQuery = useQuery({
-    queryKey: modelsQueryKeys.squareUsage(days),
+    queryKey: [...modelsQueryKeys.squareUsage(days), t],
     queryFn: async () => {
       const response = await getModelSquareUsage(days)
       if (!response.success) {

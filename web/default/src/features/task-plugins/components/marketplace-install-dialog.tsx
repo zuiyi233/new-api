@@ -98,6 +98,10 @@ function MarketplaceInstallContent(
   const pluginKey = target.plugin.key
   const entry = findMarketplaceVersion(target.plugin, selectedVersion)
   const hasInstalledPlugin = target.installState.status !== 'not_installed'
+  const entryPath = entry?.path
+  const entrySha256 = entry?.sha256
+  const iconPath = target.plugin.iconFile?.path
+  const iconSha256 = target.plugin.iconFile?.sha256
   const [reviewTab, setReviewTab] = useState('details')
 
   const sourceQuery = useQuery({
@@ -106,15 +110,18 @@ function MarketplaceInstallContent(
       target.source.index_url,
       pluginKey,
       selectedVersion,
-      entry?.path,
-      entry?.sha256,
+      entryPath,
+      entrySha256,
+      iconPath,
+      iconSha256,
+      t,
     ],
-    enabled: Boolean(entry),
+    enabled: Boolean(entryPath),
     retry: false,
     meta: { errorToast: false },
     queryFn: async () => {
-      if (!entry) throw new Error('missing marketplace entry')
-      const url = resolvePluginSourceUrl(target.source.index_url, entry.path)
+      if (!entryPath) throw new Error('missing marketplace entry')
+      const url = resolvePluginSourceUrl(target.source.index_url, entryPath)
       if (!url) {
         throw new Error(
           t('This plugin path does not resolve within the source repository.')
@@ -127,16 +134,11 @@ function MarketplaceInstallContent(
       const digest = await computeSourceSha256(text)
       // The logo is cosmetic: a missing or malformed icon file must never block
       // the install, so a failed fetch simply yields no icon.
-      const iconUrl = target.plugin.iconFile
-        ? resolvePluginSourceUrl(
-            target.source.index_url,
-            target.plugin.iconFile.path
-          )
+      const iconUrl = iconPath
+        ? resolvePluginSourceUrl(target.source.index_url, iconPath)
         : null
       const icon = iconUrl
-        ? await fetchPluginIconDataUri(iconUrl, {
-            sha256: target.plugin.iconFile?.sha256,
-          })
+        ? await fetchPluginIconDataUri(iconUrl, { sha256: iconSha256 })
         : null
       return { url, text, digest, icon }
     },

@@ -34,21 +34,30 @@ type PluginChangelogPanelProps = {
 }
 
 export function PluginChangelogPanel(props: PluginChangelogPanelProps) {
+  const { indexUrl, plugin, version } = props
   const { t, i18n } = useTranslation()
   const locale = changelogLocale(i18n.language)
-  const entry = findMarketplaceVersion(props.plugin, props.version)
+  const entry = findMarketplaceVersion(plugin, version)
   const query = useQuery({
     queryKey: [
       'task-plugin-marketplace-changelog',
-      props.indexUrl,
-      props.plugin.key,
-      props.version,
+      indexUrl,
+      plugin.key,
+      version,
       entry?.path,
       entry?.sha256,
       locale,
+      plugin,
+      t,
     ],
     queryFn: ({ signal }) =>
-      fetchPluginChangelog({ ...props, language: locale, signal }),
+      fetchPluginChangelog({
+        indexUrl,
+        plugin,
+        version,
+        language: locale,
+        signal,
+      }),
     staleTime: 15 * 60 * 1000,
     retry: false,
     meta: { errorToast: false },

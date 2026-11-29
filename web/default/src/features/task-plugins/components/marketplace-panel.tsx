@@ -70,7 +70,12 @@ export function MarketplacePanel() {
   // Only the selected source is requested. Alternate sources stay idle until
   // the administrator explicitly switches to them.
   const indexQuery = useQuery({
-    queryKey: ['task-plugin-marketplace', selectedSource?.index_url],
+    queryKey: [
+      'task-plugin-marketplace',
+      selectedSource?.index_url,
+      selectedSource,
+      t,
+    ],
     enabled: Boolean(selectedSource),
     retry: false,
     meta: { errorToast: false },

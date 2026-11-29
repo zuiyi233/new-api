@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Pencil, Play, Plus, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -125,7 +125,7 @@ export function RequestProcessing() {
     setEditing(instance)
   }
 
-  let content = null
+  let content: ReactNode
   if (instancesQuery.isPending) content = <LoadingState />
   else if (instancesQuery.isError) {
     content = (

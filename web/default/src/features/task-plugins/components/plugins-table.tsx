@@ -124,6 +124,9 @@ export function PluginsTable(props: PluginsTableProps) {
       handleServerError(error)
     },
   })
+  // useMutation returns a new object each render; its mutate is the stable value
+  // the memoized columns and effects may depend on.
+  const { mutate: mutateStatus } = statusMutation
   const columns = useMemo<ColumnDef<TaskPluginListItem, unknown>[]>(
     () => [
       {
@@ -343,7 +346,7 @@ export function PluginsTable(props: PluginsTableProps) {
         ),
       },
     ],
-    [i18n.language, props, statusMutation, t]
+    [i18n.language, mutateStatus, props, t]
   )
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
   const [globalFilter, setGlobalFilter] = useState('')

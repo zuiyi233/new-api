@@ -18,8 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, test } from 'vitest'
 import { CHANNEL_TYPE_TASK_PLUGIN } from '../../constants'
-import { channelSchema } from '../../types'
-import type { ChannelPluginRelayRoute } from '../../types'
+import { channelSchema, type ChannelPluginRelayRoute } from '../../types'
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
   channelFormSchema,

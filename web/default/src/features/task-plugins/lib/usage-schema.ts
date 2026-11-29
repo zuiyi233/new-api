@@ -16,8 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { LocalizedTextValue } from '@/lib/localized-text'
-import { resolveLocalizedText } from '@/lib/localized-text'
+import {
+  type LocalizedTextValue,
+  resolveLocalizedText,
+} from '@/lib/localized-text'
 import type { BillingUsageFieldSchema, BillingUsageSchema } from '../types'
 
 /** Type of one `usageSchema` field, as the billing table names it. */

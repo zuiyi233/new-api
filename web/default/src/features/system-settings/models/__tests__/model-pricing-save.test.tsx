@@ -52,8 +52,24 @@ import {
   type ModelRatioVisualEditorHandle,
 } from '@/features/system-settings/models/model-ratio-visual-editor'
 import { type ModelPricingIssue } from '@/features/system-settings/models/pricing-issues'
-import { RatioSettingsCard as RatioSettingsCardForReview } from '@/features/system-settings/models/ratio-settings-card'
-import { RatioSettingsCard } from '@/features/system-settings/models/ratio-settings-card'
+import {
+  RatioSettingsCard,
+  RatioSettingsCard as RatioSettingsCardForReview,
+} from '@/features/system-settings/models/ratio-settings-card'
+
+// LOCAL-ADAPT: vi.mocked is missing from the bun test runner, which the repo
+// runs by default (package.json test script); the values are already mocks.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type MockArgs = any[]
+type MockedApi<T> = T & {
+  mockReturnValue: (v: unknown) => void
+  mockReset: () => void
+  mockResolvedValue: (v: unknown) => void
+  mockImplementation: (f: (...args: MockArgs) => unknown) => void
+}
+function mocked<T>(value: T) {
+  return value as MockedApi<T>
+}
 
 vi.mock('@/lib/api', () => ({
   api: {
@@ -380,8 +396,8 @@ describe('ModelRatioVisualEditor commitOpenEditor failure reporting', () => {
 
 describe('model price review before saving', () => {
   beforeEach(() => {
-    vi.mocked(api.put).mockReset()
-    vi.mocked(api.put).mockResolvedValue({
+    mocked(api.put).mockReset()
+    mocked(api.put).mockResolvedValue({
       data: { success: true, message: '' },
     } as never)
   })
@@ -447,7 +463,7 @@ describe('model price review before saving', () => {
 
 describe('model price attention guidance', () => {
   beforeEach(() => {
-    vi.mocked(api.get).mockReset()
+    mocked(api.get).mockReset()
   })
 
   // One mock serves both page GETs: the served-model list and the plugin
@@ -456,7 +472,7 @@ describe('model price attention guidance', () => {
     enabled?: string[]
     issues?: ModelPricingIssue[]
   }) {
-    vi.mocked(api.get).mockImplementation((url) =>
+    mocked(api.get).mockImplementation((url) =>
       Promise.resolve({
         data:
           url === '/api/option/model_pricing/issues'
