@@ -36,6 +36,8 @@ declare global {
   // eslint-disable-next-line no-var
   var Node: typeof window.Node
   // eslint-disable-next-line no-var
+  var MutationObserver: typeof window.MutationObserver
+  // eslint-disable-next-line no-var
   var getComputedStyle: typeof window.getComputedStyle
   // eslint-disable-next-line no-var
   var localStorage: Storage
@@ -48,6 +50,7 @@ globalThis.document = window.document
 globalThis.navigator = window.navigator
 globalThis.HTMLElement = window.HTMLElement
 globalThis.Node = window.Node
+globalThis.MutationObserver = window.MutationObserver
 globalThis.getComputedStyle = window.getComputedStyle
 globalThis.localStorage = window.localStorage
 globalThis.sessionStorage = window.sessionStorage
