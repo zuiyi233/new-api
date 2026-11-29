@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { vi } from 'bun:test'
 import { JSDOM } from 'jsdom'
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
@@ -93,6 +94,12 @@ if (typeof globalThis.matchMedia === 'undefined') {
 // @pierre/diffs 在模块顶层注册自定义元素,同样检查裸 customElements。
 if (typeof globalThis.customElements === 'undefined') {
   globalThis.customElements = window.customElements
+}
+// vitest 的 vi.hoisted 在 bun 中不存在,而既有测试文件用它把 mock 数据提到
+// vi.mock 工厂之前。这里补一个立即求值的同义实现,让这些文件能在 bun 下运行。
+const bunVi = vi as unknown as { hoisted?: <T>(factory: () => T) => T }
+if (typeof bunVi.hoisted !== 'function') {
+  bunVi.hoisted = <T,>(factory: () => T): T => factory()
 }
 
 class ResizeObserverMock {

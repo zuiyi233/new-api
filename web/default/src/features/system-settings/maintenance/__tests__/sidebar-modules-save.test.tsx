@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
-import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import React from 'react'
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  cleanup,
+} from '@testing-library/react'
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { SidebarModulesSection } from '../sidebar-modules-section'
 
 // 覆盖 2026-09-12 修复的契约：父级重渲染（config 引用重建、内容未变）
@@ -20,7 +26,21 @@ vi.mock('../../hooks/use-update-option', () => ({
 }))
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    // bun 的 vi.mock 在整个测试进程内生效,这里的 stub 会泄漏到后加载的
+    // 测试文件,因此必须把占位符替换成传入的值,否则后续断言查不到文案。
+    t: (key: string, options?: Record<string, unknown>) =>
+      Object.entries(options ?? {}).reduce(
+        (text, [name, value]) =>
+          text.split('{{' + name + '}}').join(String(value)),
+        key
+      ),
+    i18n: {
+      language: 'en',
+      resolvedLanguage: 'en',
+      changeLanguage: () => Promise.resolve(),
+    },
+  }),
 }))
 
 vi.mock('sonner', () => ({
@@ -88,7 +108,11 @@ describe('SidebarModulesSection save behavior (2026-09-12 fix)', () => {
         initialSerialized={JSON.stringify(baseConfig)}
       />
     )
-    expect(screen.getAllByRole('switch', { name: /chat2link/i })[0].getAttribute('aria-checked')).toBe('true')
+    expect(
+      screen
+        .getAllByRole('switch', { name: /chat2link/i })[0]
+        .getAttribute('aria-checked')
+    ).toBe('true')
   })
 
   it('submits the user change on the first save', async () => {
@@ -99,7 +123,9 @@ describe('SidebarModulesSection save behavior (2026-09-12 fix)', () => {
 
     await waitFor(() => expect(mocks.mutateAsync).toHaveBeenCalledTimes(1))
     expect(mocks.mutateAsync.mock.calls[0][0].key).toBe('SidebarModulesAdmin')
-    expect(mocks.mutateAsync.mock.calls[0][0].value).toContain('"chat2link":true')
+    expect(mocks.mutateAsync.mock.calls[0][0].value).toContain(
+      '"chat2link":true'
+    )
   })
 
   it('shows a visible hint instead of silently skipping when nothing changed', async () => {

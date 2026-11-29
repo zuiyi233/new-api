@@ -1,6 +1,20 @@
 // @vitest-environment jsdom
-import { describe, expect, it, beforeEach, afterEach, beforeAll, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  cleanup,
+} from '@testing-library/react'
+import {
+  describe,
+  expect,
+  it,
+  beforeEach,
+  afterEach,
+  beforeAll,
+  vi,
+} from 'vitest'
 import { DashboardSection } from '../dashboard-section'
 
 // 覆盖 2026-09-12 修复的契约：父级重渲染（defaultValues 引用重建、内容未变）
@@ -33,7 +47,21 @@ vi.mock('../../hooks/use-update-option', () => ({
 }))
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    // bun 的 vi.mock 在整个测试进程内生效,这里的 stub 会泄漏到后加载的
+    // 测试文件,因此必须把占位符替换成传入的值,否则后续断言查不到文案。
+    t: (key: string, options?: Record<string, unknown>) =>
+      Object.entries(options ?? {}).reduce(
+        (text, [name, value]) =>
+          text.split('{{' + name + '}}').join(String(value)),
+        key
+      ),
+    i18n: {
+      language: 'en',
+      resolvedLanguage: 'en',
+      changeLanguage: () => Promise.resolve(),
+    },
+  }),
 }))
 
 vi.mock('sonner', () => ({
@@ -48,11 +76,7 @@ const baseDefaults = {
 }
 
 const renderSection = () =>
-  render(
-    <DashboardSection
-      defaultValues={structuredClone(baseDefaults)}
-    />
-  )
+  render(<DashboardSection defaultValues={structuredClone(baseDefaults)} />)
 
 const toggleDataExport = () => {
   const sw = screen.getByRole('switch')
@@ -74,11 +98,7 @@ describe('DashboardSection save behavior (2026-09-12 fix)', () => {
     toggleDataExport()
 
     // 父级重渲染：新引用、相同内容（options refetch 后的典型形态）
-    rerender(
-      <DashboardSection
-        defaultValues={structuredClone(baseDefaults)}
-      />
-    )
+    rerender(<DashboardSection defaultValues={structuredClone(baseDefaults)} />)
     expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true')
   })
 

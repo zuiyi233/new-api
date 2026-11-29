@@ -23,7 +23,21 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { GroupRatioVisualEditor } from '../group-ratio-visual-editor'
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    // bun 的 vi.mock 在整个测试进程内生效,这里的 stub 会泄漏到后加载的
+    // 测试文件,因此必须把占位符替换成传入的值,否则后续断言查不到文案。
+    t: (key: string, options?: Record<string, unknown>) =>
+      Object.entries(options ?? {}).reduce(
+        (text, [name, value]) =>
+          text.split('{{' + name + '}}').join(String(value)),
+        key
+      ),
+    i18n: {
+      language: 'en',
+      resolvedLanguage: 'en',
+      changeLanguage: () => Promise.resolve(),
+    },
+  }),
 }))
 
 function installDomPolyfills() {
