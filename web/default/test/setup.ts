@@ -85,6 +85,15 @@ if (typeof globalThis.requestAnimationFrame === 'undefined') {
   globalThis.requestAnimationFrame = window.requestAnimationFrame.bind(window)
   globalThis.cancelAnimationFrame = window.cancelAnimationFrame.bind(window)
 }
+// antd-style 等库引用裸 matchMedia(而非 window.matchMedia),jsdom 环境下同样
+// 需要补齐,否则组件渲染时抛 ReferenceError。仅在缺失时定义。
+if (typeof globalThis.matchMedia === 'undefined') {
+  globalThis.matchMedia = window.matchMedia.bind(window)
+}
+// @pierre/diffs 在模块顶层注册自定义元素,同样检查裸 customElements。
+if (typeof globalThis.customElements === 'undefined') {
+  globalThis.customElements = window.customElements
+}
 
 class ResizeObserverMock {
   observe(): void {}
