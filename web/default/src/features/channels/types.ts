@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
+import type { RequestPluginConfigSchema } from '@/features/task-plugins/types'
 
 // ============================================================================
 // Channel Schema & Types
@@ -185,6 +186,8 @@ export interface ChannelPluginOption {
   task?: boolean
   provider?: boolean
   relayRoutes?: ChannelPluginRelayRoute[]
+  /** The schema of the plugin config the channel stores in `plugin_config`. */
+  channelConfig?: RequestPluginConfigSchema
 }
 
 export interface AdvancedCustomConfig {

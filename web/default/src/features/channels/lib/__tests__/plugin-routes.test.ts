@@ -227,3 +227,54 @@ describe('plugin routes in the channel form', () => {
     ).toEqual({ '/v1/chat/completions|gpt-5': false })
   })
 })
+
+describe('plugin config in the channel form', () => {
+  test('saves the config the plugin schema declares', () => {
+    const form = pluginChannelForm({
+      plugin_config: { region: 'eu', uploadBase: 'https://up.example/v1' },
+    })
+
+    expect(savedOtherSettings(form)).toMatchObject({
+      plugin_config: { region: 'eu', uploadBase: 'https://up.example/v1' },
+    })
+  })
+
+  test('leaves plugin_config out when the plugin declares no config', () => {
+    expect(savedOtherSettings(pluginChannelForm())).not.toHaveProperty(
+      'plugin_config'
+    )
+  })
+
+  test('keeps plugin config off other channel types', () => {
+    const form = pluginChannelForm({
+      type: 1,
+      models: 'gpt-4o',
+      plugin_config: { region: 'eu' },
+    })
+
+    expect(savedOtherSettings(form)).not.toHaveProperty('plugin_config')
+  })
+
+  test('reads the saved plugin config back into the form', () => {
+    const payload = transformFormDataToCreatePayload(
+      channelFormSchema.parse(
+        pluginChannelForm({ plugin_config: { region: 'eu' } })
+      )
+    ).channel
+    const defaults = transformChannelToFormDefaults(
+      channelSchema.parse({
+        ...payload,
+        other: '',
+        remark: '',
+        id: 9,
+        status: 1,
+        created_time: 1,
+        test_time: 0,
+        response_time: 0,
+        balance_updated_time: 0,
+      })
+    )
+
+    expect(defaults.plugin_config).toEqual({ region: 'eu' })
+  })
+})

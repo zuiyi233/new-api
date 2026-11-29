@@ -43,6 +43,7 @@ import {
   Code,
   Route,
   Settings,
+  Settings2,
   SlidersHorizontal,
   Wand2,
 } from 'lucide-react'
@@ -117,6 +118,12 @@ import {
   useEgressNodes,
 } from '@/features/system-settings/operations/egress'
 import {
+  fromRequestPluginConfigDraft,
+  requestPluginConfigDefaults,
+  toRequestPluginConfigDraft,
+  type RequestPluginConfigDraft,
+} from '@/features/task-plugins/lib/request-plugins'
+import {
   fetchModels,
   getAllModels,
   getChannel,
@@ -167,6 +174,7 @@ import {
 } from '../../lib/status-code-risk-guard'
 import type { Channel, ChannelPluginRelayRoute } from '../../types'
 import { AvailabilityFields } from '../availability-fields'
+import { ChannelPluginConfig } from '../channel-plugin-config'
 import { ChannelPluginRoutes } from '../channel-plugin-routes'
 import { useChannels } from '../channels-provider'
 import { AdvancedCustomEditorDialog } from '../dialogs/advanced-custom-editor-dialog'
@@ -466,6 +474,45 @@ export function ChannelMutateDrawer({
     isEditing,
     isTaskPluginChannel,
   ])
+
+  // A plugin that declares a channelConfig stores its config on the channel;
+  // the draft keeps typed text as typed until the channel is saved.
+  const pluginChannelConfig = currentPlugin?.channelConfig
+  const savedPluginConfig = useMemo<Record<string, unknown>>(() => {
+    if (!isEditing || !isTaskPluginChannel) return {}
+    try {
+      const stored = JSON.parse(
+        channelData?.data?.settings || '{}'
+      ).plugin_config
+      return typeof stored === 'object' &&
+        stored !== null &&
+        !Array.isArray(stored)
+        ? (stored as Record<string, unknown>)
+        : {}
+    } catch {
+      return {}
+    }
+  }, [channelData?.data?.settings, isEditing, isTaskPluginChannel])
+  const [pluginConfigDraft, setPluginConfigDraft] =
+    useState<RequestPluginConfigDraft>({})
+  const [showPluginConfigErrors, setShowPluginConfigErrors] = useState(false)
+  useEffect(() => {
+    if (!pluginChannelConfig) {
+      setPluginConfigDraft({})
+      return
+    }
+    setPluginConfigDraft(
+      toRequestPluginConfigDraft(pluginChannelConfig, {
+        ...requestPluginConfigDefaults(pluginChannelConfig),
+        ...savedPluginConfig,
+      })
+    )
+    setShowPluginConfigErrors(false)
+  }, [pluginChannelConfig, savedPluginConfig])
+  const parsedPluginConfig = useMemo(
+    () => fromRequestPluginConfigDraft(pluginChannelConfig, pluginConfigDraft),
+    [pluginChannelConfig, pluginConfigDraft]
+  )
 
   const handleTaskPluginChange = useCallback(
     (nextPluginKey: string | null) => {
@@ -1220,7 +1267,22 @@ export function ChannelMutateDrawer({
 
   // Submit handler
   const onSubmit = useCallback(
-    async (data: ChannelFormValues) => {
+    async (rawData: ChannelFormValues) => {
+      // The plugin config is checked against the plugin's channelConfig here;
+      // the gateway checks the saved value again.
+      if (
+        pluginChannelConfig &&
+        Object.keys(parsedPluginConfig.errors).length > 0
+      ) {
+        setShowPluginConfigErrors(true)
+        toast.error(t('Fix the plugin config fields first'))
+        return
+      }
+      const data = {
+        ...rawData,
+        plugin_config: parsedPluginConfig.config,
+      }
+
       // Validate key is required when creating
       if (!isEditing && !data.key?.trim()) {
         form.setError('key', {
@@ -1331,6 +1393,8 @@ export function ChannelMutateDrawer({
       confirmStatusCodeRisk,
       confirmNoServedPluginRoutes,
       currentPluginRelayRoutes,
+      pluginChannelConfig,
+      parsedPluginConfig,
       channelMutation,
       t,
     ]
@@ -3046,6 +3110,28 @@ export function ChannelMutateDrawer({
                         />
                       </SideDrawerSection>
                     )}
+
+                  {isTaskPluginChannel && pluginChannelConfig && (
+                    <SideDrawerSection>
+                      <SideDrawerSectionHeader
+                        title={t('Plugin Config')}
+                        description={t(
+                          'The settings this plugin reads on this channel.'
+                        )}
+                        icon={
+                          <Settings2 className='h-4 w-4' aria-hidden='true' />
+                        }
+                      />
+                      <ChannelPluginConfig
+                        schema={pluginChannelConfig}
+                        draft={pluginConfigDraft}
+                        errors={parsedPluginConfig.errors}
+                        showAllErrors={showPluginConfigErrors}
+                        models={currentModelsArray}
+                        onChange={setPluginConfigDraft}
+                      />
+                    </SideDrawerSection>
+                  )}
 
                   <ChannelAdvancedSection
                     open={advancedSettingsOpen}

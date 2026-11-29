@@ -255,6 +255,9 @@ export const channelFormSchema = z
     // channel switched away from the plugin's defaults.
     task_plugin_key: z.string().max(30).optional(),
     plugin_routes: z.record(z.string(), z.boolean()).optional(),
+    // The plugin config the channel stores in settings.plugin_config, checked
+    // against the plugin's channelConfig schema.
+    plugin_config: z.record(z.string(), z.unknown()).optional(),
     other: z.string().optional(),
     // Multi-key options (not sent to backend directly)
     multi_key_mode: z.enum(['single', 'batch', 'multi_to_single']).optional(),
@@ -564,6 +567,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   advanced_custom: '',
   task_plugin_key: '',
   plugin_routes: {},
+  plugin_config: {},
 }
 
 // ============================================================================
@@ -732,6 +736,7 @@ export function transformChannelToFormDefaults(
   let upstreamModelUpdateIgnoredModels = ''
   let advancedCustom = ''
   let pluginRoutes: Record<string, boolean> = {}
+  let pluginConfig: Record<string, unknown> = {}
 
   if (channel.settings) {
     try {
@@ -774,6 +779,13 @@ export function transformChannelToFormDefaults(
           if (typeof value === 'boolean') routes[key] = value
           return routes
         }, {})
+      }
+      if (
+        parsed.plugin_config &&
+        typeof parsed.plugin_config === 'object' &&
+        !Array.isArray(parsed.plugin_config)
+      ) {
+        pluginConfig = parsed.plugin_config as Record<string, unknown>
       }
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -829,6 +841,7 @@ export function transformChannelToFormDefaults(
     upstream_model_update_ignored_models: upstreamModelUpdateIgnoredModels,
     advanced_custom: advancedCustom,
     plugin_routes: pluginRoutes,
+    plugin_config: pluginConfig,
   }
 }
 
@@ -1047,6 +1060,18 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     settingsObj.plugin_routes = pluginRoutes
   } else {
     delete settingsObj.plugin_routes
+  }
+
+  // A plugin channel's config is the plugin's own; the gateway drops the
+  // properties the plugin's channelConfig does not declare.
+  const pluginConfig = formData.plugin_config ?? {}
+  if (
+    formData.type === CHANNEL_TYPE_TASK_PLUGIN &&
+    Object.keys(pluginConfig).length > 0
+  ) {
+    settingsObj.plugin_config = pluginConfig
+  } else {
+    delete settingsObj.plugin_config
   }
 
   return JSON.stringify(settingsObj)
