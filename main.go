@@ -381,6 +381,9 @@ func InitResources() error {
 		if err := model.MigrateRetiredFrontendOptions(); err != nil {
 			common.SysError("failed to migrate retired frontend options: " + err.Error())
 		}
+		if err := model.MigrateSensitiveWords(); err != nil {
+			common.SysError("failed to migrate the retired sensitive words: " + err.Error())
+		}
 	}
 	model.InitOptionMap()
 

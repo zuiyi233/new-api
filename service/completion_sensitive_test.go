@@ -11,18 +11,15 @@ import (
 )
 
 func TestCheckCompletionSensitiveTextDependsOnChannelOnly(t *testing.T) {
-	originalCheckSensitiveEnabled := setting.CheckSensitiveEnabled
 	originalCheckSensitiveOnCompletionEnabled := setting.CheckSensitiveOnCompletionEnabled
 	originalStopOnSensitiveEnabled := setting.StopOnSensitiveEnabled
 	originalWords := setting.SensitiveWords
 	defer func() {
-		setting.CheckSensitiveEnabled = originalCheckSensitiveEnabled
 		setting.CheckSensitiveOnCompletionEnabled = originalCheckSensitiveOnCompletionEnabled
 		setting.StopOnSensitiveEnabled = originalStopOnSensitiveEnabled
 		setting.SensitiveWords = originalWords
 	}()
 
-	setting.CheckSensitiveEnabled = false
 	setting.CheckSensitiveOnCompletionEnabled = false
 	setting.StopOnSensitiveEnabled = true
 	setting.SensitiveWords = []string{"badword"}

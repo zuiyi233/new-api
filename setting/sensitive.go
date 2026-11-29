@@ -2,15 +2,16 @@ package setting
 
 import "strings"
 
-var CheckSensitiveEnabled = true
-var CheckSensitiveOnPromptEnabled = true
+// LOCAL-ADAPT: 提示词（请求侧）敏感词检查已迁移到内置 request-filter 插件
+// （model.MigrateSensitiveWords 把旧词表搬进插件实例）。本文件保留的开关与词表
+// 只服务于本地二开的"供应商响应污染/敏感内容"扫描（service/completion_sensitive.go
+// 与 types/upstream_error_sanitizer.go），不再参与请求准入。
+
+// CheckSensitiveOnCompletionEnabled 是否启用完成输出（上游响应）扫描。
 var CheckSensitiveOnCompletionEnabled = false
 
 // StopOnSensitiveEnabled 如果检测到敏感词，是否立刻停止生成，否则替换敏感词
 var StopOnSensitiveEnabled = true
-
-// StreamCacheQueueLength 流模式缓存队列长度，0表示无缓存
-var StreamCacheQueueLength = 0
 
 // SensitiveIgnoreCase 匹配敏感词时忽略大小写。
 var SensitiveIgnoreCase = true
@@ -83,8 +84,8 @@ var UpstreamTransientKeywords = []string{
 	"8点",
 }
 
-// SensitiveWords 敏感词
-// var SensitiveWords []string
+// SensitiveWords 敏感词：本地完成输出扫描使用的词表；请求准入的词表现在由
+// request-filter 插件实例持有。
 var SensitiveWords = []string{
 	"test_sensitive",
 }
@@ -164,10 +165,6 @@ func UpstreamTransientKeywordsFromString(s string) {
 	}
 }
 
-func ShouldCheckPromptSensitive() bool {
-	return CheckSensitiveEnabled && CheckSensitiveOnPromptEnabled
-}
-
 func ShouldCheckCompletionSensitive() bool {
-	return CheckSensitiveEnabled && CheckSensitiveOnCompletionEnabled
+	return CheckSensitiveOnCompletionEnabled
 }
