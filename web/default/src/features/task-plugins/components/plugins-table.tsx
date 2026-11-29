@@ -44,8 +44,11 @@ import {
 } from '../api'
 import { isStaleFactoryOverride } from '../lib/marketplace'
 import type { TaskPluginListItem, TaskPluginUsage } from '../types'
+import { PluginCard } from './plugin-card'
 import { PluginIcon } from './plugin-icon'
 import { PluginWebsiteLink } from './plugin-website-link'
+
+const VIEW_MODE_STORAGE_KEY = 'task-plugins-view-mode'
 
 type PluginsTableProps = {
   onDetails: (plugin: TaskPluginListItem) => void
@@ -398,6 +401,10 @@ export function PluginsTable(props: PluginsTableProps) {
         emptyDescription={t('Upload a task plugin to add a platform.')}
         skeletonKeyPrefix='task-plugin'
         applyHeaderSize
+        enableCardView
+        viewModeStorageKey={VIEW_MODE_STORAGE_KEY}
+        renderCard={(row) => <PluginCard row={row} />}
+        cardGridClassName='grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3'
         toolbarProps={{ searchPlaceholder: t('Filter plugins...') }}
       />
       <ConfirmDialog
