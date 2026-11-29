@@ -26,23 +26,14 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>', {
 const { window } = dom
 
 declare global {
-  // eslint-disable-next-line no-var
   var window: typeof window
-  // eslint-disable-next-line no-var
   var document: typeof window.document
-  // eslint-disable-next-line no-var
   var navigator: typeof window.navigator
-  // eslint-disable-next-line no-var
   var HTMLElement: typeof window.HTMLElement
-  // eslint-disable-next-line no-var
   var Node: typeof window.Node
-  // eslint-disable-next-line no-var
   var MutationObserver: typeof window.MutationObserver
-  // eslint-disable-next-line no-var
   var getComputedStyle: typeof window.getComputedStyle
-  // eslint-disable-next-line no-var
   var localStorage: Storage
-  // eslint-disable-next-line no-var
   var sessionStorage: Storage
 }
 

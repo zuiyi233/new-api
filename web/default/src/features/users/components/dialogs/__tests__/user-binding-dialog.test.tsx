@@ -37,11 +37,9 @@ import {
   test,
   vi,
 } from 'vitest'
-
 import { api } from '../../../../../lib/api'
 import { STATUS_QUERY_KEY } from '../../../../../lib/status-query'
 import { useSystemConfigStore } from '../../../../../stores/system-config-store'
-
 import { UserBindingDialog } from '../user-binding-dialog'
 
 /**
@@ -94,7 +92,10 @@ const user = {
 }
 
 function findUnbindButton(provider: string): HTMLButtonElement {
-  let container = screen.getByText(provider).parentElement
+  const label = screen
+    .getAllByText(provider)
+    .find((element) => element.tagName.toLowerCase() !== 'title')
+  let container = label?.parentElement ?? null
   while (container && !container.querySelector('button')) {
     container = container.parentElement
   }
@@ -149,6 +150,10 @@ describe('UserBindingDialog built-in bindings', () => {
           return { data: { success: true, data: user } }
         case '/api/user/7/oauth/bindings':
           return { data: { success: true, data: [] } }
+        case '/api/user/2fa/status':
+          return { data: { success: true, data: { enabled: false } } }
+        case '/api/user/passkey':
+          return { data: { success: true, data: { enabled: false } } }
         case '/api/status':
           return {
             data: {
@@ -219,6 +224,12 @@ describe('UserBindingDialog shared status updates', () => {
     apiClient.get = async (url) => {
       if (url === '/api/status') return response
       if (url === '/api/user/7') return { data: { success: true, data: user } }
+      if (url === '/api/user/2fa/status') {
+        return { data: { success: true, data: { enabled: false } } }
+      }
+      if (url === '/api/user/passkey') {
+        return { data: { success: true, data: { enabled: false } } }
+      }
       if (url === '/api/user/7/oauth/bindings') {
         return { data: { success: true, data: [] } }
       }
@@ -229,7 +240,10 @@ describe('UserBindingDialog shared status updates', () => {
       queryClient
     )
     await screen.findByText('bound-user (ID: 7)')
-    expect(screen.getByText('GitHub').parentElement?.textContent).toContain('Disabled')
+    expect(
+      screen.getByText('GitHub', { selector: 'span' }).parentElement
+        ?.textContent
+    ).toContain('Disabled')
     fireEvent.click(screen.getByRole('button', { name: 'Show All' }))
     await act(async () => {
       resolveStatus({
@@ -243,7 +257,10 @@ describe('UserBindingDialog shared status updates', () => {
       })
     })
     await screen.findByText('New provider')
-    expect(screen.getByText('GitHub').parentElement?.textContent ?? '').not.toContain('Disabled')
+    expect(
+      screen.getByText('GitHub', { selector: 'span' }).parentElement
+        ?.textContent ?? ''
+    ).not.toContain('Disabled')
   })
 
   test.each(['success', 'failure'] as const)(
@@ -262,6 +279,12 @@ describe('UserBindingDialog shared status updates', () => {
         }
         if (url === '/api/user/7/oauth/bindings') {
           return { data: { success: true, data: [] } }
+        }
+        if (url === '/api/user/2fa/status') {
+          return { data: { success: true, data: { enabled: false } } }
+        }
+        if (url === '/api/user/passkey') {
+          return { data: { success: true, data: { enabled: false } } }
         }
         throw new Error(`Unexpected GET ${url}`)
       })
@@ -293,6 +316,12 @@ describe('UserBindingDialog shared status updates', () => {
     apiClient.get = async (url) => {
       if (url === '/api/status') throw new Error('Status unavailable')
       if (url === '/api/user/7') return { data: { success: true, data: user } }
+      if (url === '/api/user/2fa/status') {
+        return { data: { success: true, data: { enabled: false } } }
+      }
+      if (url === '/api/user/passkey') {
+        return { data: { success: true, data: { enabled: false } } }
+      }
       if (url === '/api/user/7/oauth/bindings') {
         return { data: { success: true, data: [] } }
       }
@@ -306,6 +335,9 @@ describe('UserBindingDialog shared status updates', () => {
     await waitFor(() =>
       expect(queryClient.getQueryState(STATUS_QUERY_KEY)?.status).toBe('error')
     )
-    expect(screen.getByText('GitHub').parentElement?.textContent ?? '').not.toContain('Disabled')
+    expect(
+      screen.getByText('GitHub', { selector: 'span' }).parentElement
+        ?.textContent ?? ''
+    ).not.toContain('Disabled')
   })
 })
