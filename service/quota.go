@@ -141,6 +141,14 @@ func calculateRealtimeQuota(relayInfo *relaycommon.RelayInfo, usage *dto.Realtim
 	})
 }
 
+// RealtimeUsageQuota is what one Realtime response's usage is priced at, for
+// the report a request plugin gets. The reservation itself goes through
+// PreWssConsumeQuota.
+func RealtimeUsageQuota(relayInfo *relaycommon.RelayInfo, usage *dto.RealtimeUsage) int {
+	quota, _ := calculateRealtimeQuota(relayInfo, usage)
+	return quota
+}
+
 func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.RealtimeUsage) error {
 	if relayInfo == nil || usage == nil {
 		return errors.New("relayInfo or realtime usage is nil")

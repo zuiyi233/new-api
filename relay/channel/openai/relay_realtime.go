@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relay/requestplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -81,6 +82,33 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 	var readers sync.WaitGroup
 	readers.Add(2)
 
+	// The request plugins answer the client and cancel upstream responses
+	// from either reader, so each socket takes one writer at a time.
+	var clientWriteMu, targetWriteMu sync.Mutex
+	writeClient := func(message []byte) error {
+		clientWriteMu.Lock()
+		defer clientWriteMu.Unlock()
+		return helper.WssString(c, clientConn, string(message))
+	}
+	writeTarget := func(message []byte) error {
+		targetWriteMu.Lock()
+		defer targetWriteMu.Unlock()
+		return helper.WssString(c, targetConn, string(message))
+	}
+	plugins := requestplugin.NewRealtime(c, info, func(message []byte) {
+		if err := writeClient(message); err != nil {
+			reportErr(fmt.Errorf("error writing to client: %v", err))
+		}
+	}, func(message []byte) {
+		if err := writeTarget(message); err != nil {
+			reportErr(fmt.Errorf("error writing to target: %v", err))
+		}
+	})
+	if plugins != nil {
+		// The consume log reads what the plugins did once the session ends.
+		defer plugins.Close(info)
+	}
+
 	gopool.Go(func() {
 		defer readers.Done()
 		defer func() {
@@ -107,6 +135,19 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 				if err != nil {
 					reportErr(fmt.Errorf("error unmarshalling message: %v", err))
 					return
+				}
+				if plugins != nil {
+					patched, dropped := plugins.ClientEvent(realtimeEvent.Type, message)
+					if dropped {
+						continue
+					}
+					if patched != nil {
+						message, realtimeEvent = patched, &dto.RealtimeEvent{}
+						if err = common.Unmarshal(message, realtimeEvent); err != nil {
+							reportErr(fmt.Errorf("error unmarshalling message: %v", err))
+							return
+						}
+					}
 				}
 
 				usageMu.Lock()
@@ -135,7 +176,7 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 					reportErr(usageErr)
 					return
 				}
-				err = helper.WssString(c, targetConn, string(message))
+				err = writeTarget(message)
 				if err != nil {
 					reportErr(fmt.Errorf("error writing to target: %v", err))
 					return
@@ -177,6 +218,8 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 					return
 				}
 
+				// quota is what a response.done was charged.
+				quota := 0
 				usageMu.Lock()
 				usageErr := func() error {
 					defer usageMu.Unlock()
@@ -186,6 +229,7 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 							realtimeUsage = realtimeEvent.Response.Usage
 						}
 						if realtimeUsage != nil {
+							quota = service.RealtimeUsageQuota(info, realtimeUsage)
 							addRealtimeUsage(usage, realtimeUsage)
 							if err := preConsumeUsage(c, info, usage, sumUsage); err != nil {
 								return err
@@ -199,14 +243,16 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 							}
 							logger.LogInfo(c, fmt.Sprintf("type: %s, textToken: %d, audioToken: %d", realtimeEvent.Type, textToken, audioToken))
 							info.IsFirstRequest = false
-							addRealtimeUsage(localUsage, &dto.RealtimeUsage{
+							responseTokens := &dto.RealtimeUsage{
 								TotalTokens: common.SaturatingTokenSum(textToken, audioToken),
 								InputTokens: common.SaturatingTokenSum(textToken, audioToken),
 								InputTokenDetails: dto.InputTokenDetails{
 									TextTokens:  textToken,
 									AudioTokens: audioToken,
 								},
-							})
+							}
+							addRealtimeUsage(localUsage, responseTokens)
+							quota = service.RealtimeUsageQuota(info, localUsage)
 							if err := preConsumeUsage(c, info, localUsage, sumUsage); err != nil {
 								return err
 							}
@@ -243,8 +289,13 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 					return
 				}
 
-				err = helper.WssString(c, clientConn, string(message))
-				if err != nil {
+				if plugins != nil {
+					var responseUsage *dto.RealtimeUsage
+					if realtimeEvent.Response != nil {
+						responseUsage = realtimeEvent.Response.Usage
+					}
+					plugins.ServerEvent(realtimeEvent.Type, message, responseUsage, quota)
+				} else if err = writeClient(message); err != nil {
 					reportErr(fmt.Errorf("error writing to client: %v", err))
 					return
 				}
