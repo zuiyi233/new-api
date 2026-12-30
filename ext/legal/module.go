@@ -75,9 +75,9 @@ func (*Module) RegisterAPIRoutes(api *gin.RouterGroup) {
 	api.GET("/ext/legal/enabled", handleEnabledDocuments)
 
 	admin := api.Group("/ext/legal")
-	admin.Use(middleware.AdminAuth())
+	admin.Use(middleware.RootAuth())
 	admin.GET("/documents", handleGetDocuments)
-	admin.PUT("/documents", middleware.RootAuth(), handleUpdateDocuments)
+	admin.PUT("/documents", handleUpdateDocuments)
 }
 
 const internalLegalHintMarker = "后台配置时应作为"

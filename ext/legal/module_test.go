@@ -181,13 +181,16 @@ func TestLegalAdminWriteRequiresRootAuth(t *testing.T) {
 		return rec
 	}
 
-	getResp := request(http.MethodGet, "/api/ext/legal/documents", adminBundle.AccessToken, "")
-	require.Equal(t, http.StatusOK, getResp.Code, getResp.Body.String())
+	adminGet := request(http.MethodGet, "/api/ext/legal/documents", adminBundle.AccessToken, "")
+	assert.Equal(t, http.StatusForbidden, adminGet.Code)
+
+	rootGet := request(http.MethodGet, "/api/ext/legal/documents", rootBundle.AccessToken, "")
+	require.Equal(t, http.StatusOK, rootGet.Code, rootGet.Body.String())
 	var getBody struct {
 		Success bool              `json:"success"`
 		Data    map[string]string `json:"data"`
 	}
-	require.NoError(t, common.Unmarshal(getResp.Body.Bytes(), &getBody))
+	require.NoError(t, common.Unmarshal(rootGet.Body.Bytes(), &getBody))
 	require.True(t, getBody.Success)
 	assert.Equal(t, rawRefund, getBody.Data["refund_policy"])
 
