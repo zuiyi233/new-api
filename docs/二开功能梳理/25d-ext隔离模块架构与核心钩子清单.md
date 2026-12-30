@@ -145,7 +145,8 @@ type Module interface {
 |---|---|---|
 | `Dockerfile` | 保留上游 Bun 两阶段构建主结构；**优先用 Docker daemon registry mirror / buildkit 网络代理解决拉取**（实现 Dockerfile 零 diff 最佳）；确因国内源不透传 digest 拉不到时，允许最小修改（去掉 `@sha256:` 改 tag 或加 `GOPROXY` ARG，**diff ≤8 行**并写审查说明） | 不得改回 `web/default` 或 `npm`；不得删 LICENSE/NOTICE/THIRD-PARTY-LICENSES 拷贝与版权归属 |
 | `makefile` | **恢复上游原版即可，不进白名单 M 列表**（`makefile` 是上游已有的文件，内容本来就是 `cd ./web` + bun；本地只是误改成了 `web/default` + npm） | 不得保留 `web/default` 或 npm 行，也不要删除这个文件 |
-| `.agents/**` 与 `.github/**` | **全部恢复上游原版**（上游已自带 `.agents/rules/billing.md`、AGENTS 所需文件等，无需本地补丁） | 不得残留 `symbol-map` CI 钩子或改品牌归属 |
+| `.agents/**` 与 `.github/**` | `.agents/**` 全部恢复上游原版；`.github/**` 除纯新增的最小 CI 边界守门 workflow `.github/workflows/local-boundary.yml`（已在 `scripts/check_local_boundary.py` 的 `ALLOWED_EXACT` 登记）外全部恢复上游原版 | 不得残留 `symbol-map` CI 钩子或改品牌归属；不得改上游已有 workflow 的触发/发布逻辑 |
+| `.dockerignore` | 仅追加本地忽略段（`build-artifacts`、`tmp` 等）作为构建上下文永久保险 | 不得忽略上游源码/构建所需文件，不得排除 `web/`、`relaykit/`、`pluginkit/`、`tokenkit/`、`pkg/` 等构建输入 |
 | `docker-compose.yml` / 部署用 compose 覆盖文件 | 端口映射、健康检查、`stop_grace_period: 4m`、`SHUTDOWN_TIMEOUT_SECONDS: "120"`、`BATCH_UPDATE_ENABLED=false` 模板（不含生产密钥） | 生产真实密钥/DSN 不入库 |
 | `.gitignore` | 追加本地忽略段（`build-artifacts/`、`web/default/`、临时导出目录、`tmp/` 等） | 不得忽略上游源码文件以掩盖冲突 |
 | `AGENTS.md` | 阶段 3 一次性改写为“上游官方规范 + 本地 `ext` 附录”（定稿文本见 25f §4.2；在新分支施工期间即可先放 `LOCAL-ADAPT` 新规则块供本分支子代理遵守） | 不得移除 new-api / QuantumNous 标识 |

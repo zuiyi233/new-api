@@ -2,7 +2,7 @@
 
 本目录是 new-api 本地二开功能的台账与治理规范。自 2026-12-29 起，现行治理路线为 **「上游基座直跟 + 官方 JS 插件 + `ext/` 隔离 Go 模块 + 登记制 `LOCAL-HOOK` 微钩子」**（已取代旧的 selective absorb 模式）。
 
-> **当前基线**：新基座分支 `rebuild/ext-base-20261229` 基于上游 `06d1b71de`（`ext/UPSTREAM_BASE`）；阶段 0→2 代码与 161-verify 验证已完成，尚未合并 `main`，生产切换等待人工审批。现行开发约束以根 `AGENTS.md` 的 `LOCAL-ADAPT` 块与 25 系列文档为准。
+> **当前基线**：新基座基于上游 `06d1b71de`（`ext/UPSTREAM_BASE`）；2026-12-31 已通过双父换底接入 commit + `git merge --ff-only` 将候选 `main` 切到新基座，生产切换仍等待人工审批。现行开发约束以根 `AGENTS.md` 的 `LOCAL-ADAPT` 块与 25 系列文档为准。
 
 ## 现行方案（先读这里）
 
@@ -18,12 +18,12 @@
 
 ## 旧档案说明（00–24）
 
-`00`–`24` 是旧 selective absorb 时代的历史档案，除保留的 `06-上游同步溯源与二开边界.md`（其 §4 已加废止注记）外，**仅保留在本机作为旧功能行为参考，不纳入新分支 git 跟踪**（已由 `.gitignore` 忽略），不再作为开发约束。其中关于“禁止 merge 上游”“主力前端为 `web/default`”“`service/relayconvert` 为权威转换层”“本地无 zh-TW/npm”等描述均已过时；如与 25 系列或 `AGENTS.md` 冲突，以现行规范为准。
+`00`–`24` 是旧 selective absorb 时代的历史档案，**全部仅作历史档案、不入库跟踪**（已由 `.gitignore` 忽略，磁盘本地文件保留不动；完整历史保留在 commit `a19591833` 与 tag `backup/pre-ext-rebuild-20261229`），不再作为开发约束。其中关于“禁止 merge 上游”“主力前端为 `web/default`”“`service/relayconvert` 为权威转换层”“本地无 zh-TW/npm”等描述均已过时；如与 25 系列或 `AGENTS.md` 冲突，以现行规范为准。
 
 ## 维护约定
 
 - 文档先行、事实核验：新台账必须给出可验证的文件路径/commit/命令证据。
-- 上游跟版与切换规则：按 [25 主文档](25-上游基座直跟与二开插件化重建方案-主文档.md) 与 [25f SOP](25f-Git直跟上游SOP-CI门禁与验证发布.md) 执行；旧 `06` 文档 §4 的禁止 merge / selective port 治理已废止，仅作历史档案。
+- 上游跟版与切换规则：按 [25 主文档](25-上游基座直跟与二开插件化重建方案-主文档.md) 与 [25f SOP](25f-Git直跟上游SOP-CI门禁与验证发布.md) 执行；`00`–`24` 全部仅作历史档案、不入库跟踪，不再作为开发约束。
 - 基线记录：新线基座 SHA 写入根目录 `ext/UPSTREAM_BASE`，每次 merge 上游后更新并记录跟版指标。
 - 计费规则不可绕：涉及计费/结算/退款/usage 的实现必须先完整阅读 `.agents/rules/billing.md` 与 `pkg/billingexpr/expr.md`。
 - 品牌保护：`new-api` / `QuantumNous` 名称、版权头、module 归属受项目政策绝对保护。

@@ -20,13 +20,19 @@
 | 分支 / 标签 | 作用 | 生命周期 |
 |---|---|---|
 | `main` | **生产主干（新架构）**。只接收：上游 tag merge、`ext`/插件/白名单钩子的主题 PR/commit、紧急热修。 | 长期；受保护，禁止 force-push |
-| `rebuild/ext-base-YYYYMMDD` | 阶段 2 一次性基座切换施工分支（直接从上游 commit `06d1b71de` 检出）。 | 合并进 `main` 后打 tag 归档保留 |
+| `rebuild/ext-base-YYYYMMDD` | 阶段 2 一次性基座切换施工分支（直接从上游 commit `06d1b71de` 检出）。 | 通过双父换底接入 commit 成为 `main` 祖先（`--ff-only` 切权）后归档保留 |
 | `merge/upstream-v1.0.0-rc.XX` | 每次合并上游 tag 的一次性工作分支（从 `main` 拉出，merge 上游 tag 并解冲突、跑全量验证）。 | 合回 `main` 后删除分支（远端同步清理） |
 | `hotfix/*` | 生产紧急热修（本地 bug 修 `hotfix/local-...`；上游已有官方修复时用 `hotfix/upstream-<sha>` 直接 cherry-pick）。 | 合回 `main` 后删除 |
 | `backup/pre-ext-rebuild-*` / tag `pre-ext-rebuild-20261229` | 切换前旧线完整备份锚点（同时生成 `git bundle` 存到安全目录）。 | 永久保留 |
 | tag `prod-YYYY-MM-DD-<upstream-tag>`（如 `prod-2027-01-15-rc54`） | 每次生产五节点发布的精确 commit 锚点（发布后打并推送 `zuiyi` 远端）。 | 永久保留（回滚与复现部署用） |
 
-> **远端推送注意**：当前仓库 `origin` 视本地配置，已知远端有 `upstream`（官方 `QuantumNous/new-api`）和 `zuiyi`（`github.com/zuiyi233/new-api`）。**严禁向 `upstream` 推送任何本地分支或 tag**（也没有权限，但不要尝试）；所有本地分支与 tag 推送一律指定 `git push zuiyi <branch> <tag>`。在本地设置 `git config branch.main.remote zuiyi` 或在 `git config --local` 中给 `upstream` 配 `remote.upstream.pushurl no-push` 防误推。
+> **远端推送注意**：当前仓库 `origin` 视本地配置，已知远端有 `upstream`（官方 `QuantumNous/new-api`）和 `zuiyi`（`github.com/zuiyi233/new-api`）。**严禁向 `upstream` 推送任何本地分支或 tag**（也没有权限，但不要尝试）；所有本地分支与 tag 推送一律指定 `git push zuiyi <branch> <tag>`。在本地设置 `git config branch.main.remote zuiyi` 或在 `git config --local` 中给 `upstream` 配 `remote.upstream.pushurl no-push` 防误推。推送 tag 前必须先读 `.github/workflows/*.yml` 的 `on.push.tags`；上游 `docker-build.yml`/`release.yml`/`electron-build.yml` 对 `*` 或宽匹配 tag 有自动构建发布触发，若命名会命中则只保留本地 tag、不推远端。
+
+#### 2.1.1 初始切权（阶段 3，2026-12-31）：双父换底 + `--ff-only`
+
+- 切权必须通过**双父换底接入 commit**（第一父 `rebuild/ext-base-20261229`、第二父旧 `main`，树等于新基座树）+ `git switch main && git merge --ff-only <stage3分支>` 完成；**严禁普通 `git merge` 把旧线 1,484 个旧文件复活**。
+- `main` 检出在干净 worktree `C:/Users/11317/.capy/worktrees/jam_01M8GH1GRGAV91ZPY078FJAXZY/new-api`；切换必须在该 worktree 内执行 `git -C <该路径> merge --ff-only stage3/merge-prep-20261230`，禁止在其他分支对 `main` 强行 `git branch -f`。
+- 切权前必须确认该 worktree `git status --porcelain` 为空且 HEAD 仍为旧 `main`（`aad18ef86`），并打本地备份 tag `backup/pre-ext-rebuild-main-aad18ef86`。
 
 ### 2.2 常规跟版 SOP：上游发布新 tag 后怎么合（目标 0.5–1.5 天）
 
@@ -42,7 +48,7 @@ git rev-parse v1.0.0-rc.54           # 核对远端官方 tag（可在 GitHub re
 git switch main
 git pull --ff-only zuiyi main
 git switch -c merge/upstream-v1.0.0-rc.54
-git merge --no-ff v1.0.0-rc.54       # 默认普通三方合并；冲突在此暴露
+git merge --no-commit --no-ff v1.0.0-rc.54  # 保留 MERGE_HEAD，确保基线更新与冲突修复进入同一个 merge commit
 
 # 2) 查看冲突面，对照白名单分类处理
 git diff --name-only --diff-filter=U
@@ -56,13 +62,13 @@ git diff --name-only --diff-filter=U
 #     不要手解标记！git checkout --ours web/src/routeTree.gen.ts（或 theirs 均可），
 #     待第 3 步安装依赖后重新生成（bun run build 或 bun run typecheck 会触发 router-plugin 重写它），再 git add。
 
-# 3) 解完冲突后先 git add，更新 ext/UPSTREAM_BASE 为新上游 tag 的 commit SHA，再跑边界守门脚本
+# 3) 解完冲突后逐个 git add <具体文件>，在同一个 merge commit 中更新 ext/UPSTREAM_BASE 为新上游 tag 的 commit SHA，再跑边界守门脚本
 # （merge 进行中 MERGE_HEAD 即新上游 tag commit；本地增量 = 工作区/staged 相对 MERGE_HEAD 的 diff，
 #   脚本必须支持传入 --base <ref>，merge 过程中用 --base MERGE_HEAD，日常/CI 用 --base $(cat ext/UPSTREAM_BASE)）
-git add -A
+git add <冲突文件...>
 git rev-parse v1.0.0-rc.54 > ext/UPSTREAM_BASE
 git add ext/UPSTREAM_BASE
-bash scripts/check-local-boundary.sh --base MERGE_HEAD --staged
+python scripts/check_local_boundary.py --base MERGE_HEAD --staged
 
 # 4) 全量验证（§4 清单，一步失败即停，不带着失败继续跑）
 cd relaykit && GOWORK=off go build ./... && GOWORK=off go test ./... && cd ..
@@ -76,11 +82,13 @@ go test ./model ./service ./controller ./relay/... ./router ./middleware ./ext/.
 bash scripts/check-local-boundary.sh --base "$(cat ext/UPSTREAM_BASE)"
 git diff --check
 
-# 6) 提交合并，合回 main 并打候选 tag，先发布 161-verify 灰度
+# 6) 提交同一个 merge commit（含 ext/UPSTREAM_BASE 更新），合回 main 并打候选 tag，先发布 161-verify 灰度
 git commit   # message 例如: merge: 吸收上游 v1.0.0-rc.54（保留 ext 隔离模块与 LOCAL-HOOK 钩子）
-git switch main && git merge --no-ff merge/upstream-v1.0.0-rc.54
+git switch main && git merge --ff-only merge/upstream-v1.0.0-rc.54
 # 推送前先备份与验证（见 §5 发布与回滚 SOP）
 ```
+
+> **2026-12-30 首次上游 merge 演练记录**：从 `stage3/merge-prep-20261230`（`b57f2f5fc`）创建 `rehearse/upstream-merge-20261230`，对 `upstream/main` `910718fc6`（当时尚无 `v1.0.0-rc.54` tag）执行普通三方合并：`merge-base` 精确为 `06d1b71de`，冲突 0 文件 / 手工解冲突 0 行，8 个重叠文件自动合并（`model/ability.go` + 7 语 locale），边界脚本 PASS，`LOCAL-HOOK` 58 行不变。演练中干净合并被 Git 自动提交，`ext/UPSTREAM_BASE` 只能由后续 commit `1461f7a70` 记录（仅演练分支）；正式 tag 跟版必须按上方 `--no-commit` 流程把基线更新放进同一个 merge commit，不得拆成两个提交。
 
 ### 2.3 紧急吸收上游单个修复（tag 出来之前）的正确姿势
 
@@ -116,7 +124,7 @@ git switch main && git merge --no-ff merge/upstream-v1.0.0-rc.54
    - `web/src/routes/_authenticated/` 下**显式枚举**的新增路由文件（如 `welfare.tsx`、`lottery.tsx`、`token-usage/index.tsx`、`code-center/index.tsx` 等，实施时把精确列表写进脚本常量，杜绝任意加路由文件）；
    - `web/src/lib/local-ext-nav.ts`；
    - `web/scripts/local-ext-translations.json`（若放 web/scripts，选一个固定位置写死）；
-   - `25d` §4.3 中登记的构建/配置文件（`Dockerfile`、`docker-compose.yml`、`.gitignore`、根 `AGENTS.md`）；
+   - `25d` §4.3 中登记的构建/配置文件（`Dockerfile`、`.dockerignore`、`docker-compose.yml`、`.gitignore`、根 `AGENTS.md`、`.github/workflows/local-boundary.yml` 最小 CI 边界守门 workflow）；
    - `25d` §4.1 表（后端 Go `LOCAL-HOOK`）和 `25e` §4 表（前端 `LOCAL-HOOK`）中显式列出的**允许微改的上游既有文件**（白名单 M 列表，脚本中的白名单常量必须与这两张表逐一对应维护）；
    - `web/src/i18n/locales/{en,zh,zh-TW,fr,ru,ja,vi}.json`（仅允许新增 key，脚本校验不删改上游原有 key/value，比对方式：`git show <BASE_REF>:<file>` 解析 JSON 后逐 key 断言 `new_json.get(k) == old_val`）；
    - `web/src/routeTree.gen.ts`（上游已跟踪的自动生成文件，merge 或本地路由变化由构建插件自动重写，允许它出现在 diff 中）。
@@ -128,7 +136,7 @@ git switch main && git merge --no-ff merge/upstream-v1.0.0-rc.54
      - 单个文件的本地净增非注释代码行数 ≤ 该文件在配置里声明的上限（上限表与 `25d` §4.1 / `25e` §4 一致）。
    - **删除上游行约束**：若该文件对 `<BASE_REF>` 的删除行（`deletions`）超过声明上限（通常上限为 0–5 行，即不允许删上游原有代码，只允许插入钩子！），立即 FAIL。
      - 这一条极其重要：只允许“插入”，不允许“删改上游逻辑”，合并冲突几乎只发生在插入点邻近行。
-4. **Dockerfile / compose / `.gitignore` 白名单校验**：允许改，但脚本检查 `Dockerfile` 不得包含 `web/default` 或 `npm ci`；`go.mod` module 行必须仍是 `module github.com/QuantumNous/new-api`；扫描全仓变更文件不得删除 `QuantumNous` 版权头（检查上游有版权头的 TS/Go 文件 diff 中无 `-Copyright (C)`）。
+4. **Dockerfile / compose / `.dockerignore` / `.gitignore` 白名单校验**：允许改，但脚本检查 `Dockerfile` 不得包含 `web/default` 或 `npm ci`；`go.mod` module 行必须仍是 `module github.com/QuantumNous/new-api`；扫描全仓变更文件不得删除 `QuantumNous` 版权头（检查上游有版权头的 TS/Go 文件 diff 中无 `-Copyright (C)`）。
 5. **`web/default` 与 `web/classic` 必须不存在于 git 跟踪中**：`git ls-files web/default web/classic` 输出非空即 FAIL。
 
 ### 3.2 实现建议（Python 3 脚本，跨 Windows / Linux 一致运行）
@@ -146,25 +154,25 @@ git switch main && git merge --no-ff merge/upstream-v1.0.0-rc.54
 ### 4.1 何时改、怎么改
 
 - **切换前（阶段 1/2 施工中）**：在 `rebuild/ext-base-*` 分支根目录的 `AGENTS.md` 顶部就放上醒目的 `LOCAL-ADAPT` 块（立即生效，新工作流派出的子代理在新分支工作时读的就是这份新 AGENTS.md）；旧 `main` 分支上的旧 AGENTS.md 不动。
-- **切换时（阶段 3 合回 `main`）**：同一个 commit 同时更新：
-  1. 根 `AGENTS.md`（下文 §4.2 给出要替换/插入的核心章节定稿文本；上游原版 `AGENTS.md` 的其余优质条款——Modern Go、JSON 包装、三库兼容、OWASP、测试质量、protected branding——**100% 保留**，只替换本地适配段）；
-  2. `docs/二开功能梳理/06-上游同步溯源与二开边界.md` §4：顶部加注“**本文 §4 的‘禁止 merge、selective port 治理’已于 2027-XX-XX 基座直跟重建后废止，现行规则见根 AGENTS.md 与 25f 文档**”（历史章节不删，加废止标记避免误导）；
-  3. `README.md`（文档台账入口）“快速结论”第 3 条与“维护约定”改为指向 `25` 主文档与 `25f` 新 SOP。
+- **切换时（阶段 3 切回 `main`）**：同一个 commit 同时更新：
+  1. 根 `AGENTS.md`（下文 §4.2 给出要替换/插入的核心章节定稿文本；上游原版 `AGENTS.md` 的其余优质条款——Modern Go、JSON 包装、三库兼容、OWASP、测试质量、protected branding——**100% 保留**，只替换本地适配段；生效日期写实际切回 `main` 的日期 2026-12-31，并说明切换前旧线规则不变、合回 `main` 后立即适用）；
+  2. `docs/二开功能梳理/README.md` 与 `25`/`25f` 规范改为指向新主文档与直跟 SOP；
+  3. 旧档案 `00`–`24`（含 `06`）**全部仅作历史档案、不入库跟踪**（完整保留在历史 commit `a19591833` 与 tag `backup/pre-ext-rebuild-20261229`，磁盘本地文件保留不动），不再在新 `main` 树中出现。
 
 ### 4.2 新根 `AGENTS.md` 的 `LOCAL-ADAPT` 定稿条款（直接可用）
 
 将根 `AGENTS.md` 开头的 `LOCAL-ADAPT` 注释块替换为以下文本，并替换 `Architecture`、`Internationalization` 中的前端路径、以及 `Frontend Rules` 的包管理器段：
 
 ```markdown
-## LOCAL-ADAPT — 本 fork 的上游直跟与二开分层架构（自基座切换日起生效）
+## LOCAL-ADAPT — 本 fork 的上游直跟与二开分层架构（自 2026-12-31 切回 `main` 起生效）
 
-本仓库是 QuantumNous/new-api 的直跟定制 fork，自 `<YYYY-MM-DD>` 起废止旧的 selective absorb（选择性吸收）模式。
+本仓库是 QuantumNous/new-api 的直跟定制 fork。自 2026-12-31 起废止旧的 selective absorb（选择性吸收）模式；切换前旧线规则不变，合回 `main` 后本块立即适用。
 现行治理方案见 `docs/二开功能梳理/25-上游基座直跟与二开插件化重建方案-主文档.md` 与 `25f` SOP。
 
 ### 1. 上游同步方式（默认 merge，禁止 selective absorb 与 `-s ours`）
 
 - **允许且默认使用 `git merge v1.0.0-rc.XX`（或 `git merge upstream/main` 的指定 commit）直接合并上游代码**。
-  旧文档（`docs/二开功能梳理/00`–`24`）中的“禁止 git merge upstream”“`web/default` 不参与上游合并”“selective port 三批吸收”均属于历史档案，**对当前代码不再适用**。
+  旧文档（`docs/二开功能梳理/00`–`24`，全部仅作历史档案、不入库跟踪，完整保留在历史 commit `a19591833` 与 tag `backup/pre-ext-rebuild-20261229`）中的“禁止 git merge upstream”“`web/default` 不参与上游合并”“selective port 三批吸收”均属于历史档案，**对当前代码不再适用**。
 - **严禁 `git merge -s ours`、严禁对上游 tag merge 使用 `-X ours` / `-X theirs` 整树策略、严禁手工把上游提交抄写成一批 `absorb(...)` 提交**。
 - 紧急修复上游已合入 `main` 但未发 tag 的单提交时，使用 `git cherry-pick -x <上游原始SHA>`，不要手工重写。
 - 二开边界受 CI 脚本 `scripts/check-local-boundary.sh`（逻辑在 `scripts/check_local_boundary.py`）与 `ext/UPSTREAM_BASE` 强制保护，提交前必须通过。

@@ -2,15 +2,15 @@
 
 Keep replies to what the task needs; leave out unrequested asides and suggestions.
 
-## LOCAL-ADAPT — 本 fork 的上游直跟与二开分层架构（自 2026-12-29 基座切换日起生效）
+## LOCAL-ADAPT — 本 fork 的上游直跟与二开分层架构（自 2026-12-31 切回 `main` 起生效）
 
-本仓库是 QuantumNous/new-api 的直跟定制 fork，自 2026-12-29 起废止旧的 selective absorb（选择性吸收）模式。
+本仓库是 QuantumNous/new-api 的直跟定制 fork。自 2026-12-31 起废止旧的 selective absorb（选择性吸收）模式；切换前旧线规则不变，合回 `main` 后本块立即适用。
 现行治理方案见 `docs/二开功能梳理/25-上游基座直跟与二开插件化重建方案-主文档.md` 与 `25f` SOP。
 
 ### 1. 上游同步方式（默认 merge，禁止 selective absorb 与 `-s ours`）
 
 - **允许且默认使用 `git merge v1.0.0-rc.XX`（或 `git merge upstream/main` 的指定 commit）直接合并上游代码**。
-  旧文档（`docs/二开功能梳理/00`–`24`，其中 `06` §4 已标注废止）中的“禁止 git merge upstream”“`web/default` 不参与上游合并”“selective port 三批吸收”均属于历史档案，**对当前代码不再适用**。
+  旧文档（`docs/二开功能梳理/00`–`24`，全部仅作历史档案、不入库跟踪，完整保留在历史 commit `a19591833` 与 tag `backup/pre-ext-rebuild-20261229`）中的“禁止 git merge upstream”“`web/default` 不参与上游合并”“selective port 三批吸收”均属于历史档案，**对当前代码不再适用**。
 - **严禁 `git merge -s ours`、严禁对上游 tag merge 使用 `-X ours` / `-X theirs` 整树策略、严禁手工把上游提交抄写成一批 `absorb(...)` 提交**。
 - 紧急修复上游已合入 `main` 但未发 tag 的单提交时，使用 `git cherry-pick -x <上游原始SHA>`，不要手工重写。
 - 二开边界受 CI 脚本 `scripts/check-local-boundary.sh`（逻辑在 `scripts/check_local_boundary.py`）与 `ext/UPSTREAM_BASE` 强制保护，提交前必须通过。本机未强制设置 `core.hooksPath` 时，每次提交/合并前必须手动运行 `python scripts/check_local_boundary.py --base "$(cat ext/UPSTREAM_BASE)"`（暂存区用 `--staged`），不得使用 `--no-verify`。

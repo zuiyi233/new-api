@@ -42,6 +42,8 @@ ALLOWED_EXACT = {
     "scripts/local-ext-i18n-sync.mjs",
     ".githooks/pre-commit",
     "Dockerfile",
+    ".dockerignore",
+    ".github/workflows/local-boundary.yml",
     "docker-compose.yml",
     ".gitignore",
     "AGENTS.md",
@@ -294,6 +296,8 @@ def category(path: str) -> str:
         return "web_generated"
     if path in LOCAL_HOOK_FILES:
         return "hooks"
+    if path in (".dockerignore", ".github/workflows/local-boundary.yml"):
+        return "config"
     return "config"
 
 

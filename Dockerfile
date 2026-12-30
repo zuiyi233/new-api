@@ -1,6 +1,8 @@
 FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS builder
 
 WORKDIR /build/web
+ARG BUN_REGISTRY=https://registry.npmmirror.com
+ENV npm_config_registry=${BUN_REGISTRY}
 COPY web/package.json web/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY ./web ./
@@ -25,6 +27,7 @@ ADD go.mod go.sum ./
 ADD relaykit/go.mod ./relaykit/go.mod
 ADD tokenkit/go.mod ./tokenkit/go.mod
 ADD pluginkit/go.mod ./pluginkit/go.mod
+ENV GOPROXY=https://goproxy.cn,direct
 RUN go mod download
 
 COPY . .
