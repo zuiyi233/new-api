@@ -96,6 +96,19 @@ type channelInfoJSON struct {
 	MultiKeyStatusList map[int]int `json:"multi_key_status_list"`
 }
 
+// reloadChannelPolicySync is the node sync topic callback: it refreshes the
+// peak setting and the policy cache from the database without holding any
+// cache locks across the reload.
+func reloadChannelPolicySync(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	peakErr := ReloadPeakSettingFromDatabase(ctx)
+	policyErr := RefreshPolicyCache(ctx)
+	RefreshCooldownCacheFromRedis()
+	return errors.Join(peakErr, policyErr)
+}
+
 // RefreshPolicyCache reloads ext_channel_policy and lightweight channel
 // metadata into the in-process snapshot. Policy rows are authoritative; a
 // metadata read failure logs and falls back to empty metadata (non-multi-key).
@@ -372,16 +385,64 @@ func isRateLimitErrorType(errorType string) bool {
 		strings.Contains(errorType, "cooldown")
 }
 
+type channelCooldownMark struct {
+	until    int64
+	markedAt int64
+}
+
 type channelCooldownStore struct {
 	mu       sync.RWMutex
-	until    map[string]int64
+	marks    map[string]channelCooldownMark
 	syncedAt time.Time
 }
 
-var channelCooldowns = &channelCooldownStore{until: make(map[string]int64)}
+var channelCooldowns = &channelCooldownStore{marks: make(map[string]channelCooldownMark)}
 
 func channelCooldownField(channelID int, keyIndex int) string {
 	return fmt.Sprintf("%d:%d", channelID, keyIndex)
+}
+
+func channelCooldownClearField(channelID int) string {
+	return fmt.Sprintf("clear:%d", channelID)
+}
+
+func parseChannelCooldownClearField(field string) (int, bool) {
+	raw, ok := strings.CutPrefix(field, "clear:")
+	if !ok {
+		return 0, false
+	}
+	channelID, err := strconv.Atoi(raw)
+	return channelID, err == nil && channelID > 0
+}
+
+func channelIDFromCooldownField(field string) (int, bool) {
+	raw, _, ok := strings.Cut(field, ":")
+	if !ok {
+		return 0, false
+	}
+	channelID, err := strconv.Atoi(raw)
+	return channelID, err == nil && channelID > 0
+}
+
+func encodeChannelCooldownValue(mark channelCooldownMark) string {
+	return fmt.Sprintf("%d|%d", mark.markedAt, mark.until)
+}
+
+func parseChannelCooldownValue(raw string) (channelCooldownMark, bool) {
+	raw = strings.TrimSpace(raw)
+	if markedAtRaw, untilRaw, ok := strings.Cut(raw, "|"); ok {
+		markedAt, markedErr := strconv.ParseInt(markedAtRaw, 10, 64)
+		until, untilErr := strconv.ParseInt(untilRaw, 10, 64)
+		if markedErr != nil || untilErr != nil {
+			return channelCooldownMark{}, false
+		}
+		return channelCooldownMark{until: until, markedAt: markedAt}, true
+	}
+	until, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return channelCooldownMark{}, false
+	}
+	return channelCooldownMark{until: until}, true
 }
 
 // MarkChannelCooldown puts one channel — or, for a multi-key channel, one key —
@@ -390,11 +451,13 @@ func MarkChannelCooldown(channelID int, keyIndex int, seconds int, reason string
 	if channelID <= 0 || seconds <= 0 {
 		return
 	}
-	until := time.Now().Add(time.Duration(seconds) * time.Second).Unix()
+	now := time.Now()
+	until := now.Add(time.Duration(seconds) * time.Second).Unix()
+	mark := channelCooldownMark{until: until, markedAt: now.UnixNano()}
 	field := channelCooldownField(channelID, keyIndex)
 
 	channelCooldowns.mu.Lock()
-	channelCooldowns.until[field] = until
+	channelCooldowns.marks[field] = mark
 	channelCooldowns.mu.Unlock()
 
 	scope := "channel"
@@ -411,7 +474,7 @@ func MarkChannelCooldown(channelID int, keyIndex int, seconds int, reason string
 			ctx, cancel := context.WithTimeout(context.Background(), channelCooldownWriteTimeout)
 			defer cancel()
 			key := channelCooldownRedisKey
-			if err := common.RDB.HSet(ctx, key, field, until).Err(); err != nil {
+			if err := common.RDB.HSet(ctx, key, field, encodeChannelCooldownValue(mark)).Err(); err != nil {
 				logger.LogError(nil, common.LogText("failed to persist channel cooldown (channel #%d, key %d): %s", channelID, keyIndex, err.Error()))
 				return
 			}
@@ -429,7 +492,7 @@ func ChannelKeyCooldownRemaining(channelID int, keyIndex int) time.Duration {
 	field := channelCooldownField(channelID, keyIndex)
 
 	channelCooldowns.mu.RLock()
-	until := channelCooldowns.until[field]
+	until := channelCooldowns.marks[field].until
 	needsRefresh := common.RedisEnabled && common.RDB != nil &&
 		time.Since(channelCooldowns.syncedAt) >= channelCooldownRefreshPeriod
 	channelCooldowns.mu.RUnlock()
@@ -439,7 +502,7 @@ func ChannelKeyCooldownRemaining(channelID int, keyIndex int) time.Duration {
 
 	channelCooldowns.mu.Lock()
 	channelCooldowns.refreshLocked()
-	until = channelCooldowns.until[field]
+	until = channelCooldowns.marks[field].until
 	channelCooldowns.mu.Unlock()
 	return remainingUntil(until)
 }
@@ -450,11 +513,12 @@ func ClearChannelCooldown(channelID int) {
 		return
 	}
 	prefix := fmt.Sprintf("%d:", channelID)
+	clearedAt := time.Now().UnixNano()
 
 	channelCooldowns.mu.Lock()
-	for field := range channelCooldowns.until {
+	for field := range channelCooldowns.marks {
 		if strings.HasPrefix(field, prefix) {
-			delete(channelCooldowns.until, field)
+			delete(channelCooldowns.marks, field)
 		}
 	}
 	channelCooldowns.mu.Unlock()
@@ -466,6 +530,7 @@ func ClearChannelCooldown(channelID int) {
 			key := channelCooldownRedisKey
 			fields, err := common.RDB.HKeys(ctx, key).Result()
 			if err != nil {
+				logger.LogError(nil, common.LogText("failed to read channel cooldowns for clear (channel #%d): %s", channelID, err.Error()))
 				return
 			}
 			stale := make([]string, 0, len(fields))
@@ -475,16 +540,27 @@ func ClearChannelCooldown(channelID int) {
 				}
 			}
 			if len(stale) > 0 {
-				_ = common.RDB.HDel(ctx, key, stale...).Err()
+				if err := common.RDB.HDel(ctx, key, stale...).Err(); err != nil {
+					logger.LogError(nil, common.LogText("failed to clear channel cooldowns (channel #%d): %s", channelID, err.Error()))
+					return
+				}
 			}
+			if err := common.RDB.HSet(ctx, key, channelCooldownClearField(channelID), strconv.FormatInt(clearedAt, 10)).Err(); err != nil {
+				logger.LogError(nil, common.LogText("failed to persist channel cooldown clear marker (channel #%d): %s", channelID, err.Error()))
+				return
+			}
+			_ = common.RDB.Expire(ctx, key, channelCooldownRedisTTL).Err()
 		})
+	}
+	if model.DB != nil {
+		model.BumpSyncTopic(ChannelPolicySyncTopic)
 	}
 }
 
 // ResetForTest clears every cooldown mark. Test-only.
 func ResetForTest() {
 	channelCooldowns.mu.Lock()
-	channelCooldowns.until = make(map[string]int64)
+	channelCooldowns.marks = make(map[string]channelCooldownMark)
 	channelCooldowns.syncedAt = time.Time{}
 	channelCooldowns.mu.Unlock()
 }
@@ -495,7 +571,22 @@ func ResetPolicyCacheForTest() {
 	policyCache.Store(emptyPolicySnapshot)
 }
 
-// refreshLocked merges the Redis snapshot into the local map. Callers hold mu.
+// RefreshCooldownCacheFromRedis forces a cooldown cache reload from Redis.
+// The node sync callback calls it after a remote clear or policy change so
+// clear markers apply immediately instead of on the next selection refresh.
+func RefreshCooldownCacheFromRedis() {
+	if !common.RedisEnabled || common.RDB == nil {
+		return
+	}
+	channelCooldowns.mu.Lock()
+	channelCooldowns.syncedAt = time.Time{}
+	channelCooldowns.refreshLocked()
+	channelCooldowns.mu.Unlock()
+}
+
+// refreshLocked merges the Redis snapshot into the local map. A clear marker
+// removes local/remote marks created before the clear while preserving marks
+// created afterwards. Callers hold mu.
 func (s *channelCooldownStore) refreshLocked() {
 	if !common.RedisEnabled || common.RDB == nil {
 		return
@@ -512,23 +603,53 @@ func (s *channelCooldownStore) refreshLocked() {
 		return
 	}
 
-	now := time.Now().Unix()
-	next := make(map[string]int64, len(values)+len(s.until))
-	for field, until := range s.until {
-		if until > now {
-			next[field] = until
-		}
-	}
+	markers := make(map[int]int64)
 	for field, raw := range values {
-		until, convErr := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-		if convErr != nil || until <= now {
+		channelID, ok := parseChannelCooldownClearField(field)
+		if !ok {
 			continue
 		}
-		if until > next[field] {
-			next[field] = until
+		clearedAt, parseErr := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if parseErr == nil && clearedAt > markers[channelID] {
+			markers[channelID] = clearedAt
 		}
 	}
-	s.until = next
+
+	now := time.Now().Unix()
+	next := make(map[string]channelCooldownMark, len(values)+len(s.marks))
+	for field, mark := range s.marks {
+		if mark.until <= now {
+			continue
+		}
+		channelID, ok := channelIDFromCooldownField(field)
+		if !ok {
+			continue
+		}
+		if clearedAt, cleared := markers[channelID]; cleared && mark.markedAt <= clearedAt {
+			continue
+		}
+		next[field] = mark
+	}
+	for field, raw := range values {
+		if _, isMarker := parseChannelCooldownClearField(field); isMarker {
+			continue
+		}
+		channelID, ok := channelIDFromCooldownField(field)
+		if !ok {
+			continue
+		}
+		mark, parseOK := parseChannelCooldownValue(raw)
+		if !parseOK || mark.until <= now {
+			continue
+		}
+		if clearedAt, cleared := markers[channelID]; cleared && mark.markedAt <= clearedAt {
+			continue
+		}
+		if existing, exists := next[field]; !exists || mark.until > existing.until {
+			next[field] = mark
+		}
+	}
+	s.marks = next
 }
 
 func remainingUntil(until int64) time.Duration {

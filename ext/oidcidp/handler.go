@@ -74,6 +74,15 @@ func OIDCAuthorize(c *gin.Context) {
 	}
 	userID := c.GetInt("id")
 	if userID <= 0 {
+		if isBrowserAuthorizeRequest(c) {
+			target := (&url.URL{Path: c.Request.URL.Path, RawQuery: c.Request.URL.RawQuery}).RequestURI()
+			location := "/sign-in?" + url.Values{"redirect": {target}}.Encode()
+			c.Header("Cache-Control", "no-store")
+			c.Header("Pragma", "no-cache")
+			logOIDCAudit(c, "authorize", req.clientID, 0, "unauthorized", "redirected to sign-in")
+			c.Redirect(http.StatusFound, location)
+			return
+		}
 		logOIDCAudit(c, "authorize", req.clientID, 0, "unauthorized", "not logged in")
 		writeOAuthError(c, http.StatusUnauthorized, "access_denied", "user is not authenticated")
 		return
@@ -114,6 +123,13 @@ func OIDCAuthorize(c *gin.Context) {
 	callback.RawQuery = query.Encode()
 	logOIDCAudit(c, "authorize", req.clientID, userID, "success", "issued authorization code")
 	c.Redirect(http.StatusFound, callback.String())
+}
+
+func isBrowserAuthorizeRequest(c *gin.Context) bool {
+	if c.Request == nil || c.Request.Method != http.MethodGet {
+		return false
+	}
+	return strings.Contains(strings.ToLower(c.GetHeader("Accept")), "text/html")
 }
 
 func parseAuthorizeRequest(c *gin.Context) (*authorizeRequest, bool) {

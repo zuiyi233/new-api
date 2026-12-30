@@ -14,36 +14,50 @@ import (
 )
 
 const (
-	CompensationStatusPending   = "pending"
-	CompensationStatusConfirmed = "confirmed"
-	CompensationStatusExecuted  = "executed"
-	CompensationStatusDismissed = "dismissed"
-	CompensationStatusFailed    = "failed"
+	CompensationStatusUnverifiedCandidate = "unverified_candidate"
+	CompensationStatusConfirmed           = "confirmed"
+	CompensationStatusExecuting           = "executing"
+	CompensationStatusExecuted            = "executed"
+	CompensationStatusDismissed           = "dismissed"
+	CompensationStatusFailed              = "failed"
+	CompensationStatusUnknown             = "unknown"
+
+	legacyCompensationStatusPending = "pending"
 
 	BillingCompensationTaskTableName   = "ext_billing_compensation_tasks"
 	compensationReasonUnsettledFailure = "upstream request failed without settlement or refund log"
 	defaultListPageSize                = 20
 	maxListPageSize                    = 100
+	maxLastErrorRunes                  = 1000
 )
 
+// ErrCompensationSettlementUnknown marks a wallet credit whose database COMMIT
+// outcome is unknown. The task stays non-executable until an operator checks
+// the wallet balance manually; it must never be retried automatically.
+var ErrCompensationSettlementUnknown = errors.New("compensation settlement commit outcome unknown")
+
+var settleWalletQuota = model.SettleWalletQuota
+
 var compensationStatuses = []string{
-	CompensationStatusPending,
+	CompensationStatusUnverifiedCandidate,
 	CompensationStatusConfirmed,
+	CompensationStatusExecuting,
 	CompensationStatusExecuted,
 	CompensationStatusDismissed,
 	CompensationStatusFailed,
+	CompensationStatusUnknown,
 }
 
-// BillingCompensationTask records one candidate request that failed upstream
-// without a settlement or refund log. Amount starts at zero and must be set by
-// an administrator before compensation can be executed.
+// BillingCompensationTask records one unverified candidate request that failed
+// upstream without a settlement or refund log. Amount starts at zero and must
+// be entered by an administrator after reviewing the evidence.
 type BillingCompensationTask struct {
 	Id         int    `json:"id" gorm:"primaryKey;autoIncrement"`
 	RequestId  string `json:"request_id" gorm:"type:varchar(128);not null;uniqueIndex"`
 	UserId     int    `json:"user_id" gorm:"index;not null;default:0"`
 	TokenId    int    `json:"token_id" gorm:"not null;default:0"`
 	ErrorLogId int    `json:"error_log_id" gorm:"not null;default:0"`
-	Status     string `json:"status" gorm:"type:varchar(16);index;not null;default:'pending'"`
+	Status     string `json:"status" gorm:"type:varchar(32);index;not null;default:'unverified_candidate'"`
 	Amount     int    `json:"amount" gorm:"not null;default:0"`
 	Reason     string `json:"reason" gorm:"type:text"`
 	Evidence   string `json:"evidence" gorm:"type:text"`
@@ -85,6 +99,17 @@ func validateCompensationAmount(amount int) error {
 		return fmt.Errorf("compensation amount exceeds wallet quota limit %d", common.MaxWalletQuota)
 	}
 	return common.ValidateWalletQuota(amount)
+}
+
+func truncateErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	runes := []rune(err.Error())
+	if len(runes) <= maxLastErrorRunes {
+		return string(runes)
+	}
+	return string(runes[:maxLastErrorRunes]) + "..."
 }
 
 func GetCompensationTask(taskID int) (*BillingCompensationTask, error) {
@@ -154,7 +179,11 @@ func ConfirmCompensationTask(taskID int, amount int, notes string) error {
 		return err
 	}
 	result := db.Model(&BillingCompensationTask{}).
-		Where("id = ? AND status IN ?", taskID, []string{CompensationStatusPending, CompensationStatusConfirmed}).
+		Where("id = ? AND status IN ?", taskID, []string{
+			CompensationStatusUnverifiedCandidate,
+			CompensationStatusConfirmed,
+			CompensationStatusFailed,
+		}).
 		Updates(map[string]any{
 			"status":     CompensationStatusConfirmed,
 			"amount":     amount,
@@ -186,7 +215,11 @@ func DismissCompensationTask(taskID int, notes string) error {
 		updates["notes"] = trimmed
 	}
 	result := db.Model(&BillingCompensationTask{}).
-		Where("id = ? AND status IN ?", taskID, []string{CompensationStatusPending, CompensationStatusConfirmed}).
+		Where("id = ? AND status IN ?", taskID, []string{
+			CompensationStatusUnverifiedCandidate,
+			CompensationStatusConfirmed,
+			CompensationStatusFailed,
+		}).
 		Updates(updates)
 	if result.Error != nil {
 		return result.Error
@@ -197,73 +230,103 @@ func DismissCompensationTask(taskID int, notes string) error {
 	return nil
 }
 
+func updateCompensationTaskStatus(db *gorm.DB, taskID int, fromStatus, toStatus string, updates map[string]any) error {
+	updates["status"] = toStatus
+	updates["updated_at"] = common.GetTimestamp()
+	result := db.Model(&BillingCompensationTask{}).
+		Where("id = ? AND status = ?", taskID, fromStatus).
+		Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return errors.New("compensation task status changed concurrently")
+	}
+	return nil
+}
+
+// ExecuteCompensationTask atomically claims a confirmed task (confirmed ->
+// executing), then credits the user's wallet through SettleWalletQuota outside
+// the task transaction. The task is only marked executed after the wallet
+// credit returns without error.
 func ExecuteCompensationTask(taskID int, operatorID int, notes string) error {
 	if taskID <= 0 {
 		return errors.New("invalid compensation task id")
+	}
+	if common.BatchUpdateEnabled {
+		return errors.New("compensation execution requires BATCH_UPDATE_ENABLED=false")
 	}
 	db, err := requireMainDB()
 	if err != nil {
 		return err
 	}
-	var task BillingCompensationTask
-	err = db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ?", taskID).Take(&task).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return errors.New("compensation task not found")
-			}
-			return err
-		}
-		if err := validateCompensationAmount(task.Amount); err != nil {
-			return err
-		}
-		if task.Status != CompensationStatusPending && task.Status != CompensationStatusConfirmed {
-			return fmt.Errorf("compensation task cannot be executed in status %q", task.Status)
-		}
-		now := common.GetTimestamp()
-		updates := map[string]any{
-			"status":      CompensationStatusExecuted,
-			"executed_at": now,
-			"executed_by": operatorID,
-			"updated_at":  now,
-		}
-		if trimmed := strings.TrimSpace(notes); trimmed != "" {
-			updates["notes"] = trimmed
-		}
-		result := tx.Model(&BillingCompensationTask{}).
-			Where("id = ? AND status IN ? AND amount > 0", taskID, []string{CompensationStatusPending, CompensationStatusConfirmed}).
-			Updates(updates)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected == 0 {
-			return errors.New("compensation task is no longer executable")
-		}
-		quotaResult := tx.Model(&model.User{}).
-			Where("id = ? AND quota <= ?", task.UserId, common.MaxWalletQuota-task.Amount).
-			Update("quota", gorm.Expr("quota + ?", task.Amount))
-		if quotaResult.Error != nil {
-			return quotaResult.Error
-		}
-		if quotaResult.RowsAffected == 0 {
-			return errors.New("compensation user not found or wallet quota limit exceeded")
-		}
-		return nil
-	})
+	task, err := GetCompensationTask(taskID)
 	if err != nil {
 		return err
 	}
-	if common.RedisEnabled && common.RDB != nil && task.UserId > 0 {
-		if err := common.RedisDelKey(fmt.Sprintf("user:%d", task.UserId)); err != nil {
-			common.SysLog(common.LogText("billing guard: invalidate user cache failed (userId=%d): %s", task.UserId, err.Error()))
+	if err := validateCompensationAmount(task.Amount); err != nil {
+		return err
+	}
+	if task.UserId <= 0 {
+		return errors.New("compensation user is invalid")
+	}
+	if task.Status != CompensationStatusConfirmed {
+		return fmt.Errorf("compensation task cannot be executed in status %q", task.Status)
+	}
+	claim := db.Model(&BillingCompensationTask{}).
+		Where("id = ? AND status = ? AND amount = ?", taskID, CompensationStatusConfirmed, task.Amount).
+		Updates(map[string]any{
+			"status":     CompensationStatusExecuting,
+			"last_error": "",
+			"updated_at": common.GetTimestamp(),
+		})
+	if claim.Error != nil {
+		return claim.Error
+	}
+	if claim.RowsAffected == 0 {
+		return errors.New("compensation task is no longer executable")
+	}
+
+	settleErr := settleWalletQuota(task.UserId, -task.Amount, nil)
+	if settleErr != nil {
+		lastError := fmt.Sprintf("operator #%d: %s", operatorID, truncateErrorText(settleErr))
+		if errors.Is(settleErr, model.ErrSettlementCommitUnknown) {
+			if updateErr := updateCompensationTaskStatus(db, taskID, CompensationStatusExecuting, CompensationStatusUnknown, map[string]any{
+				"last_error": lastError,
+			}); updateErr != nil {
+				return fmt.Errorf("%w; additionally failed to mark task unknown: %v", ErrCompensationSettlementUnknown, updateErr)
+			}
+			return fmt.Errorf("%w: %v", ErrCompensationSettlementUnknown, settleErr)
 		}
+		if updateErr := updateCompensationTaskStatus(db, taskID, CompensationStatusExecuting, CompensationStatusFailed, map[string]any{
+			"last_error": lastError,
+		}); updateErr != nil {
+			return fmt.Errorf("compensation settlement failed: %v; additionally failed to mark task failed: %v", settleErr, updateErr)
+		}
+		return fmt.Errorf("compensation settlement failed: %w", settleErr)
+	}
+
+	now := common.GetTimestamp()
+	successUpdates := map[string]any{
+		"executed_at": now,
+		"executed_by": operatorID,
+		"last_error":  "",
+	}
+	if trimmed := strings.TrimSpace(notes); trimmed != "" {
+		successUpdates["notes"] = trimmed
+	}
+	if err := updateCompensationTaskStatus(db, taskID, CompensationStatusExecuting, CompensationStatusExecuted, successUpdates); err != nil {
+		return fmt.Errorf("wallet compensation was applied but marking task #%d executed failed; verify the wallet and task manually before any further action: %w", taskID, err)
 	}
 	if model.LOG_DB != nil {
 		model.RecordLog(task.UserId, model.LogTypeSystem, common.NewMessage(
-			"Billing compensation applied: {{amount}} (request {{request_id}}, task #{{task_id}})",
+			"Billing compensation applied: {{amount}} wallet quota credited to user #{{user_id}} (request {{request_id}}, task #{{task_id}}, operator #{{operator_id}}). Only wallet quota was compensated; verify subscription and token usage separately.",
 			map[string]any{
-				"amount":     logger.FormatQuota(task.Amount),
-				"request_id": task.RequestId,
-				"task_id":    task.Id,
+				"amount":      logger.FormatQuota(task.Amount),
+				"user_id":     task.UserId,
+				"request_id":  task.RequestId,
+				"task_id":     task.Id,
+				"operator_id": operatorID,
 			},
 		))
 	}

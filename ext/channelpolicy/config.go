@@ -1,6 +1,7 @@
 package channelpolicy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/config"
 )
 
@@ -65,6 +67,60 @@ func ReloadPeakSetting() {
 	current := clonePeakSetting(peakSetting)
 	common.OptionMapRWMutex.RUnlock()
 	peakSettingSnapshot.Store(&current)
+}
+
+// ReloadPeakSettingFromDatabase applies the stored peak_setting options to the
+// live configuration and publishes them. Missing option rows keep their current
+// values.
+func ReloadPeakSettingFromDatabase(ctx context.Context) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if model.DB == nil {
+		return errors.New("database is not initialized")
+	}
+	options, err := model.AllOption()
+	if err != nil {
+		return fmt.Errorf("load %s options: %w", PeakSettingName, err)
+	}
+	values := make(map[string]string, 3)
+	optionValues := make(map[string]string, 3)
+	for _, option := range options {
+		if option == nil {
+			continue
+		}
+		switch option.Key {
+		case PeakSettingOptionEnabled:
+			values["enabled"] = option.Value
+		case PeakSettingOptionTimezone:
+			values["timezone"] = option.Value
+		case PeakSettingOptionWindows:
+			values["windows"] = option.Value
+		default:
+			continue
+		}
+		optionValues[option.Key] = option.Value
+	}
+	if len(values) == 0 {
+		ReloadPeakSetting()
+		return nil
+	}
+	common.OptionMapRWMutex.Lock()
+	if common.OptionMap == nil {
+		common.OptionMap = make(map[string]string, len(optionValues))
+	}
+	for key, value := range optionValues {
+		common.OptionMap[key] = value
+	}
+	err = config.UpdateConfigFromMap(&peakSetting, values)
+	common.OptionMapRWMutex.Unlock()
+	if err != nil {
+		return fmt.Errorf("apply %s: %w", PeakSettingName, err)
+	}
+	ReloadPeakSetting()
+	return nil
 }
 
 // Get returns the configuration in effect. The returned value must not be

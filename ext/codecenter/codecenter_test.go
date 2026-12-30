@@ -13,9 +13,13 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/ext/checkin"
 	"github.com/QuantumNous/new-api/ext/concurrency"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -49,7 +53,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 	sqlDB.SetMaxOpenConns(4)
 	require.NoError(t, db.Exec("PRAGMA journal_mode=WAL").Error)
 	require.NoError(t, db.AutoMigrate(
-		&model.User{}, &model.Redemption{}, &model.SubscriptionPlan{}, &model.UserSubscription{},
+		&model.User{}, &model.Token{}, &model.Redemption{}, &model.SubscriptionPlan{}, &model.UserSubscription{},
 		&model.Log{}, &model.SystemTask{}, &model.SystemTaskLock{},
 		&concurrency.UserConcurrencyGrant{}, &concurrency.UserConcurrencyOverride{}, &checkin.CheckinMakeupCardLedger{},
 	))
@@ -173,12 +177,14 @@ func TestMigrateBackfillAndIdempotency(t *testing.T) {
 	require.NoError(t, Migrate(context.Background(), env.db))
 	require.NoError(t, env.db.AutoMigrate(&legacyRedemptionRow{}))
 	legacy := []legacyRedemptionRow{
-		{Id: 101, Key: "LEGACY101", Name: "old1", Status: 1, Quota: 10, BenefitType: "concurrency_stack", ConcurrencyMode: "stack", ConcurrencyValue: 3, BenefitExpiresAt: 12345},
-		{Id: 102, Key: "LEGACY102", Name: "old2", Status: 1, Quota: 20, BenefitType: "unknown_type", ConcurrencyValue: 0},
+		{Id: 101, Key: "LEGACY101", Name: "old1", Status: 1, Quota: 10, BenefitType: "concurrency_stack", ConcurrencyMode: "stack", ConcurrencyValue: 3, BenefitExpiresAt: 12345,
+			BatchNo: "LEG-BATCH-101", CampaignName: "LEG-CAMPAIGN-101", Channel: "legacy-channel", SourcePlatform: "legacy-platform", ExternalOrderNo: "LEG-ORDER-101", Notes: "legacy-notes-101"},
+		{Id: 102, Key: "LEGACY102", Name: "old2", Status: 1, Quota: 20, BenefitType: "unknown_type", ConcurrencyValue: 0,
+			BatchNo: "LEG-BATCH-102", CampaignName: "LEG-CAMPAIGN-102", Channel: "legacy-channel-2", SourcePlatform: "legacy-platform-2", ExternalOrderNo: "LEG-ORDER-102", Notes: "legacy-notes-102"},
 		{Id: 103, Key: "LEGACY103", Name: "old3", Status: 1, Quota: 30, BenefitType: "mixed", ConcurrencyMode: "override", ConcurrencyValue: 2},
 	}
 	require.NoError(t, env.db.Create(&legacy).Error)
-	require.NoError(t, env.db.Create(&ExtRedemption{RedemptionId: 101, BenefitType: "quota", CreatedAt: 1, UpdatedAt: 1}).Error)
+	require.NoError(t, env.db.Create(&ExtRedemption{RedemptionId: 101, BenefitType: "quota", BatchNo: "KEEP-BATCH-101", CreatedAt: 1, UpdatedAt: 1}).Error)
 	require.NoError(t, env.db.Exec("ALTER TABLE subscription_plans ADD COLUMN gift_quota_amount decimal(10,6) NOT NULL DEFAULT 0").Error)
 	plans := []model.SubscriptionPlan{
 		{Title: "p1", DurationUnit: "day", DurationValue: 1, Enabled: true},
@@ -198,10 +204,33 @@ func TestMigrateBackfillAndIdempotency(t *testing.T) {
 	require.NoError(t, env.db.First(&ext102, "redemption_id = ?", 102).Error)
 	require.NoError(t, env.db.First(&ext103, "redemption_id = ?", 103).Error)
 	assert.Equal(t, "quota", ext101.BenefitType)
+	assert.Equal(t, "KEEP-BATCH-101", ext101.BatchNo)
+	assert.Equal(t, "LEG-CAMPAIGN-101", ext101.CampaignName)
+	assert.Equal(t, "legacy-channel", ext101.Channel)
+	assert.Equal(t, "legacy-platform", ext101.SourcePlatform)
+	assert.Equal(t, "LEG-ORDER-101", ext101.ExternalOrderNo)
+	assert.Equal(t, "legacy-notes-101", ext101.Notes)
 	assert.Equal(t, "quota", ext102.BenefitType)
+	assert.Equal(t, "LEG-BATCH-102", ext102.BatchNo)
+	assert.Equal(t, "LEG-CAMPAIGN-102", ext102.CampaignName)
+	assert.Equal(t, "legacy-channel-2", ext102.Channel)
+	assert.Equal(t, "legacy-platform-2", ext102.SourcePlatform)
+	assert.Equal(t, "LEG-ORDER-102", ext102.ExternalOrderNo)
+	assert.Equal(t, "legacy-notes-102", ext102.Notes)
 	assert.Equal(t, "mixed", ext103.BenefitType)
 	assert.Equal(t, "override", ext103.ConcurrencyMode)
 	assert.Equal(t, 2, ext103.ConcurrencyValue)
+	assert.Empty(t, ext103.BatchNo)
+	require.NoError(t, env.db.Model(&ExtRedemption{}).Where("redemption_id = ?", 101).Updates(map[string]any{"notes": "keep-notes", "batch_no": ""}).Error)
+	require.NoError(t, env.db.Model(&ExtRedemption{}).Where("redemption_id = ?", 101).UpdateColumn("batch_no", "").Error)
+	legacy[0].BatchNo = "LEG-BATCH-NEW"
+	require.NoError(t, env.db.Model(&legacyRedemptionRow{}).Where("id = ?", 101).Updates(map[string]any{"batch_no": "LEG-BATCH-NEW", "notes": "LEG-NOTES-NEW"}).Error)
+	require.NoError(t, Migrate(context.Background(), env.db))
+	var refilled ExtRedemption
+	require.NoError(t, env.db.First(&refilled, "redemption_id = ?", 101).Error)
+	assert.Equal(t, "LEG-BATCH-NEW", refilled.BatchNo)
+	assert.Equal(t, "keep-notes", refilled.Notes)
+	assert.Equal(t, "LEG-CAMPAIGN-101", refilled.CampaignName)
 	var planExt1, planExt2 ExtSubscriptionPlan
 	require.NoError(t, env.db.First(&planExt1, "plan_id = ?", plans[0].Id).Error)
 	require.NoError(t, env.db.First(&planExt2, "plan_id = ?", plans[1].Id).Error)
@@ -224,6 +253,163 @@ func TestMigrateBackfillAndIdempotency(t *testing.T) {
 	assert.Equal(t, "mixed", keptExt.BenefitType)
 }
 
+func TestRedemptionMetadataFiltersAndBatchSummaries(t *testing.T) {
+	env := setupTestEnv(t)
+	admin := createTestUser(t, env, "redadmin", 0)
+	now := common.GetTimestamp()
+
+	_, err := CreateRedemptionWithExt(admin.Id, &RedemptionAdminPayload{
+		Name: "meta-a1", Quota: 100, Key: "META-A1", BenefitType: "quota",
+		BatchNo: "BATCH-A", CampaignName: "Spring_100%", Channel: "wechat",
+		SourcePlatform: "taobao", ExternalOrderNo: "ORD-1", Notes: "first-note", Count: 1,
+	})
+	require.NoError(t, err)
+	_, err = CreateRedemptionWithExt(admin.Id, &RedemptionAdminPayload{
+		Name: "meta-a2", Quota: 100, Key: "META-A2", BenefitType: "quota",
+		Status: common.RedemptionCodeStatusDisabled, BatchNo: "BATCH-A", CampaignName: "Spring",
+		Channel: "alipay", SourcePlatform: "jd", ExternalOrderNo: "ORD-2", Notes: "second-note", Count: 1,
+	})
+	require.NoError(t, err)
+	_, err = CreateRedemptionWithExt(admin.Id, &RedemptionAdminPayload{
+		Name: "meta-b", Quota: 100, BenefitType: "quota",
+		BatchNo: "BATCH-B", CampaignName: "Summer", Channel: "douyin",
+		SourcePlatform: "pdd", ExternalOrderNo: "ORD-3", Notes: "third-note", Count: 2,
+	})
+	require.NoError(t, err)
+	_, err = CreateRedemptionWithExt(admin.Id, &RedemptionAdminPayload{
+		Name: "meta-nobatch", Quota: 100, Key: "META-NOBATCH", BenefitType: "quota", Count: 1,
+	})
+	require.NoError(t, err)
+
+	views, total, err := GetRedemptionViews(0, 10, RedemptionQuery{Keyword: "META-A1"})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), total)
+	require.Len(t, views, 1)
+	view := views[0]
+	assert.Equal(t, "BATCH-A", view.BatchNo)
+	assert.Equal(t, "Spring_100%", view.CampaignName)
+	assert.Equal(t, "wechat", view.Channel)
+	assert.Equal(t, "taobao", view.SourcePlatform)
+	assert.Equal(t, "ORD-1", view.ExternalOrderNo)
+	assert.Equal(t, "first-note", view.Notes)
+
+	updated, err := UpdateRedemptionWithExt(view.Id, &RedemptionAdminPayload{
+		Id: view.Id, Name: "meta-a1-updated", Quota: 100, Status: common.RedemptionCodeStatusEnabled,
+		BenefitType: "quota", BatchNo: "BATCH-A", CampaignName: "Spring_100%",
+		Channel: "wechat-new", SourcePlatform: "taobao-new", ExternalOrderNo: "ORD-1-NEW", Notes: "first-note-updated",
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, "meta-a1-updated", updated.Name)
+	assert.Equal(t, "wechat-new", updated.Channel)
+	assert.Equal(t, "taobao-new", updated.SourcePlatform)
+	assert.Equal(t, "ORD-1-NEW", updated.ExternalOrderNo)
+	assert.Equal(t, "first-note-updated", updated.Notes)
+
+	filterCases := []struct {
+		name   string
+		filter RedemptionQuery
+		want   int64
+	}{
+		{name: "keyword channel", filter: RedemptionQuery{Keyword: "wechat-new"}, want: 1},
+		{name: "keyword external order", filter: RedemptionQuery{Keyword: "ORD-2"}, want: 1},
+		{name: "keyword notes", filter: RedemptionQuery{Keyword: "second-note"}, want: 1},
+		{name: "keyword batch", filter: RedemptionQuery{Keyword: "BATCH-A"}, want: 2},
+		{name: "batch", filter: RedemptionQuery{BatchNo: "BATCH-A"}, want: 2},
+		{name: "campaign escaped percent", filter: RedemptionQuery{CampaignName: "Spring_100%"}, want: 1},
+		{name: "campaign prefix", filter: RedemptionQuery{CampaignName: "Spring"}, want: 2},
+		{name: "channel", filter: RedemptionQuery{Channel: "wechat-new"}, want: 1},
+		{name: "source platform", filter: RedemptionQuery{SourcePlatform: "taobao-new"}, want: 1},
+		{name: "external order", filter: RedemptionQuery{ExternalOrderNo: "ORD-1-NEW"}, want: 1},
+	}
+	for _, tc := range filterCases {
+		t.Run(tc.name, func(t *testing.T) {
+			filtered, filteredTotal, filterErr := GetRedemptionViews(0, 10, tc.filter)
+			require.NoError(t, filterErr)
+			assert.Equal(t, tc.want, filteredTotal)
+			assert.Len(t, filtered, int(tc.want))
+		})
+	}
+
+	bViews, _, err := GetRedemptionViews(0, 10, RedemptionQuery{BatchNo: "BATCH-B"})
+	require.NoError(t, err)
+	require.Len(t, bViews, 2)
+	updatedB, err := UpdateRedemptionWithExt(bViews[0].Id, &RedemptionAdminPayload{
+		Id: bViews[0].Id, Name: bViews[0].Name, Quota: bViews[0].Quota, Status: common.RedemptionCodeStatusEnabled,
+		ExpiredTime: now - 10, BenefitType: bViews[0].BenefitType, BatchNo: "BATCH-B",
+		CampaignName: "Summer", Channel: "douyin", SourcePlatform: "pdd", ExternalOrderNo: "ORD-3", Notes: "third-note-updated",
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, now-10, updatedB.ExpiredTime)
+	assert.Equal(t, "third-note-updated", updatedB.Notes)
+
+	summaries, err := GetRedemptionBatchSummaries(RedemptionQuery{}, 100)
+	require.NoError(t, err)
+	require.Len(t, summaries, 2)
+	byBatch := make(map[string]*CodeBatchSummary, len(summaries))
+	for _, item := range summaries {
+		byBatch[item.BatchNo] = item
+	}
+	batchA := byBatch["BATCH-A"]
+	require.NotNil(t, batchA)
+	assert.Equal(t, int64(2), batchA.TotalCount)
+	assert.Equal(t, int64(1), batchA.AvailableCount)
+	assert.Equal(t, int64(1), batchA.EnabledCount)
+	assert.Equal(t, int64(1), batchA.DisabledCount)
+	assert.Equal(t, int64(0), batchA.UsedCount)
+	assert.Equal(t, int64(0), batchA.ExpiredCount)
+	batchB := byBatch["BATCH-B"]
+	require.NotNil(t, batchB)
+	assert.Equal(t, int64(2), batchB.TotalCount)
+	assert.Equal(t, int64(1), batchB.AvailableCount)
+	assert.Equal(t, int64(2), batchB.EnabledCount)
+	assert.Equal(t, int64(0), batchB.DisabledCount)
+	assert.Equal(t, int64(0), batchB.UsedCount)
+	assert.Equal(t, int64(1), batchB.ExpiredCount)
+
+	onlyB, err := GetRedemptionBatchSummaries(RedemptionQuery{BatchNo: "BATCH-B"}, 100)
+	require.NoError(t, err)
+	require.Len(t, onlyB, 1)
+	assert.Equal(t, "BATCH-B", onlyB[0].BatchNo)
+	escaped, err := GetRedemptionBatchSummaries(RedemptionQuery{Keyword: "Spring_100%"}, 100)
+	require.NoError(t, err)
+	require.Len(t, escaped, 1)
+	assert.Equal(t, "BATCH-A", escaped[0].BatchNo)
+
+	w := performJSON(t, http.MethodGet, "/api/code-center/redemptions?batch_no=BATCH-A", "", HandleListRedemptions, nil, admin.Id)
+	payload := decodeResponse(t, w)
+	require.Equal(t, true, payload["success"])
+	listData := payload["data"].(map[string]any)
+	assert.Equal(t, float64(2), listData["total"])
+	w = performJSON(t, http.MethodGet, "/api/code-center/redemptions/batches?batch_no=BATCH-B", "", HandleRedemptionBatches, nil, admin.Id)
+	payload = decodeResponse(t, w)
+	require.Equal(t, true, payload["success"])
+	items, ok := payload["data"].([]any)
+	require.True(t, ok)
+	require.Len(t, items, 1)
+
+	usedRed := createTestRedemption(t, env, "USED-META", 10, &ExtRedemption{
+		BenefitType: "mixed", ConcurrencyMode: "stack", ConcurrencyValue: 2, BatchNo: "OLD-BATCH",
+	})
+	require.NoError(t, env.db.Model(&model.Redemption{}).Where("id = ?", usedRed.Id).Update("status", common.RedemptionCodeStatusUsed).Error)
+	updatedUsed, err := UpdateRedemptionWithExt(usedRed.Id, &RedemptionAdminPayload{
+		Id: usedRed.Id, Name: "used-updated", Quota: 999, Status: common.RedemptionCodeStatusUsed,
+		ExpiredTime: now + 100, BenefitType: "quota", BatchNo: "USED-BATCH", CampaignName: "USED-CAMPAIGN",
+		Channel: "used-channel", SourcePlatform: "used-source", ExternalOrderNo: "USED-ORDER", Notes: "used-notes",
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, "used-updated", updatedUsed.Name)
+	assert.Equal(t, 10, updatedUsed.Quota)
+	assert.Equal(t, "mixed", updatedUsed.BenefitType)
+	assert.Equal(t, "stack", updatedUsed.ConcurrencyMode)
+	assert.Equal(t, 2, updatedUsed.ConcurrencyValue)
+	assert.Equal(t, "USED-BATCH", updatedUsed.BatchNo)
+	assert.Equal(t, "USED-CAMPAIGN", updatedUsed.CampaignName)
+	assert.Equal(t, "used-channel", updatedUsed.Channel)
+	assert.Equal(t, "used-source", updatedUsed.SourcePlatform)
+	assert.Equal(t, "USED-ORDER", updatedUsed.ExternalOrderNo)
+	assert.Equal(t, "used-notes", updatedUsed.Notes)
+}
+
 type legacyRedemptionRow struct {
 	Id               int `gorm:"primaryKey"`
 	UserId           int
@@ -240,6 +426,12 @@ type legacyRedemptionRow struct {
 	ConcurrencyMode  string         `gorm:"type:varchar(16)"`
 	ConcurrencyValue int
 	BenefitExpiresAt int64
+	BatchNo          string `gorm:"type:varchar(128);index"`
+	CampaignName     string `gorm:"type:varchar(128)"`
+	Channel          string `gorm:"type:varchar(64)"`
+	SourcePlatform   string `gorm:"type:varchar(64)"`
+	ExternalOrderNo  string `gorm:"type:varchar(128)"`
+	Notes            string `gorm:"type:text"`
 }
 
 func (legacyRedemptionRow) TableName() string { return "redemptions" }
@@ -423,6 +615,43 @@ func TestUnifiedRedeemRedemption(t *testing.T) {
 	assert.Error(t, err)
 	_, err = RedeemUnifiedCode(redUser.Id, " ", "3.3.3.3")
 	assert.Error(t, err)
+
+	createTestRedemption(t, env, "UNIMK-1", 3, &ExtRedemption{BenefitType: "makeup_card"})
+	result, err = RedeemUnifiedCode(redUser.Id, "UNIMK-1", "3.3.3.3")
+	require.NoError(t, err)
+	assert.Equal(t, RedeemCodeActionGrantMakeupCard, result.Action)
+	assert.Equal(t, 3, result.MakeupCards)
+	assert.Zero(t, result.Quota)
+	balance, err := checkin.GetUserMakeupCardBalance(redUser.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 3, balance)
+}
+
+func TestHandleRedeemCodeRequiresPaymentCompliance(t *testing.T) {
+	env := setupTestEnv(t)
+	model.LocalRedeemExtraGrant = onRedeemExtraGrant
+	user := createTestUser(t, env, "complianceuser", 100)
+	createTestRedemption(t, env, "COMP-1", 10, nil)
+	paymentSetting := operation_setting.GetPaymentSetting()
+	previousConfirmed := paymentSetting.ComplianceConfirmed
+	previousVersion := paymentSetting.ComplianceTermsVersion
+	t.Cleanup(func() {
+		paymentSetting.ComplianceConfirmed = previousConfirmed
+		paymentSetting.ComplianceTermsVersion = previousVersion
+	})
+	paymentSetting.ComplianceConfirmed = false
+	paymentSetting.ComplianceTermsVersion = ""
+	w := performJSON(t, http.MethodPost, "/api/user/redeem-code", `{"code":"COMP-1"}`, HandleRedeemCode, nil, user.Id)
+	resp := decodeResponse(t, w)
+	assert.Equal(t, false, resp["success"])
+	var row model.Redemption
+	require.NoError(t, env.db.Where("key = ?", "COMP-1").First(&row).Error)
+	assert.Equal(t, common.RedemptionCodeStatusEnabled, row.Status)
+	paymentSetting.ComplianceConfirmed = true
+	paymentSetting.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
+	w = performJSON(t, http.MethodPost, "/api/user/redeem-code", `{"code":"COMP-1"}`, HandleRedeemCode, nil, user.Id)
+	resp = decodeResponse(t, w)
+	assert.Equal(t, true, resp["success"])
 }
 
 func TestRegistrationAndSubscriptionCodeAdmin(t *testing.T) {
@@ -574,6 +803,47 @@ func TestOrderClaimAndPublication(t *testing.T) {
 	prodClaim := createTestClaim(t, env, user.Id, "ORDER-PROD")
 	_, err = AdminReviewOrderClaim(prodClaim.Id, admin.Id, &OrderClaimReviewInput{Action: OrderClaimActionApprove, GrantType: OrderClaimGrantTypeProductEntitlement})
 	assert.Error(t, err)
+
+	httpClaim := createTestClaim(t, env, user.Id, "ORDER-HTTP")
+	w := performJSON(t, http.MethodPost, "/api/order-claim/admin/"+strconv.Itoa(httpClaim.Id)+"/review",
+		`{"action":"approve","review_note":"snake ok","grant_type":"registration_code","max_uses":3,"grant_name":"snake-grant","grant_note":"snake-note"}`,
+		HandleReviewOrderClaim, gin.Params{{Key: "id", Value: strconv.Itoa(httpClaim.Id)}}, admin.Id)
+	resp := decodeResponse(t, w)
+	require.Equal(t, true, resp["success"])
+	data := resp["data"].(map[string]any)
+	reviewedClaim := data["claim"].(map[string]any)
+	assert.Equal(t, OrderClaimStatusApproved, reviewedClaim["claim_status"])
+	assert.NotEmpty(t, data["generated_code"])
+	var storedHTTPClaim OrderClaim
+	require.NoError(t, env.db.First(&storedHTTPClaim, httpClaim.Id).Error)
+	assert.Equal(t, OrderClaimStatusApproved, storedHTTPClaim.ClaimStatus)
+	assert.Equal(t, "snake ok", storedHTTPClaim.ReviewNote)
+	assert.Greater(t, storedHTTPClaim.GrantedRegistrationCodeId, 0)
+	var grantedRegCode RegistrationCode
+	require.NoError(t, env.db.First(&grantedRegCode, storedHTTPClaim.GrantedRegistrationCodeId).Error)
+	assert.Equal(t, 3, grantedRegCode.MaxUses)
+	assert.Equal(t, "snake-grant-pro-ORDER-HTTP", grantedRegCode.Name)
+	assert.Contains(t, grantedRegCode.Notes, "snake-note")
+	assert.Empty(t, grantedRegCode.ProductKey)
+
+	w = performJSON(t, http.MethodGet, "/api/order-claim/admin/?claim_status=approved&p=1&page_size=50", "", HandleListOrderClaims, nil, admin.Id)
+	resp = decodeResponse(t, w)
+	require.Equal(t, true, resp["success"])
+	approvedPage := resp["data"].(map[string]any)
+	approvedItems := approvedPage["items"].([]any)
+	require.NotEmpty(t, approvedItems)
+	for _, item := range approvedItems {
+		assert.Equal(t, OrderClaimStatusApproved, item.(map[string]any)["claim_status"])
+	}
+	w = performJSON(t, http.MethodGet, "/api/order-claim/admin/?claim_status=pending_review&p=1&page_size=50", "", HandleListOrderClaims, nil, admin.Id)
+	resp = decodeResponse(t, w)
+	require.Equal(t, true, resp["success"])
+	pendingPage := resp["data"].(map[string]any)
+	pendingItems := pendingPage["items"].([]any)
+	require.NotEmpty(t, pendingItems)
+	for _, item := range pendingItems {
+		assert.Equal(t, OrderClaimStatusPendingReview, item.(map[string]any)["claim_status"])
+	}
 
 	var publications []CodePublication
 	require.NoError(t, env.db.Where("code_type = ? AND code_id = ?", OrderClaimGrantTypeRegistrationCode, regResult.Claim.GrantedRegistrationCodeId).Find(&publications).Error)
@@ -782,4 +1052,179 @@ func TestGiftQuotaJob(t *testing.T) {
 	assert.Equal(t, GiftLedgerStatusApplied, failedLedger.Status)
 	require.NoError(t, env.db.First(&cursor, "name = ?", CursorSubscriptionGiftLastID).Error)
 	assert.Equal(t, int64(sub4.Id), cursor.Value)
+}
+
+func setupRegisterGateEnv(t *testing.T) *testEnv {
+	t.Helper()
+	require.NoError(t, i18n.Init())
+	env := setupTestEnv(t)
+	prevRegister := common.RegisterEnabled
+	prevPasswordRegister := common.PasswordRegisterEnabled
+	prevEmailVerification := common.EmailVerificationEnabled
+	prevGenerateToken := constant.GenerateDefaultToken
+	prevHandler := controller.LocalRegisterHandler
+	common.OptionMapRWMutex.Lock()
+	prevOptionMap := common.OptionMap
+	common.OptionMap = map[string]string{registrationCodeRequiredOption: "true"}
+	common.OptionMapRWMutex.Unlock()
+	common.RegisterEnabled = true
+	common.PasswordRegisterEnabled = true
+	common.EmailVerificationEnabled = false
+	constant.GenerateDefaultToken = true
+	controller.LocalRegisterHandler = HandleRegisterGate
+	t.Cleanup(func() {
+		common.RegisterEnabled = prevRegister
+		common.PasswordRegisterEnabled = prevPasswordRegister
+		common.EmailVerificationEnabled = prevEmailVerification
+		constant.GenerateDefaultToken = prevGenerateToken
+		controller.LocalRegisterHandler = prevHandler
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = prevOptionMap
+		common.OptionMapRWMutex.Unlock()
+	})
+	return env
+}
+
+func createRegisterGateCode(t *testing.T, env *testEnv, code string, maxUses int) *RegistrationCode {
+	t.Helper()
+	row := &RegistrationCode{Code: code, Name: "gate-" + code, Status: RegistrationCodeStatusEnabled, MaxUses: maxUses}
+	require.NoError(t, env.db.Create(row).Error)
+	return row
+}
+
+func callRegisterEndpoint(t *testing.T, body map[string]any, clientIP string) map[string]any {
+	t.Helper()
+	payload, err := common.Marshal(body)
+	require.NoError(t, err)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	req := httptest.NewRequest(http.MethodPost, "/api/user/register", bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	if clientIP != "" {
+		req.RemoteAddr = clientIP + ":12345"
+	}
+	c.Request = req
+	controller.Register(c)
+	var resp map[string]any
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &resp))
+	return resp
+}
+
+func TestRegisterGateRequiresAndConsumesRegistrationCode(t *testing.T) {
+	env := setupRegisterGateEnv(t)
+	resp := callRegisterEndpoint(t, map[string]any{"username": "nogate", "password": "password123"}, "10.1.2.3")
+	assert.Equal(t, false, resp["success"])
+	var userCount int64
+	require.NoError(t, env.db.Model(&model.User{}).Where("username = ?", "nogate").Count(&userCount).Error)
+	assert.Zero(t, userCount)
+
+	code := createRegisterGateCode(t, env, "GATE-CODE-1", 1)
+	resp = callRegisterEndpoint(t, map[string]any{
+		"username": "gateuser1", "password": "password123", "registration_code": "gate-code-1",
+	}, "10.1.2.3")
+	require.Equal(t, true, resp["success"], "response: %v", resp)
+	var user model.User
+	require.NoError(t, env.db.Where("username = ?", "gateuser1").First(&user).Error)
+	var stored RegistrationCode
+	require.NoError(t, env.db.First(&stored, code.Id).Error)
+	assert.Equal(t, 1, stored.UsedCount)
+	var usage RegistrationCodeUsage
+	require.NoError(t, env.db.Where("registration_code_id = ?", code.Id).First(&usage).Error)
+	assert.Equal(t, user.Id, usage.UserId)
+	assert.Equal(t, "10.1.2.3", usage.IP)
+	var tokenCount int64
+	require.NoError(t, env.db.Model(&model.Token{}).Where("user_id = ?", user.Id).Count(&tokenCount).Error)
+	assert.Equal(t, int64(1), tokenCount)
+
+	resp = callRegisterEndpoint(t, map[string]any{
+		"username": "gateuser2", "password": "password123", "registration_code": "GATE-CODE-1",
+	}, "10.1.2.4")
+	assert.Equal(t, false, resp["success"])
+	require.NoError(t, env.db.Model(&model.User{}).Where("username = ?", "gateuser2").Count(&userCount).Error)
+	assert.Zero(t, userCount)
+}
+
+func TestRegisterGateRejectsReusedIP(t *testing.T) {
+	env := setupRegisterGateEnv(t)
+	createRegisterGateCode(t, env, "GATE-IP-1", 1)
+	createRegisterGateCode(t, env, "GATE-IP-2", 1)
+	resp := callRegisterEndpoint(t, map[string]any{
+		"username": "ipuser1", "password": "password123", "registration_code": "GATE-IP-1",
+	}, "10.2.2.2")
+	require.Equal(t, true, resp["success"], "response: %v", resp)
+	resp = callRegisterEndpoint(t, map[string]any{
+		"username": "ipuser2", "password": "password123", "registration_code": "GATE-IP-2",
+	}, "10.2.2.2")
+	assert.Equal(t, false, resp["success"])
+	var userCount int64
+	require.NoError(t, env.db.Model(&model.User{}).Where("username = ?", "ipuser2").Count(&userCount).Error)
+	assert.Zero(t, userCount)
+	var second RegistrationCode
+	require.NoError(t, env.db.Where("code = ?", "GATE-IP-2").First(&second).Error)
+	assert.Zero(t, second.UsedCount)
+}
+
+func TestRegisterGateRollsBackCodeOnInsertFailure(t *testing.T) {
+	env := setupRegisterGateEnv(t)
+	code := createRegisterGateCode(t, env, "GATE-ROLLBACK-1", 1)
+	require.NoError(t, env.db.Exec("CREATE TRIGGER fail_users_insert BEFORE INSERT ON users BEGIN SELECT RAISE(ABORT, 'inject'); END;").Error)
+	resp := callRegisterEndpoint(t, map[string]any{
+		"username": "rollbackuser", "password": "password123", "registration_code": "GATE-ROLLBACK-1",
+	}, "10.3.3.3")
+	assert.Equal(t, false, resp["success"])
+	var stored RegistrationCode
+	require.NoError(t, env.db.First(&stored, code.Id).Error)
+	assert.Zero(t, stored.UsedCount)
+	var usageCount int64
+	require.NoError(t, env.db.Model(&RegistrationCodeUsage{}).Where("registration_code_id = ?", code.Id).Count(&usageCount).Error)
+	assert.Zero(t, usageCount)
+	var userCount int64
+	require.NoError(t, env.db.Model(&model.User{}).Where("username = ?", "rollbackuser").Count(&userCount).Error)
+	assert.Zero(t, userCount)
+}
+
+func TestRegisterGateDisabledAllowsNormalRegistration(t *testing.T) {
+	env := setupRegisterGateEnv(t)
+	common.OptionMapRWMutex.Lock()
+	common.OptionMap[registrationCodeRequiredOption] = "false"
+	common.OptionMapRWMutex.Unlock()
+	resp := callRegisterEndpoint(t, map[string]any{"username": "normaluser", "password": "password123"}, "10.4.4.4")
+	require.Equal(t, true, resp["success"], "response: %v", resp)
+	var user model.User
+	require.NoError(t, env.db.Where("username = ?", "normaluser").First(&user).Error)
+	assert.Equal(t, "normaluser", user.Username)
+}
+
+func TestRegisterGateRejectsSQLInjectionCode(t *testing.T) {
+	env := setupRegisterGateEnv(t)
+	createRegisterGateCode(t, env, "GATE-SAFE-1", 1)
+	resp := callRegisterEndpoint(t, map[string]any{
+		"username": "injectuser", "password": "password123", "registration_code": "' OR 1=1 --",
+	}, "10.5.5.5")
+	assert.Equal(t, false, resp["success"])
+	var userCount int64
+	require.NoError(t, env.db.Model(&model.User{}).Where("username = ?", "injectuser").Count(&userCount).Error)
+	assert.Zero(t, userCount)
+}
+
+func TestRegistrationCodeRequiredEndpoint(t *testing.T) {
+	env := setupRegisterGateEnv(t)
+	require.NoError(t, env.db.AutoMigrate(&model.Option{}))
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/registration-code/required", nil)
+	HandleRegistrationCodeRequired(c)
+	payload := decodeResponse(t, w)
+	require.Equal(t, true, payload["success"])
+	data, ok := payload["data"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, true, data["registration_code_required"])
+
+	w = performJSON(t, http.MethodPut, "/api/code-center/registration-code-required", `{"registration_code_required":false}`, HandleUpdateRegistrationCodeRequired, nil, 1)
+	payload = decodeResponse(t, w)
+	require.Equal(t, true, payload["success"])
+	assert.False(t, registrationCodeRequired())
+	var stored model.Option
+	require.NoError(t, env.db.First(&stored, "key = ?", registrationCodeRequiredOption).Error)
+	assert.Equal(t, "false", stored.Value)
 }

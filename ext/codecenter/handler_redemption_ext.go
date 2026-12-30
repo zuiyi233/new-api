@@ -7,14 +7,20 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 )
 
 func buildRedemptionQuery(c *gin.Context, keyword string) (RedemptionQuery, error) {
 	filters := RedemptionQuery{
-		Keyword:      strings.TrimSpace(keyword),
-		Availability: strings.TrimSpace(c.Query("availability")),
-		BenefitType:  strings.TrimSpace(c.Query("benefit_type")),
+		Keyword:         strings.TrimSpace(keyword),
+		Availability:    strings.TrimSpace(c.Query("availability")),
+		BenefitType:     strings.TrimSpace(c.Query("benefit_type")),
+		BatchNo:         strings.TrimSpace(c.Query("batch_no")),
+		CampaignName:    strings.TrimSpace(c.Query("campaign_name")),
+		Channel:         strings.TrimSpace(c.Query("channel")),
+		SourcePlatform:  strings.TrimSpace(c.Query("source_platform")),
+		ExternalOrderNo: strings.TrimSpace(c.Query("external_order_no")),
 	}
 	var err error
 	if rawStatus := strings.TrimSpace(c.Query("status")); rawStatus != "" {
@@ -301,6 +307,10 @@ type redeemCodeRequest struct {
 }
 
 func HandleRedeemCode(c *gin.Context) {
+	if !operation_setting.IsPaymentComplianceConfirmed() {
+		common.ApiErrorT(c, "Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")
+		return
+	}
 	req := &redeemCodeRequest{}
 	if err := common.DecodeJson(c.Request.Body, req); err != nil {
 		common.ApiError(c, err)

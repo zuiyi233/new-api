@@ -54,7 +54,14 @@ func backfillLegacyRedemptionExt(tx *gorm.DB) error {
 	hasConcurrencyMode := tx.Migrator().HasColumn("redemptions", "concurrency_mode")
 	hasConcurrencyValue := tx.Migrator().HasColumn("redemptions", "concurrency_value")
 	hasBenefitExpiresAt := tx.Migrator().HasColumn("redemptions", "benefit_expires_at")
-	if !hasBenefitType && !hasConcurrencyMode && !hasConcurrencyValue && !hasBenefitExpiresAt {
+	hasBatchNo := tx.Migrator().HasColumn("redemptions", "batch_no")
+	hasCampaignName := tx.Migrator().HasColumn("redemptions", "campaign_name")
+	hasChannel := tx.Migrator().HasColumn("redemptions", "channel")
+	hasSourcePlatform := tx.Migrator().HasColumn("redemptions", "source_platform")
+	hasExternalOrderNo := tx.Migrator().HasColumn("redemptions", "external_order_no")
+	hasNotes := tx.Migrator().HasColumn("redemptions", "notes")
+	if !hasBenefitType && !hasConcurrencyMode && !hasConcurrencyValue && !hasBenefitExpiresAt &&
+		!hasBatchNo && !hasCampaignName && !hasChannel && !hasSourcePlatform && !hasExternalOrderNo && !hasNotes {
 		return nil
 	}
 	parts := []string{"id"}
@@ -62,12 +69,24 @@ func backfillLegacyRedemptionExt(tx *gorm.DB) error {
 	parts = appendLegacyColumn(parts, hasConcurrencyMode, "concurrency_mode", "''")
 	parts = appendLegacyColumn(parts, hasConcurrencyValue, "concurrency_value", "0")
 	parts = appendLegacyColumn(parts, hasBenefitExpiresAt, "benefit_expires_at", "0")
+	parts = appendLegacyColumn(parts, hasBatchNo, "batch_no", "''")
+	parts = appendLegacyColumn(parts, hasCampaignName, "campaign_name", "''")
+	parts = appendLegacyColumn(parts, hasChannel, "channel", "''")
+	parts = appendLegacyColumn(parts, hasSourcePlatform, "source_platform", "''")
+	parts = appendLegacyColumn(parts, hasExternalOrderNo, "external_order_no", "''")
+	parts = appendLegacyColumn(parts, hasNotes, "notes", "''")
 	var rows []struct {
 		Id               int
 		BenefitType      string
 		ConcurrencyMode  string
 		ConcurrencyValue int
 		BenefitExpiresAt int64
+		BatchNo          string
+		CampaignName     string
+		Channel          string
+		SourcePlatform   string
+		ExternalOrderNo  string
+		Notes            string
 	}
 	if err := tx.Table("redemptions").Select(strings.Join(parts, ", ")).Find(&rows).Error; err != nil {
 		return fmt.Errorf("codecenter migrate read legacy redemptions: %w", err)
@@ -88,6 +107,12 @@ func backfillLegacyRedemptionExt(tx *gorm.DB) error {
 			ConcurrencyMode:  mode,
 			ConcurrencyValue: row.ConcurrencyValue,
 			BenefitExpiresAt: row.BenefitExpiresAt,
+			BatchNo:          strings.TrimSpace(row.BatchNo),
+			CampaignName:     strings.TrimSpace(row.CampaignName),
+			Channel:          strings.TrimSpace(row.Channel),
+			SourcePlatform:   strings.TrimSpace(row.SourcePlatform),
+			ExternalOrderNo:  strings.TrimSpace(row.ExternalOrderNo),
+			Notes:            strings.TrimSpace(row.Notes),
 			CreatedAt:        now,
 			UpdatedAt:        now,
 		}
@@ -96,6 +121,27 @@ func backfillLegacyRedemptionExt(tx *gorm.DB) error {
 			DoNothing: true,
 		}).Create(&ext).Error; err != nil {
 			return fmt.Errorf("codecenter migrate redemption %d ext: %w", row.Id, err)
+		}
+		metadata := []struct {
+			column string
+			value  string
+		}{
+			{"batch_no", ext.BatchNo},
+			{"campaign_name", ext.CampaignName},
+			{"channel", ext.Channel},
+			{"source_platform", ext.SourcePlatform},
+			{"external_order_no", ext.ExternalOrderNo},
+			{"notes", ext.Notes},
+		}
+		for _, item := range metadata {
+			if item.value == "" {
+				continue
+			}
+			if err := tx.Model(&ExtRedemption{}).
+				Where("redemption_id = ? AND ("+item.column+" IS NULL OR "+item.column+" = '')", row.Id).
+				Update(item.column, item.value).Error; err != nil {
+				return fmt.Errorf("codecenter migrate redemption %d ext %s: %w", row.Id, item.column, err)
+			}
 		}
 	}
 	return nil

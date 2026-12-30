@@ -3,6 +3,7 @@ package codecenter
 import (
 	"context"
 
+	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/ext"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
@@ -41,6 +42,7 @@ func (*Module) RegisterConfig() {
 
 func (*Module) RegisterEarlyHooks() {
 	model.LocalRedeemExtraGrant = onRedeemExtraGrant
+	controller.LocalRegisterHandler = HandleRegisterGate
 }
 
 func (*Module) StartJobs(context.Context) (func(), error) {

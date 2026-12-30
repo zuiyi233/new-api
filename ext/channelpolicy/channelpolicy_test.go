@@ -6,7 +6,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,8 +21,10 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/config"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -130,6 +135,13 @@ func createTestPolicy(t *testing.T, db *gorm.DB, policy ChannelPolicy) {
 func refreshPolicyCache(t *testing.T) {
 	t.Helper()
 	require.NoError(t, RefreshPolicyCache(context.Background()))
+}
+
+func policySyncRevision(t *testing.T) int64 {
+	t.Helper()
+	revisions, err := model.GetLatestSyncRevisions()
+	require.NoError(t, err)
+	return revisions[ChannelPolicySyncTopic]
 }
 
 type testAPIResponse struct {
@@ -589,6 +601,7 @@ func TestPolicyAPISaveAndCacheRefresh(t *testing.T) {
 	assert.Empty(t, LocalCandidateFilter([]int{5}, "other", outside))
 	withPeakSetting(t, PeakSetting{Enabled: true, Timezone: DefaultPeakTimezone, Windows: defaultPeakWindows()})
 	assert.Empty(t, LocalCandidateFilter([]int{5}, "gpt-4o", inside))
+	assert.Positive(t, policySyncRevision(t), "save bumps the node sync topic")
 }
 
 func TestPolicyAPIUpdateListAndClearCooldown(t *testing.T) {
@@ -616,9 +629,11 @@ func TestPolicyAPIUpdateListAndClearCooldown(t *testing.T) {
 
 	MarkChannelCooldown(5, ChannelCooldownWholeChannel, 60, "test")
 	assert.Positive(t, ChannelKeyCooldownRemaining(5, ChannelCooldownWholeChannel))
+	beforeClear := policySyncRevision(t)
 	response = callPolicyAPI(t, ClearChannelPolicyCooldown, http.MethodPost, "/api/ext/channel-policy/5/cooldown/clear", "", "5")
 	require.True(t, response.Success)
 	assert.Zero(t, ChannelKeyCooldownRemaining(5, ChannelCooldownWholeChannel))
+	assert.Greater(t, policySyncRevision(t), beforeClear, "cooldown clear bumps the node sync topic")
 
 	response = callPolicyAPI(t, GetChannelPolicy, http.MethodGet, "/api/ext/channel-policy/abc", "", "abc")
 	assert.False(t, response.Success)
@@ -672,6 +687,7 @@ func TestPeakSettingConfigAndIsPeakAt(t *testing.T) {
 	assert.NoError(t, ValidateWindowsJSON(`[{"start":"09:00","end":"12:00"}]`))
 	assert.Error(t, ValidateWindowsJSON(`not json`))
 
+	beforePeakUpdate := policySyncRevision(t)
 	response := callPolicyAPI(t, UpdatePeakSetting, http.MethodPut, "/api/ext/channel-policy/peak-setting", `{"enabled":false,"timezone":"UTC","windows":[{"days":[1,2,3,4,5],"start":"09:00","end":"12:00"}]}`, "")
 	require.True(t, response.Success, response.Message)
 	apiSetting := decodeResponseData[PeakSetting](t, response)
@@ -681,10 +697,13 @@ func TestPeakSettingConfigAndIsPeakAt(t *testing.T) {
 	var storedOption model.Option
 	require.NoError(t, db.Where(&model.Option{Key: PeakSettingOptionEnabled}).First(&storedOption).Error)
 	assert.Equal(t, "false", storedOption.Value)
+	assert.Greater(t, policySyncRevision(t), beforePeakUpdate, "peak setting save bumps the node sync topic")
 
+	beforeInvalidPeakUpdate := policySyncRevision(t)
 	response = callPolicyAPI(t, UpdatePeakSetting, http.MethodPut, "/api/ext/channel-policy/peak-setting", `{"enabled":true,"timezone":"Mars/Olympus","windows":[]}`, "")
 	assert.False(t, response.Success)
 	assert.Equal(t, "UTC", Get().Timezone)
+	assert.Equal(t, beforeInvalidPeakUpdate, policySyncRevision(t), "rejected peak setting does not bump the topic")
 }
 
 func TestModuleRegistersHooksJobsAndRoutes(t *testing.T) {
@@ -740,4 +759,196 @@ func TestModuleRegistersHooksJobsAndRoutes(t *testing.T) {
 	assert.True(t, routes["GET /api/ext/channel-policy/:channel_id"])
 	assert.True(t, routes["PUT /api/ext/channel-policy/:channel_id"])
 	assert.True(t, routes["POST /api/ext/channel-policy/:channel_id/cooldown/clear"])
+}
+
+func TestCooldownClearPropagatesAcrossNodesViaRedisMarker(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	require.NoError(t, client.Ping(context.Background()).Err())
+	previousEnabled, previousRDB := common.RedisEnabled, common.RDB
+	common.RedisEnabled, common.RDB = true, client
+	t.Cleanup(func() {
+		common.RedisEnabled, common.RDB = previousEnabled, previousRDB
+		ResetForTest()
+		_ = client.Close()
+	})
+	ResetForTest()
+
+	MarkChannelCooldown(42, ChannelCooldownWholeChannel, 60, "first")
+	require.Eventually(t, func() bool {
+		return server.HGet(channelCooldownRedisKey, channelCooldownField(42, ChannelCooldownWholeChannel)) != ""
+	}, time.Second, 10*time.Millisecond)
+	assert.Positive(t, ChannelKeyCooldownRemaining(42, ChannelCooldownWholeChannel))
+
+	clearAt := time.Now().Add(time.Millisecond).UnixNano()
+	server.HDel(channelCooldownRedisKey, channelCooldownField(42, ChannelCooldownWholeChannel))
+	server.HSet(channelCooldownRedisKey, channelCooldownClearField(42), strconv.FormatInt(clearAt, 10))
+	RefreshCooldownCacheFromRedis()
+	assert.Zero(t, ChannelKeyCooldownRemaining(42, ChannelCooldownWholeChannel))
+
+	time.Sleep(2 * time.Millisecond)
+	MarkChannelCooldown(42, ChannelCooldownWholeChannel, 60, "after-clear")
+	require.Eventually(t, func() bool {
+		return server.HGet(channelCooldownRedisKey, channelCooldownField(42, ChannelCooldownWholeChannel)) != ""
+	}, time.Second, 10*time.Millisecond)
+	RefreshCooldownCacheFromRedis()
+	assert.Positive(t, ChannelKeyCooldownRemaining(42, ChannelCooldownWholeChannel))
+}
+
+func TestCooldownClearMarkerWithRealRedis(t *testing.T) {
+	redisURL := strings.TrimSpace(os.Getenv("EXT_REDIS_TEST_URL"))
+	if redisURL == "" {
+		t.Skip("EXT_REDIS_TEST_URL not set")
+	}
+	opts, err := redis.ParseURL(redisURL)
+	require.NoError(t, err)
+	require.NotZero(t, opts.DB, "EXT_REDIS_TEST_URL must select a dedicated non-zero Redis DB")
+	setupPolicyTestDB(t)
+	client := redis.NewClient(opts)
+	require.NoError(t, client.Ping(context.Background()).Err())
+	previousEnabled, previousRDB := common.RedisEnabled, common.RDB
+	common.RedisEnabled, common.RDB = true, client
+	t.Cleanup(func() {
+		common.RedisEnabled, common.RDB = previousEnabled, previousRDB
+		ResetForTest()
+		_ = client.Close()
+	})
+	ResetForTest()
+	ctx := context.Background()
+	require.NoError(t, client.Del(ctx, channelCooldownRedisKey).Err())
+	t.Cleanup(func() { _ = client.Del(context.Background(), channelCooldownRedisKey).Err() })
+
+	const channelID = 424242
+	MarkChannelCooldown(channelID, ChannelCooldownWholeChannel, 60, "real-redis-first")
+	require.Eventually(t, func() bool {
+		raw, err := client.HGet(ctx, channelCooldownRedisKey, channelCooldownField(channelID, ChannelCooldownWholeChannel)).Result()
+		return err == nil && raw != ""
+	}, 2*time.Second, 10*time.Millisecond)
+	assert.Positive(t, ChannelKeyCooldownRemaining(channelID, ChannelCooldownWholeChannel))
+
+	ClearChannelCooldown(channelID)
+	require.Eventually(t, func() bool {
+		raw, err := client.HGet(ctx, channelCooldownRedisKey, channelCooldownClearField(channelID)).Result()
+		return err == nil && raw != ""
+	}, 2*time.Second, 10*time.Millisecond)
+	exists, err := client.HExists(ctx, channelCooldownRedisKey, channelCooldownField(channelID, ChannelCooldownWholeChannel)).Result()
+	require.NoError(t, err)
+	assert.False(t, exists)
+	assert.Zero(t, ChannelKeyCooldownRemaining(channelID, ChannelCooldownWholeChannel))
+
+	clearRaw, err := client.HGet(ctx, channelCooldownRedisKey, channelCooldownClearField(channelID)).Result()
+	require.NoError(t, err)
+	clearedAt, err := strconv.ParseInt(clearRaw, 10, 64)
+	require.NoError(t, err)
+	stale := channelCooldownMark{until: time.Now().Add(60 * time.Second).Unix(), markedAt: clearedAt - int64(time.Second)}
+	require.NoError(t, client.HSet(ctx, channelCooldownRedisKey, channelCooldownField(channelID+1, ChannelCooldownWholeChannel), encodeChannelCooldownValue(stale)).Err())
+	require.NoError(t, client.HSet(ctx, channelCooldownRedisKey, channelCooldownClearField(channelID+1), strconv.FormatInt(clearedAt, 10)).Err())
+	RefreshCooldownCacheFromRedis()
+	assert.Zero(t, ChannelKeyCooldownRemaining(channelID+1, ChannelCooldownWholeChannel), "stale remote mark older than clear marker must be ignored")
+
+	time.Sleep(2 * time.Millisecond)
+	MarkChannelCooldown(channelID, ChannelCooldownWholeChannel, 60, "real-redis-after-clear")
+	require.Eventually(t, func() bool {
+		raw, err := client.HGet(ctx, channelCooldownRedisKey, channelCooldownField(channelID, ChannelCooldownWholeChannel)).Result()
+		return err == nil && raw != ""
+	}, 2*time.Second, 10*time.Millisecond)
+	RefreshCooldownCacheFromRedis()
+	assert.Positive(t, ChannelKeyCooldownRemaining(channelID, ChannelCooldownWholeChannel))
+
+	const remoteChannelID = 424243
+	MarkChannelCooldown(remoteChannelID, ChannelCooldownWholeChannel, 60, "remote-clear-target")
+	require.Eventually(t, func() bool {
+		raw, err := client.HGet(ctx, channelCooldownRedisKey, channelCooldownField(remoteChannelID, ChannelCooldownWholeChannel)).Result()
+		return err == nil && raw != ""
+	}, 2*time.Second, 10*time.Millisecond)
+	assert.Positive(t, ChannelKeyCooldownRemaining(remoteChannelID, ChannelCooldownWholeChannel))
+	remoteClearAt := time.Now().Add(time.Millisecond).UnixNano()
+	require.NoError(t, client.HDel(ctx, channelCooldownRedisKey, channelCooldownField(remoteChannelID, ChannelCooldownWholeChannel)).Err())
+	require.NoError(t, client.HSet(ctx, channelCooldownRedisKey, channelCooldownClearField(remoteChannelID), strconv.FormatInt(remoteClearAt, 10)).Err())
+	RefreshCooldownCacheFromRedis()
+	assert.Zero(t, ChannelKeyCooldownRemaining(remoteChannelID, ChannelCooldownWholeChannel))
+	time.Sleep(2 * time.Millisecond)
+	MarkChannelCooldown(remoteChannelID, ChannelCooldownWholeChannel, 60, "remote-after-clear")
+	require.Eventually(t, func() bool {
+		raw, err := client.HGet(ctx, channelCooldownRedisKey, channelCooldownField(remoteChannelID, ChannelCooldownWholeChannel)).Result()
+		return err == nil && raw != ""
+	}, 2*time.Second, 10*time.Millisecond)
+	RefreshCooldownCacheFromRedis()
+	assert.Positive(t, ChannelKeyCooldownRemaining(remoteChannelID, ChannelCooldownWholeChannel))
+}
+
+const channelPolicySyncTestHelperEnv = "CHANNELPOLICY_SYNC_TEST_HELPER"
+
+func TestChannelPolicySyncTopicReloadsCachesThroughNodeSync(t *testing.T) {
+	if os.Getenv(channelPolicySyncTestHelperEnv) != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestChannelPolicySyncTopicReloadsCachesThroughNodeSync$", "-test.v")
+		cmd.Env = append(os.Environ(), channelPolicySyncTestHelperEnv+"=1")
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(output))
+		assert.Contains(t, string(output), "--- PASS: TestChannelPolicySyncTopicReloadsCachesThroughNodeSync")
+		return
+	}
+
+	db := setupPolicyTestDB(t)
+	require.NoError(t, db.AutoMigrate(&ChannelPolicy{}, &model.SystemInstance{}))
+	withPeakSetting(t, PeakSetting{Enabled: false, Timezone: DefaultPeakTimezone, Windows: defaultPeakWindows()})
+	previousNodeName := common.NodeName
+	previousFilter := model.LocalCandidateFilter
+	previousErrorHook := service.LocalChannelErrorHook
+	common.NodeName = "node-sync-test"
+	t.Cleanup(func() {
+		common.NodeName = previousNodeName
+		model.LocalCandidateFilter = previousFilter
+		service.LocalChannelErrorHook = previousErrorHook
+	})
+
+	New().RegisterEarlyHooks()
+	status, err := service.GetNodeSyncStatus()
+	require.NoError(t, err)
+	topics := make([]string, 0, len(status.Topics))
+	for _, topic := range status.Topics {
+		topics = append(topics, topic.Topic)
+	}
+	assert.Contains(t, topics, ChannelPolicySyncTopic)
+
+	createTestPolicy(t, db, ChannelPolicy{ChannelId: 8, DisableAutoBanOn429: true})
+	windows := `[{"days":[1,2,3,4,5],"start":"09:00","end":"12:00"}]`
+	for key, value := range map[string]string{
+		PeakSettingOptionEnabled:  "true",
+		PeakSettingOptionTimezone: "UTC",
+		PeakSettingOptionWindows:  windows,
+	} {
+		require.NoError(t, db.Save(&model.Option{Key: key, Value: value}).Error)
+	}
+	require.Nil(t, policyForChannel(8), "policy cache is stale before node sync")
+	assert.Equal(t, DefaultPeakTimezone, Get().Timezone, "peak setting is stale before node sync")
+
+	model.BumpSyncTopic(ChannelPolicySyncTopic)
+	var tasks []model.SystemTask
+	require.NoError(t, db.Where("type = ?", model.SyncTaskType(ChannelPolicySyncTopic)).Find(&tasks).Error)
+	require.Len(t, tasks, 1)
+	assert.Equal(t, model.SystemTaskStatusPending, tasks[0].Status)
+	assert.JSONEq(t, `{"node":"node-sync-test"}`, tasks[0].Payload)
+
+	service.StartNodeSync()
+	require.Eventually(t, func() bool {
+		return service.NodeSyncStates()[ChannelPolicySyncTopic].AppliedAt != 0 &&
+			policyForChannel(8) != nil && Get().Timezone == "UTC"
+	}, 10*time.Second, 50*time.Millisecond)
+
+	policy, found := LookupChannelPolicy(8)
+	require.True(t, found)
+	assert.True(t, policy.DisableAutoBanOn429)
+	updated := Get()
+	assert.True(t, updated.Enabled)
+	assert.Equal(t, "UTC", updated.Timezone)
+	require.Len(t, updated.Windows, 1)
+	assert.True(t, IsPeakAt(time.Date(2026, 1, 7, 10, 0, 0, 0, time.UTC)))
+	common.OptionMapRWMutex.RLock()
+	assert.Equal(t, "UTC", common.OptionMap[PeakSettingOptionTimezone])
+	common.OptionMapRWMutex.RUnlock()
+	require.Eventually(t, func() bool {
+		instances, err := model.ListSystemInstances()
+		return err == nil && len(instances) > 0
+	}, 5*time.Second, 20*time.Millisecond)
 }

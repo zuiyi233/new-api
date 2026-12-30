@@ -55,16 +55,15 @@ type OrderClaimQuery struct {
 }
 
 type OrderClaimReviewInput struct {
-	Action     string
-	ReviewNote string
-	GrantType  string
-	PlanId     int
-	ProductKey string
-	Quota      int
-	ExpiresAt  int64
-	MaxUses    int
-	GrantName  string
-	GrantNote  string
+	Action     string `json:"action"`
+	ReviewNote string `json:"review_note"`
+	GrantType  string `json:"grant_type"`
+	PlanId     int    `json:"plan_id"`
+	Quota      int    `json:"quota"`
+	ExpiresAt  int64  `json:"expires_at"`
+	MaxUses    int    `json:"max_uses"`
+	GrantName  string `json:"grant_name"`
+	GrantNote  string `json:"grant_note"`
 }
 
 type OrderClaimGrantedSubscription struct {
@@ -227,7 +226,6 @@ func ValidateOrderClaimReviewInput(input *OrderClaimReviewInput) error {
 	input.Action = strings.TrimSpace(input.Action)
 	input.ReviewNote = strings.TrimSpace(input.ReviewNote)
 	input.GrantType = strings.TrimSpace(input.GrantType)
-	input.ProductKey = strings.TrimSpace(input.ProductKey)
 	input.GrantName = strings.TrimSpace(input.GrantName)
 	input.GrantNote = strings.TrimSpace(input.GrantNote)
 	if input.Action != OrderClaimActionApprove && input.Action != OrderClaimActionReject {
@@ -531,7 +529,6 @@ func grantClaimRegistrationCodeTx(tx *gorm.DB, claim *OrderClaim, reviewerId int
 	code := &RegistrationCode{
 		Name:            buildOrderClaimName(claim, input.GrantName),
 		Status:          RegistrationCodeStatusEnabled,
-		ProductKey:      input.ProductKey,
 		ExpiresAt:       input.ExpiresAt,
 		MaxUses:         maxUses,
 		CreatedBy:       reviewerId,
@@ -546,7 +543,6 @@ func grantClaimRegistrationCodeTx(tx *gorm.DB, claim *OrderClaim, reviewerId int
 		return nil, err
 	}
 	claim.GrantedCode = code.Code
-	claim.GrantedProductKey = code.ProductKey
 	claim.GrantedRegistrationCodeId = code.Id
 	result := &OrderClaimReviewResult{
 		Claim:             claim,
@@ -564,7 +560,6 @@ func grantClaimRegistrationCodeTx(tx *gorm.DB, claim *OrderClaim, reviewerId int
 		SourcePlatform:     claim.SourcePlatform,
 		ExternalOrderNo:    claim.ExternalOrderNo,
 		ClaimedProduct:     claim.ClaimedProduct,
-		GrantProductKey:    code.ProductKey,
 		PublicationChannel: CodePublicationChannelOrderClaim,
 		PublishedBy:        reviewerId,
 		PublishedAt:        claim.ReviewedAt,

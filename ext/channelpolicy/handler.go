@@ -365,6 +365,7 @@ func UpdateChannelPolicy(c *gin.Context) {
 	if err := RefreshPolicyCache(ctx); err != nil {
 		common.SysError(common.LogText("channelpolicy: refresh cache after save failed: %s", err.Error()))
 	}
+	model.BumpSyncTopic(ChannelPolicySyncTopic)
 	common.ApiSuccessT(c, "Channel policy saved", policyToPayload(policy))
 }
 
@@ -419,5 +420,6 @@ func UpdatePeakSetting(c *gin.Context) {
 		}
 	}
 	ReloadPeakSetting()
+	model.BumpSyncTopic(ChannelPolicySyncTopic)
 	common.ApiSuccessT(c, "Peak setting saved", Get())
 }

@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,6 +31,17 @@ func fixedCheckinNow() time.Time { return time.Date(2026, 6, 15, 12, 0, 0, 0, ti
 
 func setupCheckinTest(t *testing.T) *gorm.DB {
 	t.Helper()
+	return setupCheckinTestDB(t, filepath.Join(t.TempDir(), "checkin.db"), 1)
+}
+
+func setupConcurrentCheckinTest(t *testing.T) *gorm.DB {
+	t.Helper()
+	dsn := filepath.Join(t.TempDir(), "checkin-concurrent.db") + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	return setupCheckinTestDB(t, dsn, 8)
+}
+
+func setupCheckinTestDB(t *testing.T, dsn string, maxOpenConns int) *gorm.DB {
+	t.Helper()
 	prevDB, prevLogDB := model.DB, model.LOG_DB
 	prevMainType, prevLogType := common.MainDatabaseType(), common.LogDatabaseType()
 	prevUpstream, prevHook, prevNow := *operation_setting.GetCheckinSetting(), model.LocalCheckinHook, checkinNow
@@ -37,14 +50,14 @@ func setupCheckinTest(t *testing.T) *gorm.DB {
 	gin.SetMode(gin.TestMode)
 	gin.DefaultErrorWriter = io.Discard
 	common.RedisEnabled, common.LogConsumeEnabled = false, true
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "checkin.db")), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxOpenConns(maxOpenConns)
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Checkin{}, &model.Log{}, &model.Option{},
 		&model.SystemTask{}, &model.SystemTaskLock{}, &CheckinState{}, &CheckinMilestoneRewardRecord{},
-		&CheckinMakeupCardLedger{}, &CheckinExt{}))
+		&CheckinMakeupCardLedger{}, &CheckinExt{}, &CheckinDailyBudget{}))
 	model.DB, model.LOG_DB = db, db
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	RegisterConfig()
@@ -217,6 +230,16 @@ func TestCheckinSettingOptionsLoadRefreshAndEarlyHooks(t *testing.T) {
 func TestCheckinMigrateFreshAndLegacyBackfill(t *testing.T) {
 	db := setupCheckinTest(t)
 	mod := New()
+	hasDailyBudgetModel := false
+	for _, model := range mod.Models() {
+		if _, ok := model.(*CheckinDailyBudget); ok {
+			hasDailyBudgetModel = true
+		}
+	}
+	require.True(t, hasDailyBudgetModel, "module models must include the daily budget table")
+	require.NoError(t, db.AutoMigrate(mod.Models()...))
+	require.NoError(t, db.AutoMigrate(mod.Models()...))
+	assert.True(t, db.Migrator().HasTable(CheckinDailyBudgetTableName))
 	require.NoError(t, mod.Migrate(context.Background(), db))
 	require.NoError(t, mod.Migrate(context.Background(), db))
 	var extCount int64
@@ -795,4 +818,148 @@ func TestRecoveryJobHandler(t *testing.T) {
 	checkins3, exts3, _, _ := countCheckinTestRows(t, db, user3.Id)
 	assert.Zero(t, checkins3)
 	assert.Zero(t, exts3)
+}
+
+func budgetRaceCheckinTestSetting() CheckinSetting {
+	cfg := simpleCheckinTestSetting()
+	cfg.WeeklyRewardCapQuota = 0
+	cfg.DailyRewardBudgetRatio = 0.2
+	cfg.Tiers[0].MinConsumeQuota = 10
+	cfg.Tiers[0].RewardMinQuota = 150
+	cfg.Tiers[0].RewardMaxQuota = 150
+	cfg.Tiers[0].RewardBands = []CheckinRewardBand{{MinQuota: 150, MaxQuota: 150, Weight: 1}}
+	return cfg
+}
+
+func seedBudgetRaceUsers(t *testing.T, db *gorm.DB, count int) []model.User {
+	t.Helper()
+	now := fixedCheckinNow()
+	insertCheckinTestLog(t, db, 99999, 1000, model.LogTypeConsume, now.Add(-time.Minute))
+	users := make([]model.User, count)
+	for i := range count {
+		users[i] = createCheckinTestUser(t, db, fmt.Sprintf("budget-race-%d", i), 5000)
+		insertCheckinTestLog(t, db, users[i].Id, 10, model.LogTypeConsume, now)
+	}
+	return users
+}
+
+func TestUserCheckinDailyBudgetSerializedAcrossConnections(t *testing.T) {
+	db := setupConcurrentCheckinTest(t)
+	setCheckinTestSetting(t, budgetRaceCheckinTestSetting())
+	model.LocalCheckinHook = handleLocalCheckin
+	const userCount = 3
+	users := seedBudgetRaceUsers(t, db, userCount)
+	budget := int(math.Floor(float64(1000+10*userCount) * 0.2))
+
+	start := make(chan struct{})
+	results := make([]error, userCount)
+	var wg sync.WaitGroup
+	for i := range userCount {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			<-start
+			_, results[index] = UserCheckin(users[index].Id)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	successes := 0
+	for i, err := range results {
+		if err == nil {
+			successes++
+			assert.Equal(t, 5000+150, testUserQuota(t, db, users[i].Id))
+			continue
+		}
+		assert.Contains(t, err.Error(), "今日全站签到奖励预算")
+		assert.Equal(t, 5000, testUserQuota(t, db, users[i].Id))
+	}
+	assert.Equal(t, 1, successes)
+	var totalAwarded int
+	require.NoError(t, db.Model(&model.Checkin{}).Select("COALESCE(SUM(quota_awarded), 0)").Scan(&totalAwarded).Error)
+	assert.LessOrEqual(t, totalAwarded, budget)
+	assert.Equal(t, 150, totalAwarded)
+	var budgetRows int64
+	require.NoError(t, db.Model(&CheckinDailyBudget{}).
+		Where("budget_date = ?", fixedCheckinNow().Format("2006-01-02")).Count(&budgetRows).Error)
+	assert.EqualValues(t, 1, budgetRows)
+}
+
+func TestCheckinDailyBudgetRowLockBlocksOtherConnection(t *testing.T) {
+	db := setupConcurrentCheckinTest(t)
+	setCheckinTestSetting(t, budgetRaceCheckinTestSetting())
+	model.LocalCheckinHook = handleLocalCheckin
+	users := seedBudgetRaceUsers(t, db, 1)
+	now := fixedCheckinNow()
+
+	locked := make(chan struct{})
+	release := make(chan struct{})
+	lockTxDone := make(chan error, 1)
+	go func() {
+		lockTxDone <- db.Transaction(func(tx *gorm.DB) error {
+			if err := lockCheckinDailyBudgetRow(tx, now); err != nil {
+				return err
+			}
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	<-locked
+
+	checkinDone := make(chan error, 1)
+	go func() {
+		_, err := UserCheckin(users[0].Id)
+		checkinDone <- err
+	}()
+	select {
+	case err := <-checkinDone:
+		t.Fatalf("check-in completed while the daily budget row was locked: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	close(release)
+	require.NoError(t, <-lockTxDone)
+	select {
+	case err := <-checkinDone:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("check-in did not resume after the daily budget row was released")
+	}
+	assert.Equal(t, 5150, testUserQuota(t, db, users[0].Id))
+}
+
+func TestUserCheckinDailyBudgetLockFailureRejectsCheckin(t *testing.T) {
+	cases := []struct {
+		name    string
+		breakDB func(t *testing.T, db *gorm.DB)
+	}{
+		{"insert fails", func(t *testing.T, db *gorm.DB) {
+			require.NoError(t, db.Exec("CREATE TRIGGER trg_fail_daily_budget BEFORE INSERT ON ext_checkin_daily_budgets BEGIN SELECT RAISE(ABORT, 'injected'); END").Error)
+		}},
+		{"row missing", func(t *testing.T, db *gorm.DB) {
+			require.NoError(t, db.Exec("CREATE TRIGGER trg_skip_daily_budget BEFORE INSERT ON ext_checkin_daily_budgets BEGIN SELECT RAISE(IGNORE); END").Error)
+		}},
+		{"table missing", func(t *testing.T, db *gorm.DB) {
+			require.NoError(t, db.Migrator().DropTable(&CheckinDailyBudget{}))
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupCheckinTest(t)
+			setCheckinTestSetting(t, budgetRaceCheckinTestSetting())
+			model.LocalCheckinHook = handleLocalCheckin
+			users := seedBudgetRaceUsers(t, db, 1)
+			tc.breakDB(t, db)
+			_, err := UserCheckin(users[0].Id)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "daily reward budget lock error")
+			assert.Equal(t, 5000, testUserQuota(t, db, users[0].Id))
+			checkins, exts, milestones, makeup := countCheckinTestRows(t, db, users[0].Id)
+			assert.Zero(t, checkins)
+			assert.Zero(t, exts)
+			assert.Zero(t, milestones)
+			assert.Zero(t, makeup)
+		})
+	}
 }

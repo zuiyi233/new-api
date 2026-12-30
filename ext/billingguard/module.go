@@ -25,8 +25,8 @@ const (
 )
 
 // Setting is the layered billing guard configuration registered under
-// "billing_guard". Production options do not carry billing_guard.* yet, so
-// the defaults keep the audit job enabled every 60s over the last hour.
+// "billing_guard". The audit job is opt-in and defaults to disabled until an
+// operator explicitly enables it.
 type Setting struct {
 	Enabled              bool `json:"enabled"`
 	AuditIntervalSeconds int  `json:"audit_interval_seconds"`
@@ -35,7 +35,7 @@ type Setting struct {
 }
 
 var setting = Setting{
-	Enabled:              true,
+	Enabled:              false,
 	AuditIntervalSeconds: DefaultAuditIntervalSeconds,
 	LookbackSeconds:      DefaultLookbackSeconds,
 	ScanBatchSize:        DefaultScanBatchSize,
@@ -95,7 +95,12 @@ func (*Module) Migrate(ctx context.Context, tx *gorm.DB) error {
 	if ctx != nil {
 		tx = tx.WithContext(ctx)
 	}
-	return tx.AutoMigrate(&BillingCompensationTask{})
+	if err := tx.AutoMigrate(&BillingCompensationTask{}); err != nil {
+		return err
+	}
+	return tx.Model(&BillingCompensationTask{}).
+		Where("status = ?", legacyCompensationStatusPending).
+		Update("status", CompensationStatusUnverifiedCandidate).Error
 }
 
 func (*Module) RegisterConfig() {
@@ -103,7 +108,7 @@ func (*Module) RegisterConfig() {
 }
 
 func (*Module) RegisterEarlyHooks() {
-	model.LocalSubscriptionDowngradeTarget = ResolveSubscriptionDowngradeTarget
+	model.LocalSubscriptionExpiryDowngrade = ResolveExpiredSubscriptionDowngrade
 }
 
 func (*Module) StartJobs(context.Context) (func(), error) {
@@ -119,8 +124,8 @@ func (*Module) RegisterAPIRoutes(api *gin.RouterGroup) {
 	group.Use(middleware.AdminAuth())
 	group.GET("/compensation-tasks", HandleListCompensationTasks)
 	group.GET("/compensation-tasks/:id", HandleGetCompensationTask)
-	group.POST("/compensation-tasks/:id/confirm", HandleConfirmCompensationTask)
-	group.POST("/compensation-tasks/:id/dismiss", HandleDismissCompensationTask)
-	group.POST("/compensation-tasks/:id/execute", HandleExecuteCompensationTask)
-	group.POST("/audit/run", HandleRunAudit)
+	group.POST("/compensation-tasks/:id/confirm", middleware.RootAuth(), HandleConfirmCompensationTask)
+	group.POST("/compensation-tasks/:id/dismiss", middleware.RootAuth(), HandleDismissCompensationTask)
+	group.POST("/compensation-tasks/:id/execute", middleware.RootAuth(), HandleExecuteCompensationTask)
+	group.POST("/audit/run", middleware.RootAuth(), HandleRunAudit)
 }

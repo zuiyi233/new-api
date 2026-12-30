@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/ext"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -86,6 +89,29 @@ func (*Module) RegisterTopLevelRoutes(r *gin.Engine) {
 	oauthRoute.POST("/introspect", middleware.CriticalRateLimit(), OIDCIntrospect)
 }
 
+func declareOIDCAdminRouteRules(basePath string) {
+	base := strings.TrimRight(basePath, "/")
+	permission := authz.Permission{Resource: "option", Action: authz.ActionWrite}
+	routes := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/oidc/clients/"},
+		{http.MethodPost, "/oidc/clients/"},
+		{http.MethodPut, "/oidc/clients/:client_id"},
+		{http.MethodPost, "/oidc/clients/:client_id/rotate_secret"},
+		{http.MethodPost, "/oidc/clients/:client_id/disable"},
+		{http.MethodPost, "/oidc/clients/:client_id/enable"},
+		{http.MethodDelete, "/oidc/clients/:client_id"},
+		{http.MethodGet, "/oidc/signing-keys/"},
+		{http.MethodPost, "/oidc/signing-keys/rotate"},
+		{http.MethodPost, "/oidc/signing-keys/:kid/activate"},
+	}
+	for _, route := range routes {
+		middleware.DeclareAccessTokenPermissionRoute(route.method, base+route.path, permission)
+	}
+}
+
 func (*Module) RegisterAPIRoutes(api *gin.RouterGroup) {
 	if api == nil {
 		return
@@ -94,6 +120,7 @@ func (*Module) RegisterAPIRoutes(api *gin.RouterGroup) {
 		common.SysLog(common.LogText("OIDC provider admin routes are disabled by OIDC_PROVIDER_ENABLED=false"))
 		return
 	}
+	declareOIDCAdminRouteRules(api.BasePath())
 	oidcClientRoute := api.Group("/oidc/clients")
 	oidcClientRoute.Use(OIDCAdminAuth())
 	oidcClientRoute.GET("/", AdminListOIDCClients)

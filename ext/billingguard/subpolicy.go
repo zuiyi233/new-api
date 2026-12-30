@@ -1,6 +1,8 @@
 package billingguard
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/QuantumNous/new-api/model"
@@ -10,43 +12,41 @@ import (
 
 const subscriptionStatusExpired = "expired"
 
-// ResolveSubscriptionDowngradeTarget is installed as
-// model.LocalSubscriptionDowngradeTarget (H8 sub_downgrade). It resolves the
-// chain of expired subscription group transitions for bulk expiration while
-// returning the upstream fallback target unchanged for single-subscription
-// admin paths whose subscription is still active or cancelled.
-func ResolveSubscriptionDowngradeTarget(tx *gorm.DB, sub *model.UserSubscription, now int64, fallback string) string {
-	if tx == nil || sub == nil || sub.Status != subscriptionStatusExpired {
-		return fallback
+// ResolveExpiredSubscriptionDowngrade is installed as
+// model.LocalSubscriptionExpiryDowngrade (H8 sub_downgrade). It resolves the
+// chain of group transitions only from the subscriptions that expired in this
+// expiration round, applies an explicit DowngradeGroup first, and returns an
+// error to roll back the expiration transaction when updating the user fails.
+func ResolveExpiredSubscriptionDowngrade(tx *gorm.DB, userId int, now int64, currentGroup string, dueSubs []model.UserSubscription) (string, error) {
+	if tx == nil {
+		return "", errors.New("billing guard: subscription downgrade transaction is nil")
 	}
-	var subs []model.UserSubscription
-	err := tx.Where("user_id = ? AND status = ? AND end_time <= ? AND (upgrade_group <> '' OR downgrade_group <> '')",
-		sub.UserId, subscriptionStatusExpired, now).
-		Order("end_time asc, id asc").
-		Find(&subs).Error
-	if err != nil {
-		return fallback
+	if userId <= 0 {
+		return "", errors.New("billing guard: invalid subscription downgrade user id")
 	}
-	if !subscriptionInList(subs, sub) {
-		subs = append(subs, *sub)
-	}
-	var user model.User
-	if err := tx.Where("id = ?", sub.UserId).Take(&user).Error; err != nil {
-		return fallback
-	}
-	// The expired bulk path must preserve the old resolver semantics: ambiguous
-	// or unmappable chains return "" (no downgrade) rather than the upstream
-	// single-subscription fallback.
-	return ResolveDowngradeTarget(subs, user.Group, "")
-}
-
-func subscriptionInList(subs []model.UserSubscription, sub *model.UserSubscription) bool {
-	for i := range subs {
-		if sub.Id > 0 && subs[i].Id == sub.Id {
-			return true
+	due := make([]model.UserSubscription, 0, len(dueSubs))
+	for i := range dueSubs {
+		sub := dueSubs[i]
+		if sub.EndTime <= 0 || sub.EndTime > now {
+			continue
 		}
+		due = append(due, sub)
 	}
-	return false
+	if len(due) == 0 {
+		return "", nil
+	}
+	target := ResolveDowngradeTarget(due, currentGroup, "")
+	if target == "" || target == currentGroup {
+		return "", nil
+	}
+	result := tx.Model(&model.User{}).Where("id = ?", userId).Update("group", target)
+	if result.Error != nil {
+		return "", result.Error
+	}
+	if result.RowsAffected != 1 {
+		return "", fmt.Errorf("billing guard: user %d not found while downgrading to %q", userId, target)
+	}
+	return target, nil
 }
 
 // ResolveDowngradeTarget resolves the downgrade target group from the full set

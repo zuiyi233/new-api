@@ -91,7 +91,7 @@ func setupOIDCEnv(t *testing.T) *oidcTestEnv {
 	sqlDB.SetMaxOpenConns(1)
 	model.DB, model.LOG_DB = db, db
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.UserAccessToken{}, &model.Option{}, &model.SystemTask{}, &model.SystemTaskLock{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.UserAccessToken{}, &model.Option{}, &model.SystemTask{}, &model.SystemTaskLock{}, &model.AuditLog{}))
 	require.NoError(t, db.AutoMigrate(New().Models()...))
 	require.NoError(t, model.EnsureLegacyAccessTokenRetireAt(time.Now().Unix()))
 	t.Cleanup(func() {
@@ -578,6 +578,18 @@ func TestOIDCAdminAuthBoundaries(t *testing.T) {
 	require.NoError(t, pat.SetScopes([]string{"option:write"}))
 	require.NoError(t, env.db.Create(pat).Error)
 	assert.Equal(t, http.StatusOK, env.do(http.MethodGet, path, "", "", map[string]string{"X-Admin-Token": patPlain}).Code)
+	var auditCount int64
+	require.NoError(t, env.db.Model(&model.AuditLog{}).
+		Where("category = ? AND token_ref = ? AND route = ?", model.AuditCategoryAccessToken, model.AccessTokenFingerprint(patPlain), "/api/oidc/clients/").
+		Count(&auditCount).Error)
+	assert.GreaterOrEqual(t, auditCount, int64(1))
+	userScopePlain := model.AccessTokenPrefix + "userscope1234567890"
+	userScopePat := &model.UserAccessToken{UserId: admin.Id, Name: "userscope", TokenHash: model.AccessTokenFingerprint(userScopePlain), TokenHint: model.AccessTokenHint(userScopePlain), ExpiresAt: time.Now().Add(time.Hour).Unix(), CreatedAt: time.Now().Unix()}
+	require.NoError(t, userScopePat.SetScopes([]string{"user:write"}))
+	require.NoError(t, env.db.Create(userScopePat).Error)
+	assert.Equal(t, http.StatusForbidden, env.do(http.MethodGet, path, "", "", map[string]string{"X-Admin-Token": userScopePlain}).Code)
+	assert.Equal(t, http.StatusForbidden, env.do(http.MethodGet, path, "", "", map[string]string{"Authorization": "Bearer " + userScopePlain}).Code)
+	assert.Equal(t, http.StatusOK, env.do(http.MethodGet, path, "", "", map[string]string{"Authorization": "Bearer " + patPlain}).Code)
 	lowPlain := model.AccessTokenPrefix + "lowpat1234567890"
 	lowPat := &model.UserAccessToken{UserId: admin.Id, Name: "low", TokenHash: model.AccessTokenFingerprint(lowPlain), TokenHint: model.AccessTokenHint(lowPlain), ExpiresAt: time.Now().Add(time.Hour).Unix(), CreatedAt: time.Now().Unix()}
 	require.NoError(t, lowPat.SetScopes([]string{"profile:read"}))
@@ -662,6 +674,26 @@ func TestOIDCDiscoveryAndAuthorizeTokenFlow(t *testing.T) {
 	challenge := base64.RawURLEncoding.EncodeToString(digest[:])
 	params := url.Values{"response_type": {"code"}, "client_id": {client.ClientID}, "redirect_uri": {"https://client.example/cb"}, "scope": {"openid profile"}, "state": {"st1"}, "nonce": {"n1"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}}
 	assert.Equal(t, http.StatusUnauthorized, env.do(http.MethodGet, "/oauth/authorize?"+params.Encode(), "", "", nil).Code)
+	browserRec := env.do(http.MethodGet, "/oauth/authorize?"+params.Encode(), "", "", map[string]string{"Accept": "text/html,application/xhtml+xml"})
+	require.Equal(t, http.StatusFound, browserRec.Code)
+	loginLocation, err := url.Parse(browserRec.Header().Get("Location"))
+	require.NoError(t, err)
+	assert.Equal(t, "/sign-in", loginLocation.Path)
+	loginRedirect := loginLocation.Query().Get("redirect")
+	assert.True(t, strings.HasPrefix(loginRedirect, "/oauth/authorize?"))
+	assert.NotContains(t, loginLocation.String(), "//evil.example")
+	evilParams := url.Values{}
+	for key, values := range params {
+		evilParams[key] = values
+	}
+	evilParams.Set("redirect", "https://evil.example/steal")
+	evilRec := env.do(http.MethodGet, "/oauth/authorize?"+evilParams.Encode(), "", "", map[string]string{"Accept": "text/html"})
+	require.Equal(t, http.StatusFound, evilRec.Code)
+	evilLocation, err := url.Parse(evilRec.Header().Get("Location"))
+	require.NoError(t, err)
+	assert.Equal(t, "/sign-in", evilLocation.Path)
+	assert.True(t, strings.HasPrefix(evilLocation.Query().Get("redirect"), "/oauth/authorize?"))
+	assert.NotEqual(t, "https://evil.example/steal", evilLocation.Query().Get("redirect"))
 	bad := url.Values{"response_type": {"code"}, "client_id": {client.ClientID}, "redirect_uri": {"https://evil.example/cb"}, "scope": {"openid"}, "state": {"st1"}}
 	assert.Equal(t, http.StatusBadRequest, env.do(http.MethodGet, "/oauth/authorize?"+bad.Encode(), "", "", authHeaders).Code)
 	code, state := authorizeTestCode(t, env, authHeaders, params)

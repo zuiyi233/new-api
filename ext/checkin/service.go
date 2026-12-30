@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type userMutexRef struct {
@@ -51,10 +52,7 @@ func (p *userMutexPool) unlock(userID int, ref *userMutexRef) {
 	}
 }
 
-var (
-	checkinUserMutexPool   = newUserMutexPool()
-	checkinDailyBudgetLock sync.Mutex
-)
+var checkinUserMutexPool = newUserMutexPool()
 
 type preparedCheckin struct {
 	Outcome         *CheckinOutcome
@@ -85,10 +83,6 @@ func UserCheckin(userId int) (*CheckinOutcome, error) {
 	}
 	if model.DB == nil {
 		return nil, errors.New("database is not initialized")
-	}
-	if setting.DailyRewardBudgetRatio > 0 {
-		checkinDailyBudgetLock.Lock()
-		defer checkinDailyBudgetLock.Unlock()
 	}
 	now := checkinNow()
 	lockRef := checkinUserMutexPool.lock(userId)
@@ -143,7 +137,41 @@ func logCheckinOutcome(userId int, outcome *CheckinOutcome) {
 	}
 }
 
+// lockCheckinDailyBudgetRow inserts the day's coordination row when absent and
+// holds its lock for the rest of the check-in transaction. On MySQL and
+// PostgreSQL SELECT ... FOR UPDATE serializes nodes; on SQLite the write below
+// takes the database-wide writer lock before any budget reads run. A failed
+// insert or a missing row rejects the check-in instead of falling back to an
+// unlocked budget check, so a database failure can never overspend the daily
+// budget.
+func lockCheckinDailyBudgetRow(tx *gorm.DB, now time.Time) error {
+	date := now.Format("2006-01-02")
+	row := CheckinDailyBudget{BudgetDate: date, CreatedAt: now.Unix(), UpdatedAt: now.Unix()}
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+		common.SysError(common.LogText("checkin: failed to create daily budget row: date=%s err=%s", date, err.Error()))
+		return errors.New("Check-in failed: daily reward budget lock error")
+	}
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		if err := tx.Model(&CheckinDailyBudget{}).Where("budget_date = ?", date).
+			Update("updated_at", now.Unix()).Error; err != nil {
+			common.SysError(common.LogText("checkin: failed to lock daily budget row: date=%s err=%s", date, err.Error()))
+			return errors.New("Check-in failed: daily reward budget lock error")
+		}
+	}
+	var locked CheckinDailyBudget
+	if err := lockForUpdateTx(tx.Where("budget_date = ?", date)).First(&locked).Error; err != nil {
+		common.SysError(common.LogText("checkin: failed to lock daily budget row: date=%s err=%s", date, err.Error()))
+		return errors.New("Check-in failed: daily reward budget lock error")
+	}
+	return nil
+}
+
 func prepareAndPersistCheckinTx(tx *gorm.DB, userId int, setting CheckinSetting, now time.Time) (*preparedCheckin, error) {
+	if setting.DailyRewardBudgetRatio > 0 {
+		if err := lockCheckinDailyBudgetRow(tx, now); err != nil {
+			return nil, err
+		}
+	}
 	outcome, state, totalGranted, err := prepareCheckinOutcome(tx, userId, setting, now, true)
 	if err != nil {
 		return nil, err

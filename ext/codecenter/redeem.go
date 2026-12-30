@@ -49,6 +49,7 @@ type RedeemCodeResult struct {
 	Action       string                        `json:"action"`
 	Message      string                        `json:"message"`
 	Quota        int                           `json:"quota,omitempty"`
+	MakeupCards  int                           `json:"makeup_cards,omitempty"`
 	Concurrency  *RedeemCodeConcurrencyResult  `json:"concurrency,omitempty"`
 	Subscription *RedeemCodeSubscriptionResult `json:"subscription,omitempty"`
 }
@@ -296,6 +297,7 @@ func buildRedemptionRedeemResult(userId int, quota int, redemption *model.Redemp
 		result.Action = RedeemCodeActionGrantMakeupCard
 		result.Message = "Redeemed successfully, makeup cards credited"
 		result.Quota = 0
+		result.MakeupCards = redemption.Quota
 	case includesQuota && hasConcurrency:
 		result.Action = RedeemCodeActionQuotaAndConcurrency
 		result.Message = "Redeemed successfully, quota and concurrency benefits are active"

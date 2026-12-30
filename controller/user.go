@@ -26,6 +26,9 @@ import (
 	"gorm.io/gorm"
 )
 
+// LOCAL-HOOK: register_gate
+var LocalRegisterHandler func(c *gin.Context) bool
+
 type LoginRequest struct {
 	Username          string `json:"username"`
 	Password          string `json:"password"`
@@ -238,6 +241,10 @@ func passwordRegistrationPolicy() (requireEmail bool, err error) {
 }
 
 func Register(c *gin.Context) {
+	// LOCAL-HOOK: register_gate
+	if LocalRegisterHandler != nil && LocalRegisterHandler(c) {
+		return
+	}
 	requireEmail, err := passwordRegistrationPolicy()
 	if err != nil {
 		common.ApiError(c, err)

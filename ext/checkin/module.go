@@ -30,6 +30,7 @@ func (*Module) Models() []any {
 		&CheckinMilestoneRewardRecord{},
 		&CheckinMakeupCardLedger{},
 		&CheckinExt{},
+		&CheckinDailyBudget{},
 	}
 }
 

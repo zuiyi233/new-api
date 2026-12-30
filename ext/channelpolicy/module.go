@@ -14,7 +14,10 @@ import (
 	"gorm.io/gorm"
 )
 
-const policyRefreshInterval = 8 * time.Second
+const (
+	policyRefreshInterval  = 8 * time.Second
+	ChannelPolicySyncTopic = "ext_channel_policy"
+)
 
 var _ ext.Module = (*Module)(nil)
 
@@ -50,6 +53,7 @@ func (*Module) RegisterConfig() {
 func (*Module) RegisterEarlyHooks() {
 	model.LocalCandidateFilter = LocalCandidateFilter
 	service.LocalChannelErrorHook = LocalChannelErrorHook
+	service.RegisterSyncTopic(ChannelPolicySyncTopic, reloadChannelPolicySync)
 	ReloadPeakSetting()
 	if err := RefreshPolicyCache(context.Background()); err != nil {
 		policyCache.Store(emptyPolicySnapshot)
@@ -75,8 +79,7 @@ func (*Module) StartJobs(ctx context.Context) (func(), error) {
 			case <-jobCtx.Done():
 				return
 			case <-ticker.C:
-				ReloadPeakSetting()
-				if err := RefreshPolicyCache(jobCtx); err != nil && jobCtx.Err() == nil {
+				if err := reloadChannelPolicySync(jobCtx); err != nil && jobCtx.Err() == nil {
 					common.SysError(common.LogText("channelpolicy: policy cache refresh failed: %s", err.Error()))
 				}
 			}

@@ -18,6 +18,12 @@ type ExtRedemption struct {
 	ConcurrencyMode  string `json:"concurrency_mode" gorm:"type:varchar(16);default:''"`
 	ConcurrencyValue int    `json:"concurrency_value" gorm:"type:int;not null;default:0"`
 	BenefitExpiresAt int64  `json:"benefit_expires_at" gorm:"type:bigint;not null;default:0"`
+	BatchNo          string `json:"batch_no" gorm:"type:varchar(128);index"`
+	CampaignName     string `json:"campaign_name" gorm:"type:varchar(128)"`
+	Channel          string `json:"channel" gorm:"type:varchar(64)"`
+	SourcePlatform   string `json:"source_platform" gorm:"type:varchar(64)"`
+	ExternalOrderNo  string `json:"external_order_no" gorm:"type:varchar(128)"`
+	Notes            string `json:"notes" gorm:"type:text"`
 	CreatedAt        int64  `json:"created_at" gorm:"type:bigint;not null;default:0"`
 	UpdatedAt        int64  `json:"updated_at" gorm:"type:bigint;not null;default:0"`
 }
@@ -64,13 +70,18 @@ func (ExtCursor) TableName() string {
 }
 
 type RedemptionQuery struct {
-	Keyword      string
-	Status       int
-	Availability string
-	BenefitType  string
-	CreatedBy    int
-	CreatedFrom  int64
-	CreatedTo    int64
+	Keyword         string
+	Status          int
+	Availability    string
+	BenefitType     string
+	BatchNo         string
+	CampaignName    string
+	Channel         string
+	SourcePlatform  string
+	ExternalOrderNo string
+	CreatedBy       int
+	CreatedFrom     int64
+	CreatedTo       int64
 }
 
 type RedemptionView struct {
@@ -88,6 +99,12 @@ type RedemptionView struct {
 	ConcurrencyMode  string `json:"concurrency_mode"`
 	ConcurrencyValue int    `json:"concurrency_value"`
 	BenefitExpiresAt int64  `json:"benefit_expires_at"`
+	BatchNo          string `json:"batch_no"`
+	CampaignName     string `json:"campaign_name"`
+	Channel          string `json:"channel"`
+	SourcePlatform   string `json:"source_platform"`
+	ExternalOrderNo  string `json:"external_order_no"`
+	Notes            string `json:"notes"`
 }
 
 type RedemptionAdminPayload struct {
@@ -268,7 +285,7 @@ func validateRedemptionBenefitPayload(payload *RedemptionAdminPayload) error {
 	return nil
 }
 
-const redemptionViewSelect = "r.*, COALESCE(e.benefit_type, 'quota') AS benefit_type, COALESCE(e.concurrency_mode, '') AS concurrency_mode, COALESCE(e.concurrency_value, 0) AS concurrency_value, COALESCE(e.benefit_expires_at, 0) AS benefit_expires_at"
+const redemptionViewSelect = "r.*, COALESCE(e.benefit_type, 'quota') AS benefit_type, COALESCE(e.concurrency_mode, '') AS concurrency_mode, COALESCE(e.concurrency_value, 0) AS concurrency_value, COALESCE(e.benefit_expires_at, 0) AS benefit_expires_at, COALESCE(e.batch_no, '') AS batch_no, COALESCE(e.campaign_name, '') AS campaign_name, COALESCE(e.channel, '') AS channel, COALESCE(e.source_platform, '') AS source_platform, COALESCE(e.external_order_no, '') AS external_order_no, COALESCE(e.notes, '') AS notes"
 
 func redemptionViewQuery(db *gorm.DB) *gorm.DB {
 	return db.Table("redemptions AS r").
@@ -280,16 +297,15 @@ func applyRedemptionFilters(query *gorm.DB, filters RedemptionQuery, prefix stri
 	now := common.GetTimestamp()
 	if keyword := strings.TrimSpace(filters.Keyword); keyword != "" {
 		keyExpr := prefix + keyColumn()
+		extClause := "COALESCE(e.batch_no, '') LIKE ? ESCAPE '!' OR COALESCE(e.campaign_name, '') LIKE ? ESCAPE '!' OR COALESCE(e.channel, '') LIKE ? ESCAPE '!' OR COALESCE(e.source_platform, '') LIKE ? ESCAPE '!' OR COALESCE(e.external_order_no, '') LIKE ? ESCAPE '!' OR COALESCE(e.notes, '') LIKE ? ESCAPE '!'"
+		extLike := likeContains(keyword)
+		extArgs := []any{extLike, extLike, extLike, extLike, extLike, extLike}
 		if id, convErr := strconv.Atoi(keyword); convErr == nil {
-			query = query.Where(
-				prefix+"id = ? OR "+prefix+"name LIKE ? ESCAPE '!' OR "+keyExpr+" LIKE ? ESCAPE '!'",
-				id, likeContains(keyword), likeContains(strings.ToUpper(keyword)),
-			)
+			args := append([]any{id, likeContains(keyword), likeContains(strings.ToUpper(keyword))}, extArgs...)
+			query = query.Where(prefix+"id = ? OR "+prefix+"name LIKE ? ESCAPE '!' OR "+keyExpr+" LIKE ? ESCAPE '!' OR ("+extClause+")", args...)
 		} else {
-			query = query.Where(
-				prefix+"name LIKE ? ESCAPE '!' OR "+keyExpr+" LIKE ? ESCAPE '!'",
-				likeContains(keyword), likeContains(strings.ToUpper(keyword)),
-			)
+			args := append([]any{likeContains(keyword), likeContains(strings.ToUpper(keyword))}, extArgs...)
+			query = query.Where(prefix+"name LIKE ? ESCAPE '!' OR "+keyExpr+" LIKE ? ESCAPE '!' OR ("+extClause+")", args...)
 		}
 	}
 	if filters.Status != 0 {
@@ -303,6 +319,24 @@ func applyRedemptionFilters(query *gorm.DB, filters RedemptionQuery, prefix stri
 	}
 	if filters.CreatedTo > 0 {
 		query = query.Where(prefix+"created_time <= ?", filters.CreatedTo)
+	}
+	if raw := strings.TrimSpace(filters.BenefitType); raw != "" {
+		query = query.Where("COALESCE(e.benefit_type, 'quota') = ?", normalizeRedemptionBenefitType(raw))
+	}
+	if batchNo := strings.TrimSpace(filters.BatchNo); batchNo != "" {
+		query = query.Where("COALESCE(e.batch_no, '') LIKE ? ESCAPE '!'", likeContains(batchNo))
+	}
+	if campaignName := strings.TrimSpace(filters.CampaignName); campaignName != "" {
+		query = query.Where("COALESCE(e.campaign_name, '') LIKE ? ESCAPE '!'", likeContains(campaignName))
+	}
+	if channel := strings.TrimSpace(filters.Channel); channel != "" {
+		query = query.Where("COALESCE(e.channel, '') LIKE ? ESCAPE '!'", likeContains(channel))
+	}
+	if sourcePlatform := strings.TrimSpace(filters.SourcePlatform); sourcePlatform != "" {
+		query = query.Where("COALESCE(e.source_platform, '') LIKE ? ESCAPE '!'", likeContains(sourcePlatform))
+	}
+	if externalOrderNo := strings.TrimSpace(filters.ExternalOrderNo); externalOrderNo != "" {
+		query = query.Where("COALESCE(e.external_order_no, '') LIKE ? ESCAPE '!'", likeContains(externalOrderNo))
 	}
 	switch strings.ToLower(strings.TrimSpace(filters.Availability)) {
 	case "":
@@ -326,9 +360,6 @@ func GetRedemptionViews(startIdx int, num int, filters RedemptionQuery) (views [
 	query, err := applyRedemptionFilters(redemptionViewQuery(modelDB()), filters, "r.")
 	if err != nil {
 		return nil, 0, err
-	}
-	if raw := strings.TrimSpace(filters.BenefitType); raw != "" {
-		query = query.Where("COALESCE(e.benefit_type, 'quota') = ?", normalizeRedemptionBenefitType(raw))
 	}
 	if err = query.Count(&total).Error; err != nil {
 		return nil, 0, err
@@ -358,33 +389,28 @@ func GetRedemptionBatchSummaries(filters RedemptionQuery, limit int) ([]*CodeBat
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
-	db := modelDB()
-	if !db.Migrator().HasColumn("redemptions", "batch_no") {
-		return make([]*CodeBatchSummary, 0), nil
-	}
-	query := db.Table("redemptions").Where("deleted_at IS NULL")
-	query, err := applyRedemptionFilters(query, filters, "")
+	query, err := applyRedemptionFilters(redemptionViewQuery(modelDB()), filters, "r.")
 	if err != nil {
 		return nil, err
 	}
 	now := common.GetTimestamp()
 	summaries := make([]*CodeBatchSummary, 0)
-	err = query.Where("batch_no != ''").
+	err = query.Where("COALESCE(e.batch_no, '') != ''").
 		Select(
-			`batch_no,
+			`COALESCE(e.batch_no, '') AS batch_no,
 			COUNT(*) AS total_count,
-			SUM(CASE WHEN status = ? AND (expired_time = 0 OR expired_time >= ?) THEN 1 ELSE 0 END) AS available_count,
-			SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS enabled_count,
-			SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS disabled_count,
-			SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS used_count,
-			SUM(CASE WHEN expired_time != 0 AND expired_time < ? THEN 1 ELSE 0 END) AS expired_count,
-			MAX(created_time) AS latest_created_at`,
+			SUM(CASE WHEN r.status = ? AND (r.expired_time = 0 OR r.expired_time >= ?) THEN 1 ELSE 0 END) AS available_count,
+			SUM(CASE WHEN r.status = ? THEN 1 ELSE 0 END) AS enabled_count,
+			SUM(CASE WHEN r.status = ? THEN 1 ELSE 0 END) AS disabled_count,
+			SUM(CASE WHEN r.status = ? THEN 1 ELSE 0 END) AS used_count,
+			SUM(CASE WHEN r.expired_time != 0 AND r.expired_time < ? THEN 1 ELSE 0 END) AS expired_count,
+			MAX(r.created_time) AS latest_created_at`,
 			common.RedemptionCodeStatusEnabled, now,
 			common.RedemptionCodeStatusEnabled,
 			common.RedemptionCodeStatusDisabled,
 			common.RedemptionCodeStatusUsed, now,
 		).
-		Group("batch_no").
+		Group("COALESCE(e.batch_no, '')").
 		Order("latest_created_at desc").
 		Limit(limit).
 		Scan(&summaries).Error
@@ -433,6 +459,12 @@ func CreateRedemptionWithExt(operatorId int, payload *RedemptionAdminPayload) ([
 				ConcurrencyMode:  payload.ConcurrencyMode,
 				ConcurrencyValue: payload.ConcurrencyValue,
 				BenefitExpiresAt: payload.BenefitExpiresAt,
+				BatchNo:          payload.BatchNo,
+				CampaignName:     payload.CampaignName,
+				Channel:          payload.Channel,
+				SourcePlatform:   payload.SourcePlatform,
+				ExternalOrderNo:  payload.ExternalOrderNo,
+				Notes:            payload.Notes,
 				CreatedAt:        now,
 				UpdatedAt:        now,
 			}
@@ -477,13 +509,15 @@ func UpdateRedemptionWithExt(id int, payload *RedemptionAdminPayload, statusOnly
 		return nil, err
 	}
 	err = modelDB().Transaction(func(tx *gorm.DB) error {
-		if base.Status == common.RedemptionCodeStatusUsed {
-			return tx.Model(&model.Redemption{}).Where("id = ?", id).Updates(map[string]any{
+		used := base.Status == common.RedemptionCodeStatusUsed
+		if used {
+			if err := tx.Model(&model.Redemption{}).Where("id = ?", id).Updates(map[string]any{
 				"name":         payload.Name,
 				"expired_time": payload.ExpiredTime,
-			}).Error
-		}
-		if err := tx.Model(&model.Redemption{}).Where("id = ?", id).Updates(map[string]any{
+			}).Error; err != nil {
+				return err
+			}
+		} else if err := tx.Model(&model.Redemption{}).Where("id = ?", id).Updates(map[string]any{
 			"name":         payload.Name,
 			"status":       payload.Status,
 			"quota":        payload.Quota,
@@ -498,18 +532,33 @@ func UpdateRedemptionWithExt(id int, payload *RedemptionAdminPayload, statusOnly
 			ConcurrencyMode:  payload.ConcurrencyMode,
 			ConcurrencyValue: payload.ConcurrencyValue,
 			BenefitExpiresAt: payload.BenefitExpiresAt,
+			BatchNo:          payload.BatchNo,
+			CampaignName:     payload.CampaignName,
+			Channel:          payload.Channel,
+			SourcePlatform:   payload.SourcePlatform,
+			ExternalOrderNo:  payload.ExternalOrderNo,
+			Notes:            payload.Notes,
 			CreatedAt:        now,
 			UpdatedAt:        now,
 		}
+		updates := map[string]any{
+			"batch_no":          ext.BatchNo,
+			"campaign_name":     ext.CampaignName,
+			"channel":           ext.Channel,
+			"source_platform":   ext.SourcePlatform,
+			"external_order_no": ext.ExternalOrderNo,
+			"notes":             ext.Notes,
+			"updated_at":        now,
+		}
+		if !used {
+			updates["benefit_type"] = ext.BenefitType
+			updates["concurrency_mode"] = ext.ConcurrencyMode
+			updates["concurrency_value"] = ext.ConcurrencyValue
+			updates["benefit_expires_at"] = ext.BenefitExpiresAt
+		}
 		return tx.Clauses(clause.OnConflict{
-			Columns: []clause.Column{{Name: "redemption_id"}},
-			DoUpdates: clause.Assignments(map[string]any{
-				"benefit_type":       ext.BenefitType,
-				"concurrency_mode":   ext.ConcurrencyMode,
-				"concurrency_value":  ext.ConcurrencyValue,
-				"benefit_expires_at": ext.BenefitExpiresAt,
-				"updated_at":         now,
-			}),
+			Columns:   []clause.Column{{Name: "redemption_id"}},
+			DoUpdates: clause.Assignments(updates),
 		}).Create(&ext).Error
 	})
 	if err != nil {

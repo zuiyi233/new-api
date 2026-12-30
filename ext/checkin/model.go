@@ -17,6 +17,8 @@ const (
 	CheckinRecoveryCredited    = "credited"
 	CheckinRecoveryCompensated = "compensated"
 
+	CheckinDailyBudgetTableName = "ext_checkin_daily_budgets"
+
 	legacyCheckinBackfillBatchSize = 500
 )
 
@@ -89,6 +91,19 @@ type CheckinExt struct {
 
 func (CheckinExt) TableName() string {
 	return "ext_checkin_ext"
+}
+
+// CheckinDailyBudget is the per-day coordination row used to serialize daily
+// reward budget checks across nodes. Awarded quota is recomputed from checkins
+// while the row is locked; the row itself only carries the day and timestamps.
+type CheckinDailyBudget struct {
+	BudgetDate string `json:"budget_date" gorm:"type:varchar(10);not null;primaryKey"`
+	CreatedAt  int64  `json:"created_at" gorm:"bigint;not null;default:0"`
+	UpdatedAt  int64  `json:"updated_at" gorm:"bigint;not null;default:0"`
+}
+
+func (CheckinDailyBudget) TableName() string {
+	return CheckinDailyBudgetTableName
 }
 
 type CheckinRecord struct {

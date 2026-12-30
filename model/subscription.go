@@ -461,7 +461,7 @@ func getUserGroupByIdTx(tx *gorm.DB, userId int) (string, error) {
 	return group, nil
 }
 
-var LocalSubscriptionDowngradeTarget = func(tx *gorm.DB, sub *UserSubscription, now int64, target string) string { return target } // LOCAL-HOOK: sub_downgrade
+var LocalSubscriptionExpiryDowngrade func(tx *gorm.DB, userId int, now int64, currentGroup string, dueSubs []UserSubscription) (string, error) // LOCAL-HOOK: sub_downgrade
 
 func downgradeUserGroupForSubscriptionTx(tx *gorm.DB, sub *UserSubscription, now int64) (string, error) {
 	if tx == nil || sub == nil {
@@ -497,7 +497,6 @@ func downgradeUserGroupForSubscriptionTx(tx *gorm.DB, sub *UserSubscription, now
 		}
 		target = strings.TrimSpace(sub.PrevUserGroup)
 	}
-	target = LocalSubscriptionDowngradeTarget(tx, sub, now, target) // LOCAL-HOOK: sub_downgrade
 	if target == "" || target == currentGroup {
 		return "", nil
 	}
@@ -1198,6 +1197,11 @@ func ExpireDueSubscriptions(limit int) (int, error) {
 	for userId := range userIds {
 		cacheGroup := ""
 		err := DB.Transaction(func(tx *gorm.DB) error {
+			// LOCAL-HOOK: sub_downgrade
+			var dueSubs []UserSubscription
+			if err := lockForUpdate(tx).Where("user_id = ? AND status = ? AND end_time > 0 AND end_time <= ?", userId, "active", now).Order("end_time asc, id asc").Find(&dueSubs).Error; err != nil {
+				return err
+			}
 			res := tx.Model(&UserSubscription{}).
 				Where("user_id = ? AND status = ? AND end_time > 0 AND end_time <= ?", userId, "active", now).
 				Updates(map[string]any{
@@ -1217,6 +1221,20 @@ func ExpireDueSubscriptions(limit int) (int, error) {
 				Limit(1).
 				Find(&activeSub)
 			if activeQuery.Error == nil && activeQuery.RowsAffected > 0 {
+				return nil
+			}
+
+			// LOCAL-HOOK: sub_downgrade
+			if LocalSubscriptionExpiryDowngrade != nil {
+				currentGroup, err := getUserGroupByIdTx(tx, userId)
+				if err != nil {
+					return err
+				}
+				target, err := LocalSubscriptionExpiryDowngrade(tx, userId, now, currentGroup, dueSubs)
+				if err != nil {
+					return err
+				}
+				cacheGroup = target
 				return nil
 			}
 
@@ -1250,7 +1268,6 @@ func ExpireDueSubscriptions(limit int) (int, error) {
 				}
 				target = prevGroup
 			}
-			target = LocalSubscriptionDowngradeTarget(tx, &lastExpired, now, target) // LOCAL-HOOK: sub_downgrade
 			if target == "" || target == currentGroup {
 				return nil
 			}

@@ -48,7 +48,7 @@ func TestDatabaseMatrix(t *testing.T) {
 	ctx := context.Background()
 	if phase == "nonmaster" {
 		require.NoError(t, ext.Migrate(ctx))
-		for _, table := range []string{"ext_channel_policy", "ext_billing_compensation_tasks", "ext_redemption_ext", "ext_checkin_ext", "users", "channels"} {
+		for _, table := range []string{"ext_channel_policy", "ext_billing_compensation_tasks", "ext_redemption_ext", "ext_checkin_ext", "ext_checkin_daily_budgets", "users", "channels"} {
 			assert.False(t, model.DB.Migrator().HasTable(table), "non-master must not create table %s", table)
 		}
 		return
@@ -66,7 +66,7 @@ func TestDatabaseMatrix(t *testing.T) {
 		}
 	}
 	for _, table := range []string{
-		"ext_channel_policy", "ext_checkin_ext", "ext_redemption_ext", "ext_subscription_plan_ext",
+		"ext_channel_policy", "ext_checkin_ext", "ext_checkin_daily_budgets", "ext_redemption_ext", "ext_subscription_plan_ext",
 		"ext_subscription_gift_ledger", "ext_codecenter_cursors", "ext_invite_cursors",
 		"ext_user_concurrency", "ext_billing_compensation_tasks", "checkin_states",
 		"checkin_milestone_rewards", "checkin_makeup_card_ledgers", "egress_nodes",
@@ -147,7 +147,17 @@ func assertFreshMatrixBehavior(t *testing.T) {
 	_, err = model.ExpireDueSubscriptions(200)
 	require.NoError(t, err)
 	require.NoError(t, model.DB.First(&chainRow, chainUser.Id).Error)
-	assert.Equal(t, "g0", chainRow.Group)
+	assert.Equal(t, "g1", chainRow.Group)
+
+	chainRootUser := &model.User{Username: "matrix-chain-root-" + suffix, Password: "x", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "g2", AffCode: "MR" + suffix}
+	require.NoError(t, model.DB.Create(chainRootUser).Error)
+	require.NoError(t, model.DB.Create(&model.UserSubscription{UserId: chainRootUser.Id, Status: "active", EndTime: now - 20, PrevUserGroup: "g0", UpgradeGroup: "g1"}).Error)
+	require.NoError(t, model.DB.Create(&model.UserSubscription{UserId: chainRootUser.Id, Status: "active", EndTime: now - 10, PrevUserGroup: "g1", UpgradeGroup: "g2"}).Error)
+	_, err = model.ExpireDueSubscriptions(200)
+	require.NoError(t, err)
+	var chainRootRow model.User
+	require.NoError(t, model.DB.First(&chainRootRow, chainRootUser.Id).Error)
+	assert.Equal(t, "g0", chainRootRow.Group)
 
 	// H10: local checkin hook creates upstream checkins row, ext row and state.
 	checkinUser := &model.User{Username: "matrix-checkin-" + suffix, Password: "x", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AffCode: "MK" + suffix, Quota: 0}
@@ -185,6 +195,57 @@ func assertFreshMatrixBehavior(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = codecenter.GetAllCodeDeliveries(0, 10, codecenter.CodeDeliveryQuery{Keyword: likeKeyword})
 	require.NoError(t, err)
+
+	batchNo := "MBATCH-" + suffix
+	campaignName := "MCAMPAIGN_" + suffix
+	batchOne := &model.Redemption{Name: "matrix-batch-one", Key: "MB1" + suffix, Status: common.RedemptionCodeStatusEnabled, Quota: 5, CreatedTime: now}
+	require.NoError(t, model.DB.Create(batchOne).Error)
+	require.NoError(t, model.DB.Create(&codecenter.ExtRedemption{
+		RedemptionId: batchOne.Id, BenefitType: "quota", BatchNo: batchNo, CampaignName: campaignName,
+		Channel: "matrix-channel", SourcePlatform: "matrix-source", ExternalOrderNo: "MORD-1-" + suffix, Notes: "matrix-note",
+	}).Error)
+	batchTwo := &model.Redemption{Name: "matrix-batch-two", Key: "MB2" + suffix, Status: common.RedemptionCodeStatusDisabled, Quota: 5, CreatedTime: now + 1}
+	require.NoError(t, model.DB.Create(batchTwo).Error)
+	require.NoError(t, model.DB.Create(&codecenter.ExtRedemption{
+		RedemptionId: batchTwo.Id, BenefitType: "quota", BatchNo: batchNo, CampaignName: campaignName,
+		Channel: "matrix-channel", SourcePlatform: "matrix-source", ExternalOrderNo: "MORD-2-" + suffix, Notes: "matrix-note-two",
+	}).Error)
+	views, total, err := codecenter.GetRedemptionViews(0, 10, codecenter.RedemptionQuery{
+		Keyword: "matrix-note", BatchNo: batchNo, CampaignName: campaignName,
+		Channel: "matrix-channel", SourcePlatform: "matrix-source", ExternalOrderNo: "MORD-1-" + suffix,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), total)
+	require.Len(t, views, 1)
+	assert.Equal(t, batchNo, views[0].BatchNo)
+	assert.Equal(t, campaignName, views[0].CampaignName)
+	assert.Equal(t, "matrix-channel", views[0].Channel)
+	summaries, err := codecenter.GetRedemptionBatchSummaries(codecenter.RedemptionQuery{BatchNo: batchNo}, 100)
+	require.NoError(t, err)
+	require.Len(t, summaries, 1)
+	assert.Equal(t, batchNo, summaries[0].BatchNo)
+	assert.Equal(t, int64(2), summaries[0].TotalCount)
+	assert.Equal(t, int64(1), summaries[0].EnabledCount)
+	assert.Equal(t, int64(1), summaries[0].DisabledCount)
+	assert.Equal(t, int64(1), summaries[0].AvailableCount)
+
+	usedRed := &model.Redemption{Name: "matrix-used", Key: "MU" + suffix, Status: common.RedemptionCodeStatusUsed, Quota: 9, CreatedTime: now}
+	require.NoError(t, model.DB.Create(usedRed).Error)
+	require.NoError(t, model.DB.Create(&codecenter.ExtRedemption{
+		RedemptionId: usedRed.Id, BenefitType: "mixed", ConcurrencyMode: "stack", ConcurrencyValue: 2, BatchNo: "MOLD-" + suffix,
+	}).Error)
+	updatedUsed, err := codecenter.UpdateRedemptionWithExt(usedRed.Id, &codecenter.RedemptionAdminPayload{
+		Id: usedRed.Id, Name: "matrix-used-updated", Quota: 999, Status: common.RedemptionCodeStatusUsed,
+		BatchNo: "MUSED-" + suffix, CampaignName: campaignName, Channel: "matrix-channel",
+		SourcePlatform: "matrix-source", ExternalOrderNo: "MORD-USED-" + suffix, Notes: "used-matrix-note",
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, "matrix-used-updated", updatedUsed.Name)
+	assert.Equal(t, 9, updatedUsed.Quota)
+	assert.Equal(t, "mixed", updatedUsed.BenefitType)
+	assert.Equal(t, 2, updatedUsed.ConcurrencyValue)
+	assert.Equal(t, "MUSED-"+suffix, updatedUsed.BatchNo)
+	assert.Equal(t, "used-matrix-note", updatedUsed.Notes)
 }
 
 func assertUpgradeMatrixBackfill(t *testing.T) {
@@ -201,6 +262,12 @@ func assertUpgradeMatrixBackfill(t *testing.T) {
 	assert.Equal(t, "concurrency_stack", extRed.BenefitType)
 	assert.Equal(t, 2, extRed.ConcurrencyValue)
 	assert.Equal(t, int64(12345), extRed.BenefitExpiresAt)
+	assert.Equal(t, "MATRIX-BATCH-9101", extRed.BatchNo)
+	assert.Equal(t, "Matrix Campaign", extRed.CampaignName)
+	assert.Equal(t, "matrix-channel", extRed.Channel)
+	assert.Equal(t, "matrix-source", extRed.SourcePlatform)
+	assert.Equal(t, "MATRIX-ORDER-9101", extRed.ExternalOrderNo)
+	assert.Equal(t, "matrix legacy note", extRed.Notes)
 	var extRedCount int64
 	require.NoError(t, model.DB.Model(&codecenter.ExtRedemption{}).Where("redemption_id = ?", 9101).Count(&extRedCount).Error)
 	assert.Equal(t, int64(1), extRedCount)

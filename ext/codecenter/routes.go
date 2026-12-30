@@ -9,6 +9,7 @@ func RegisterAPIRoutes(api *gin.RouterGroup) {
 	if api == nil {
 		return
 	}
+	api.GET("/registration-code/required", middleware.CriticalRateLimit(), HandleRegistrationCodeRequired)
 	api.POST("/registration-code/validate", middleware.CriticalRateLimit(), HandleValidateRegistrationCode)
 	registerRegistrationCodeRoutes(api)
 	registerSubscriptionCodeRoutes(api)
@@ -117,6 +118,7 @@ func registerCodeCenterRoutes(api *gin.RouterGroup) {
 		route.POST("/redemptions/batch/status", HandleBatchUpdateRedemptionStatus)
 		route.GET("/subscription-plans/ext", HandleListSubscriptionPlanExts)
 		route.PUT("/subscription-plans/:id/ext", HandleUpdateSubscriptionPlanExt)
+		route.PUT("/registration-code-required", HandleUpdateRegistrationCodeRequired)
 	}
 }
 
