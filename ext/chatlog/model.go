@@ -1,5 +1,7 @@
 package chatlog
 
+import "github.com/QuantumNous/new-api/model"
+
 type ChatLog struct {
 	Id        int    `json:"id" gorm:"primaryKey;autoIncrement"`
 	RequestId string `json:"request_id" gorm:"type:varchar(64);index"`
@@ -23,8 +25,8 @@ type ChatLog struct {
 	ConversionChain string `json:"conversion_chain" gorm:"type:varchar(256)"`
 	RelayFormat     string `json:"relay_format" gorm:"type:varchar(32)"`
 
-	RequestBody  string `json:"request_body" gorm:"type:text"`
-	ResponseBody string `json:"response_body" gorm:"type:text"`
+	RequestBody  model.LongText `json:"request_body"`
+	ResponseBody model.LongText `json:"response_body"`
 
 	LatencyMs int64 `json:"latency_ms"`
 }

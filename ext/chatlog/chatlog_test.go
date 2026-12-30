@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -19,8 +20,23 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
+
+func TestChatLogBodyFieldsUseMySQLLongText(t *testing.T) {
+	db := &gorm.DB{Config: &gorm.Config{Dialector: mysql.New(mysql.Config{SkipInitializeWithVersion: true})}}
+	for _, name := range []string{"RequestBody", "ResponseBody"} {
+		field, found := reflect.TypeOf(ChatLog{}).FieldByName(name)
+		require.True(t, found, name)
+		dataTyper, ok := reflect.New(field.Type).Interface().(interface {
+			GormDBDataType(*gorm.DB, *schema.Field) string
+		})
+		require.True(t, ok, name)
+		assert.Equal(t, "longtext", dataTyper.GormDBDataType(db, nil), name)
+	}
+}
 
 func openChatLogTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
@@ -228,8 +244,8 @@ func TestRecordChatLogWritesDatabaseAndJSONL(t *testing.T) {
 	assert.Equal(t, "9,10", got.UsedChannels)
 	assert.Equal(t, "openai->claude", got.ConversionChain)
 	assert.Equal(t, "openai", got.RelayFormat)
-	assert.Equal(t, "hello", got.RequestBody)
-	assert.Equal(t, "猫"+chatLogTruncSuffix, got.ResponseBody)
+	assert.Equal(t, model.LongText("hello"), got.RequestBody)
+	assert.Equal(t, model.LongText("猫"+chatLogTruncSuffix), got.ResponseBody)
 	assert.EqualValues(t, 123, got.LatencyMs)
 
 	filename := filepath.Join(jsonlDir, "chat_"+time.Unix(got.CreatedAt, 0).Format("2006-01-02")+".jsonl")

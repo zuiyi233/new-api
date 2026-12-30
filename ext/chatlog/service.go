@@ -210,8 +210,8 @@ func RecordChatLog(params ChatLogParams) {
 		UsedChannels:    params.UsedChannels,
 		ConversionChain: params.ConversionChain,
 		RelayFormat:     params.RelayFormat,
-		RequestBody:     sanitizeChatLogBody(params.RequestBody),
-		ResponseBody:    sanitizeChatLogBody(params.ResponseBody),
+		RequestBody:     model.LongText(sanitizeChatLogBody(params.RequestBody)),
+		ResponseBody:    model.LongText(sanitizeChatLogBody(params.ResponseBody)),
 		LatencyMs:       params.LatencyMs,
 	}
 
