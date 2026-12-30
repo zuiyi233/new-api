@@ -23,6 +23,7 @@ import { BotProtectionSection } from './bot-protection-section'
 import { CustomOAuthSection } from './custom-oauth/custom-oauth-section'
 import { OAuthSection } from './oauth-section'
 import { PasskeySection } from './passkey-section'
+import { LOCAL_AUTH_SECTIONS } from '@/features/local-ext/settings/auth-sections'
 
 const AUTH_SECTIONS = [
   {
@@ -122,6 +123,7 @@ const AUTH_SECTIONS = [
       <CustomOAuthSection serverAddress={settings.ServerAddress} />
     ),
   },
+  ...LOCAL_AUTH_SECTIONS, // LOCAL-HOOK: fe_settings_sections
 ] as const
 
 export type AuthSectionId = (typeof AUTH_SECTIONS)[number]['id']

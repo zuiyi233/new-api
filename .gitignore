@@ -44,3 +44,16 @@ relaykit/relayconvert/chat_responses_live_local_test.go
 service/openaicompat/chat_responses_live_local_test.go
 go.work
 go.work.sum
+
+# Local ext rebuild artifacts (not tracked)
+build-artifacts/
+tmp/
+web/default/
+web/classic/
+__pycache__/
+*.pyc
+
+# Legacy selective-absorb archives stay local-only; not part of the new base.
+docs/二开功能梳理/0*.md
+docs/二开功能梳理/1*.md
+docs/二开功能梳理/2[0-4]*.md

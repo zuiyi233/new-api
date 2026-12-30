@@ -17,8 +17,13 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
+	"github.com/gin-gonic/gin"
 	"golang.org/x/net/proxy"
 )
+
+var LocalProxyResolver = func(c *gin.Context, fallbackProxy string) string { return fallbackProxy }                         // LOCAL-HOOK: egress_proxy
+var LocalEgressAfterDo = func(c *gin.Context, resp *http.Response, err error) {}                                            // LOCAL-HOOK: egress_proxy
+var LocalTaskProxyResolver = func(channelID int, fallbackProxy string) (string, func()) { return fallbackProxy, func() {} } // LOCAL-HOOK: egress_proxy
 
 var (
 	httpClient              *http.Client

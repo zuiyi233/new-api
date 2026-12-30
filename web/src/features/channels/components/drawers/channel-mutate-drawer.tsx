@@ -249,6 +249,7 @@ import {
 import { ChannelPluginConfigFields } from './channel-plugin-config-fields'
 import { ChannelProviderPicker } from './channel-provider-picker'
 import { ChannelRequestPluginsField } from './channel-request-plugins-field'
+import { LocalChannelPolicyFields } from '@/features/local-ext/channel-policy/channel-policy-fields'
 import { PluginCredentialPanel } from './plugin-credential-panel'
 import {
   ChannelApiAccessSection,
@@ -5346,6 +5347,11 @@ export function ChannelMutateDrawer({
               {formContent}
             </form>
           </Form>
+
+          {/* LOCAL-HOOK: fe_channel_drawer_ext */}
+          {isEditing && channelId && (
+            <LocalChannelPolicyFields channelId={channelId} models={formValues.models || ''} />
+          )}
 
           <SheetFooter className={sideDrawerFooterClassName()}>
             {showProviderPicker && providerTarget ? (

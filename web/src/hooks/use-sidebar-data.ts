@@ -42,6 +42,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { SidebarBadges, SidebarData } from '@/components/layout/types'
 import { ROLE } from '@/lib/roles'
+import { localExtNavGroups } from '@/lib/local-ext-nav'
 
 /**
  * Root navigation groups for the application sidebar.
@@ -187,6 +188,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
           },
         ],
       },
+      ...localExtNavGroups(t), // LOCAL-HOOK: fe_sidebar
     ],
   }
 }

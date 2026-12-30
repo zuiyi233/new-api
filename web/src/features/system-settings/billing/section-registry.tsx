@@ -23,6 +23,7 @@ import { PricingSection } from '../general/pricing-section'
 import { QuotaSettingsSection } from '../general/quota-settings-section'
 import { PaymentSettingsSection } from '../integrations/payment-settings-section'
 import { RatioSettingsCard } from '../models/ratio-settings-card'
+import { LOCAL_BILLING_SECTIONS } from '@/features/local-ext/settings/billing-sections'
 import type { BillingSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 
@@ -206,6 +207,7 @@ const BILLING_SECTIONS = [
       />
     ),
   },
+  ...LOCAL_BILLING_SECTIONS, // LOCAL-HOOK: fe_settings_sections
 ] as const
 
 export type BillingSectionId = (typeof BILLING_SECTIONS)[number]['id']

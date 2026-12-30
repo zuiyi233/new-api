@@ -20,6 +20,8 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/controller"
+	"github.com/QuantumNous/new-api/ext"
+	_ "github.com/QuantumNous/new-api/ext/all"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
@@ -65,6 +67,7 @@ func main() {
 		common.FatalLog(common.LogText("failed to initialize resources: %s", err.Error()))
 		return
 	}
+	ext.RegisterEarlyHooks() // LOCAL-HOOK: main_init
 
 	common.SysLog(common.LogText("New API %s started", common.Version))
 	if os.Getenv("GIN_MODE") != "debug" {
@@ -191,6 +194,11 @@ func main() {
 	// schedules and executes them. Master-only execution and the UpdateTask
 	// switch are enforced inside the runner and each handler's Enabled().
 	controller.RegisterScheduledSystemTasks()
+	if err := ext.StartJobs(context.Background()); err != nil { // LOCAL-HOOK: main_init
+		common.FatalLog("ext jobs failed: " + err.Error())
+		return
+	}
+	defer ext.StopJobs() // LOCAL-HOOK: main_init
 	service.StartSystemTaskRunner()
 
 	shutdown := accountingShutdown{
@@ -484,6 +492,7 @@ func InitResources() error {
 			common.SysError(common.LogText("failed to migrate sensitive words: %s", err.Error()))
 		}
 	}
+	ext.RegisterConfig() // LOCAL-HOOK: main_init
 	model.InitOptionMap()
 
 	// 清理旧的磁盘缓存文件
@@ -492,6 +501,9 @@ func InitResources() error {
 	// Initialize SQL Database
 	err = model.InitLogDB()
 	if err != nil {
+		return err
+	}
+	if err := ext.Migrate(context.Background()); err != nil { // LOCAL-HOOK: main_init
 		return err
 	}
 

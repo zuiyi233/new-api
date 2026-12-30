@@ -23,6 +23,7 @@ import { WorkerSettingsSection } from '../integrations/worker-settings-section'
 import { LogSettingsSection } from '../maintenance/log-settings-section'
 import { PerformanceSection } from '../maintenance/performance-section'
 import { UpdateCheckerSection } from '../maintenance/update-checker-section'
+import { LOCAL_OPERATIONS_SECTIONS } from '@/features/local-ext/settings/operations-sections'
 import type { OperationsSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 
@@ -154,6 +155,7 @@ const OPERATIONS_SECTIONS = [
       />
     ),
   },
+  ...LOCAL_OPERATIONS_SECTIONS, // LOCAL-HOOK: fe_settings_sections
 ] as const
 
 export type OperationsSectionId = (typeof OPERATIONS_SECTIONS)[number]['id']

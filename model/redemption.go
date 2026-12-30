@@ -133,6 +133,8 @@ func GetRedemptionById(id int) (*Redemption, error) {
 	return &redemption, err
 }
 
+var LocalRedeemExtraGrant = func(tx *gorm.DB, userId int, redemption *Redemption) error { return nil } // LOCAL-HOOK: code_redeem
+
 func Redeem(key string, userId int) (quota int, err error) {
 	if key == "" {
 		return 0, errors.New("redemption code not provided")
@@ -174,11 +176,20 @@ func Redeem(key string, userId int) (quota int, err error) {
 		if result.RowsAffected == 0 {
 			return errors.New("redemption code already used")
 		}
+		if err := LocalRedeemExtraGrant(tx, userId, redemption); err != nil { // LOCAL-HOOK: code_redeem
+			return err
+		}
+		if redemption.Quota <= 0 { // LOCAL-HOOK: code_redeem
+			return nil
+		}
 		return creditTopUpQuota(tx, userId, redemption.Quota, nil)
 	})
 	if err != nil {
 		common.SysError(common.LogText("redemption failed: %s", err.Error()))
 		return 0, ErrRedeemFailed
+	}
+	if redemption.Quota <= 0 { // LOCAL-HOOK: code_redeem
+		return 0, nil
 	}
 	syncCreditUserQuotaCache(userId, redemption.Quota, common.LogText("redemption"))
 	RecordLog(userId, LogTypeTopup, common.NewMessage("Topped up {{quota}} with a redemption code, code ID {{id}}", map[string]any{"quota": logger.FormatQuota(redemption.Quota), "id": redemption.Id}))

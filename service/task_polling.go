@@ -299,6 +299,8 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 		return err
 	}
 	proxy := ch.GetSetting().Proxy
+	proxy, releaseProxy := LocalTaskProxyResolver(ch.Id, proxy) // LOCAL-HOOK: egress_proxy
+	defer releaseProxy()                                        // LOCAL-HOOK: egress_proxy
 	baseURL := ch.GetBaseURL()
 	if baseURL == "" {
 		baseURL = constant.GetChannelBaseURL(ch.Type)
@@ -562,6 +564,8 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		baseURL = ch.GetBaseURL()
 	}
 	proxy := ch.GetSetting().Proxy
+	proxy, releaseProxy := LocalTaskProxyResolver(ch.Id, proxy) // LOCAL-HOOK: egress_proxy
+	defer releaseProxy()                                        // LOCAL-HOOK: egress_proxy
 
 	task := taskM[taskId]
 	if task == nil {

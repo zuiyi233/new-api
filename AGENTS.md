@@ -2,6 +2,43 @@
 
 Keep replies to what the task needs; leave out unrequested asides and suggestions.
 
+## LOCAL-ADAPT — 本 fork 的上游直跟与二开分层架构（自 2026-12-29 基座切换日起生效）
+
+本仓库是 QuantumNous/new-api 的直跟定制 fork，自 2026-12-29 起废止旧的 selective absorb（选择性吸收）模式。
+现行治理方案见 `docs/二开功能梳理/25-上游基座直跟与二开插件化重建方案-主文档.md` 与 `25f` SOP。
+
+### 1. 上游同步方式（默认 merge，禁止 selective absorb 与 `-s ours`）
+
+- **允许且默认使用 `git merge v1.0.0-rc.XX`（或 `git merge upstream/main` 的指定 commit）直接合并上游代码**。
+  旧文档（`docs/二开功能梳理/00`–`24`）中的“禁止 git merge upstream”“`web/default` 不参与上游合并”“selective port 三批吸收”均属于历史档案，**对当前代码不再适用**。
+- **严禁 `git merge -s ours`、严禁对上游 tag merge 使用 `-X ours` / `-X theirs` 整树策略、严禁手工把上游提交抄写成一批 `absorb(...)` 提交**。
+- 紧急修复上游已合入 `main` 但未发 tag 的单提交时，使用 `git cherry-pick -x <上游原始SHA>`，不要手工重写。
+- 二开边界受 CI 脚本 `scripts/check-local-boundary.sh`（逻辑在 `scripts/check_local_boundary.py`）与 `ext/UPSTREAM_BASE` 强制保护，提交前必须通过。
+
+### 2. 二开三原则（新功能开发必须遵守）
+
+1. **优先官方 JS 插件**（能插件化绝不写 Go）：自定义渠道（Provider part，type 61 渠道绑定 `settings.task_plugin_key`，配置在 `plugin_config`）、请求/响应处理（transform part）写在 `plugins/ext/<key>/plugin.js`。开发前必须完整阅读上游 `pluginkit/v1.md`。本地插件源码放在 `plugins/ext/`，不要修改上游 `plugins/embed.go` 和 `plugins/tasks/` 内置插件目录（需要改内置行为时另建插件 key 或在后台配置覆盖）。
+2. **其次 `ext/` 隔离 Go 模块**（插件沙箱装不下的业务：自有表、管理路由、定时任务、自定义后台页）：
+   - 放在 `ext/<module>/`，实现 `ext/module.go` 的 `Module` 接口并在 `ext/all/all.go` 注册。
+   - 模块自带 `Models()` 和幂等 `Migrate`（仅 master 执行），定时任务实现上游 `service.ScheduledSystemTaskHandler` 用 `service.RegisterSystemTaskHandler` 注册（多节点 DB lease 去重），配置优先注册 `config.GlobalConfig` 分层配置（`<configName>.<field>`），跨节点内存刷新用 `service.RegisterSyncTopic` / `model.BumpSyncTopic`。
+   - 复用生产现有表时必须显式写 `TableName()` 锁死原表名，绝不 Drop/重命名旧表旧列。`ext` 内 `FOR UPDATE` 行锁按 SQLite 跳过 + MySQL/PG `clause.Locking` 处理（`model.lockForUpdate` 未导出，外部包不可用）。
+   - `ext` 内可使用上游 `model.DB`、`middleware`、`common.Marshal/Unmarshal` 等；路由尽量挂在 `/api/ext/<module>/...` 或确认不与上游（含 `registerDashboardWrite` POST 别名）冲突的路径上，必须通过路由冲突测试。
+3. **最后才是上游核心文件的 `LOCAL-HOOK` 微钩子**：只有在选路/结算/错误主链无法外置的极少数场景，才允许在上游文件插入 1–5 行调用 `ext` 函数（或包级回调变量赋值，避免 `model`/`service` 反向 import `ext` 业务包造成循环依赖）。每处必须紧邻 `// LOCAL-HOOK: <tag>`，且文件、函数、行数上限必须在 `docs/二开功能梳理/25d` §4 白名单中。禁止在核心文件里写业务逻辑。
+
+### 3. 前端与构建链（上游 `web/` + Bun + 7 语）
+
+- 唯一前端是上游 `web/`（React 19 + Rsbuild + Base UI + TanStack Router + Bun 1.4.4）。`web/default` 与 `web/classic` 已退役，禁止重建或恢复。
+- 本地前端组件放在 `web/src/features/local-ext/`，本地路由文件放在 `web/src/routes/` 下对应路径（仅允许纯新增、不覆盖上游已有路由文件）；菜单与设置分区通过 `25e` §4 登记的少量 `LOCAL-HOOK` 点接入。
+- 调用后端 API 使用上游 `@/lib/api` 的 api 实例，不得重写 `lib/api.ts` 或本地自定义 auth/refresh/OAuth 流程。
+- 包管理器与脚本统一用 **Bun**（在 `web/` 目录下）：`bun install --frozen-lockfile`、`bun run build`、`bun run typecheck`（`bun check -b`）、`bun run lint`（oxlint）、`bun run test`（vitest）。禁止在 `web/` 使用 npm 生成 `package-lock.json`。
+- **i18n 为 7 语**：`en`、`zh`、`zh-TW`、`fr`、`ru`、`ja`、`vi`（含 zh-TW，禁止删除）。key 为英文源串，通过 `scripts/local-ext-i18n-sync.mjs` 与上游 `bun run i18n:sync` 维护。
+- 后端 Go embed 路径为上游 `web/dist`；本地开发跑 `go build` 前需确保 `web/dist` 已构建（与上游 Dockerfile 顺序一致）。
+
+### 4. 独立 Go 子模块与账务
+
+- `relaykit/`、`pluginkit/`、`tokenkit/` 与上游保持 100% 一致，禁止为本地二开修改这三个子模块（CI 零 diff 校验）。
+- 账务引擎 100% 使用上游 `service.BillingSession` + `model` 结算/预扣接口（`quota_settlement` / `quota_reserve`），禁止在本地另起平行预扣/结算表体系。任何账务规则差异按 `docs/二开功能梳理/25b` 的白名单微钩子或外围幂等补偿任务实现。
+
 ## Overview
 
 This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI providers (OpenAI, Claude, Gemini, Azure, AWS Bedrock, etc.) behind a unified API, with user management, billing, rate limiting, and an admin dashboard.

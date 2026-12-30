@@ -21,6 +21,7 @@ import { SSRFSection } from '../request-limits/ssrf-section'
 import { TokenLimitSection } from '../request-limits/token-limit-section'
 import type { SecuritySettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { LOCAL_SECURITY_SECTIONS } from '@/features/local-ext/settings/security-sections'
 
 const SECURITY_SECTIONS = [
   {
@@ -77,6 +78,7 @@ const SECURITY_SECTIONS = [
       />
     ),
   },
+  ...LOCAL_SECURITY_SECTIONS, // LOCAL-HOOK: fe_settings_sections
 ] as const
 
 export type SecuritySectionId = (typeof SECURITY_SECTIONS)[number]['id']

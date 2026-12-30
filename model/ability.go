@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -269,6 +270,10 @@ func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters
 			filtered = append(filtered, ability)
 		}
 	}
+	allowed := LocalCandidateFilter(channelIds, modelName, time.Now())  // LOCAL-HOOK: route_filter_db
+	filtered = slices.DeleteFunc(filtered, func(ability Ability) bool { // LOCAL-HOOK: route_filter_db
+		return !slices.Contains(allowed, ability.ChannelId) // LOCAL-HOOK: route_filter_db
+	}) // LOCAL-HOOK: route_filter_db
 	return filtered
 }
 

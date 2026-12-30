@@ -24,6 +24,7 @@ var channelsIDM map[int]*Channel                     // all channels include dis
 // path-aware selection avoids re-parsing JSON per request. Refreshed on full sync.
 var channel2advancedCustomConfig map[int]*kitdto.AdvancedCustomConfig
 var channelSyncLock sync.RWMutex
+var LocalCandidateFilter = func(ids []int, modelName string, now time.Time) []int { return ids } // LOCAL-HOOK: route_filter
 
 // channelCacheReloadLock runs one channel cache reload at a time, so a reload
 // that read the database earlier never publishes over a later one.
@@ -152,11 +153,13 @@ func GetRandomSatisfiedChannel(
 
 	// First, try to find channels with the exact model name.
 	channels, _ := filterCandidateIDs(group2model2channels[group][model], model, filters)
+	channels = LocalCandidateFilter(channels, model, time.Now()) // LOCAL-HOOK: route_filter
 
 	// If no channels found, try to find channels with the normalized model name.
 	if len(channels) == 0 {
 		normalizedModel := ratio_setting.RoutingMatchModelName(model)
 		channels, _ = filterCandidateIDs(group2model2channels[group][normalizedModel], model, filters)
+		channels = LocalCandidateFilter(channels, model, time.Now()) // LOCAL-HOOK: route_filter
 	}
 
 	if len(channels) == 0 {
