@@ -13,11 +13,11 @@ Keep replies to what the task needs; leave out unrequested asides and suggestion
   旧文档（`docs/二开功能梳理/00`–`24`）中的“禁止 git merge upstream”“`web/default` 不参与上游合并”“selective port 三批吸收”均属于历史档案，**对当前代码不再适用**。
 - **严禁 `git merge -s ours`、严禁对上游 tag merge 使用 `-X ours` / `-X theirs` 整树策略、严禁手工把上游提交抄写成一批 `absorb(...)` 提交**。
 - 紧急修复上游已合入 `main` 但未发 tag 的单提交时，使用 `git cherry-pick -x <上游原始SHA>`，不要手工重写。
-- 二开边界受 CI 脚本 `scripts/check-local-boundary.sh`（逻辑在 `scripts/check_local_boundary.py`）与 `ext/UPSTREAM_BASE` 强制保护，提交前必须通过。
+- 二开边界受 CI 脚本 `scripts/check-local-boundary.sh`（逻辑在 `scripts/check_local_boundary.py`）与 `ext/UPSTREAM_BASE` 强制保护，提交前必须通过。本机未强制设置 `core.hooksPath` 时，每次提交/合并前必须手动运行 `python scripts/check_local_boundary.py --base "$(cat ext/UPSTREAM_BASE)"`（暂存区用 `--staged`），不得使用 `--no-verify`。
 
 ### 2. 二开三原则（新功能开发必须遵守）
 
-1. **优先官方 JS 插件**（能插件化绝不写 Go）：自定义渠道（Provider part，type 61 渠道绑定 `settings.task_plugin_key`，配置在 `plugin_config`）、请求/响应处理（transform part）写在 `plugins/ext/<key>/plugin.js`。开发前必须完整阅读上游 `pluginkit/v1.md`。本地插件源码放在 `plugins/ext/`，不要修改上游 `plugins/embed.go` 和 `plugins/tasks/` 内置插件目录（需要改内置行为时另建插件 key 或在后台配置覆盖）。
+1. **优先官方 JS 插件**（能插件化绝不写 Go）：自定义渠道（Provider part，type 61 渠道绑定 `setting.task_plugin_key`（`Channel.Setting`/`dto.ChannelSettings`），`plugin_config`/`plugin_routes` 在 `settings`（`Channel.OtherSettings`/`dto.ChannelOtherSettings`））、请求/响应处理（transform part）写在 `plugins/ext/<key>/plugin.js`。开发前必须完整阅读上游 `pluginkit/v1.md`。本地插件源码放在 `plugins/ext/`，不要修改上游 `plugins/embed.go` 和 `plugins/tasks/` 内置插件目录（需要改内置行为时另建插件 key 或在后台配置覆盖）。
 2. **其次 `ext/` 隔离 Go 模块**（插件沙箱装不下的业务：自有表、管理路由、定时任务、自定义后台页）：
    - 放在 `ext/<module>/`，实现 `ext/module.go` 的 `Module` 接口并在 `ext/all/all.go` 注册。
    - 模块自带 `Models()` 和幂等 `Migrate`（仅 master 执行），定时任务实现上游 `service.ScheduledSystemTaskHandler` 用 `service.RegisterSystemTaskHandler` 注册（多节点 DB lease 去重），配置优先注册 `config.GlobalConfig` 分层配置（`<configName>.<field>`），跨节点内存刷新用 `service.RegisterSyncTopic` / `model.BumpSyncTopic`。

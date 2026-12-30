@@ -110,7 +110,7 @@ git switch main && git merge --no-ff merge/upstream-v1.0.0-rc.54
 1. **新增/修改文件路径白名单**：任何被修改（M）或新增（A）的文件，路径必须命中：
    - `ext/` 下全部文件；
    - `plugins/ext/` 下全部文件、`plugins/ext_*_test.go`（`plugins/` 下我们新增的测试文件）；
-   - `scripts/check-local-boundary.sh` 及 `scripts/check_local_boundary*.py`、`scripts/local-ext-i18n-sync.mjs`；
+   - `scripts/check-local-boundary.sh` 及 `scripts/check_local_boundary*.py`、`scripts/local-ext-i18n-sync.mjs`、`scripts/ext-cutover/**`；
    - `docs/二开功能梳理/**`、`ext/UPSTREAM_BASE`（单文件，内容仅为一行上游 commit SHA）、`.githooks/pre-commit`（仅允许改成本边界脚本调用；同时上游若有 `.githooks` 相关文件一律恢复上游，不得留 `symbol-map`）；
    - `web/src/features/local-ext/**` 全部文件；
    - `web/src/routes/_authenticated/` 下**显式枚举**的新增路由文件（如 `welfare.tsx`、`lottery.tsx`、`token-usage/index.tsx`、`code-center/index.tsx` 等，实施时把精确列表写进脚本常量，杜绝任意加路由文件）；
@@ -137,6 +137,7 @@ git switch main && git merge --no-ff merge/upstream-v1.0.0-rc.54
 - Python 脚本内所有 `subprocess.run([...], capture_output=True)` 均使用**列表传参**（不走 shell 字符串拼接），显式指定 `encoding="utf-8", errors="replace"`，并给 git 命令加 `-c core.quotepath=false`（避免中文路径被转义成 `"\346..."` 导致白名单误判！这是本次盘点实测踩过的坑，写进脚本注释）。
 - 输出：PASS 打印各分类文件数与总 `LOCAL-HOOK` 行数；FAIL 按文件列出“路径 / 违规类型（非白名单 M / relaykit 改动 / 缺 LOCAL-HOOK 标记 / 净增超上限 / 删除上游行超上限 / 受保护版权头删除）”，exit code 1。
 - **本机钩子启用**：新分支生效时移除旧的 `scripts/symbol-map.go` 钩子引用，`.githooks/pre-commit` 改为调用 `python3 scripts/check_local_boundary.py --staged`（默认读 `ext/UPSTREAM_BASE`）。CI（GitHub Actions 或本地合并检查流程）在合并前显式跑 `python3 scripts/check_local_boundary.py --base "$(cat ext/UPSTREAM_BASE)"`。
+- **手动执行边界脚本要求**：仓库不擅自修改用户全局 `core.hooksPath`，也不假设 pre-commit 钩子已启用；因此每次提交/合并前必须由操作者手动执行 `python scripts/check_local_boundary.py --base "$(cat ext/UPSTREAM_BASE)"`，提交暂存区前再用临时 `GIT_INDEX_FILE` 执行 `--staged` 校验，禁止使用 `--no-verify` 绕过。
 
 ## 4. 根 `AGENTS.md` 与 `06` 文档红线的切换改写（防止新会话 AI 又走回老路）
 
@@ -170,7 +171,7 @@ git switch main && git merge --no-ff merge/upstream-v1.0.0-rc.54
 
 ### 2. 二开三原则（新功能开发必须遵守）
 
-1. **优先官方 JS 插件**（能插件化绝不写 Go）：自定义渠道（Provider part，type 61 渠道绑定 `settings.task_plugin_key`，配置在 `plugin_config`）、请求/响应处理（transform part）写在 `plugins/ext/<key>/plugin.js`。开发前必须完整阅读上游 `pluginkit/v1.md`。本地插件源码放在 `plugins/ext/`，不要修改上游 `plugins/embed.go` 和 `plugins/tasks/` 内置插件目录（需要改内置行为时另建插件 key 或在后台配置覆盖）。
+1. **优先官方 JS 插件**（能插件化绝不写 Go）：自定义渠道（Provider part，type 61 渠道绑定 `setting.task_plugin_key`（`Channel.Setting`/`dto.ChannelSettings`），`plugin_config`/`plugin_routes` 在 `settings`（`Channel.OtherSettings`/`dto.ChannelOtherSettings`））、请求/响应处理（transform part）写在 `plugins/ext/<key>/plugin.js`。开发前必须完整阅读上游 `pluginkit/v1.md`。本地插件源码放在 `plugins/ext/`，不要修改上游 `plugins/embed.go` 和 `plugins/tasks/` 内置插件目录（需要改内置行为时另建插件 key 或在后台配置覆盖）。
 2. **其次 `ext/` 隔离 Go 模块**（插件沙箱装不下的业务：自有表、管理路由、定时任务、自定义后台页）：
    - 放在 `ext/<module>/`，实现 `ext/module.go` 的 `Module` 接口并在 `ext/all/all.go` 注册。
    - 模块自带 `Models()` 和幂等 `Migrate`（仅 master 执行），定时任务实现上游 `service.ScheduledSystemTaskHandler` 用 `service.RegisterSystemTaskHandler` 注册（多节点 DB lease 去重），配置优先注册 `config.GlobalConfig` 分层配置（`<configName>.<field>`），跨节点内存刷新用 `service.RegisterSyncTopic` / `model.BumpSyncTopic`。
@@ -262,7 +263,7 @@ git switch main && git merge --no-ff merge/upstream-v1.0.0-rc.54
    - **操作步骤**：
      a. 五节点摘除流量（`docker compose stop`），确认无新请求写入（再次执行 25b 的停写确认）。
      b. 记录故障期间（切换上线到回滚停机之间）产生的 `logs`（type=2/5）与 `top_ups` 增量清单到 `build-artifacts/rollback-billing-window-<ts>.json`（**不要直接恢复切换前数据库备份！** 否则会把切换窗口内用户真实充值和消费冲掉，造成更大资损！）。
-     c. 将 5 台容器回退到旧镜像（type 64 `vllm-sr` 旧镜像还要用！所以**如果切换当晚同时把 `vllm-sr` 迁移到了 type 61，回滚脚本必须把 `vllm-sr` 那 2 个渠道的 `type` 和 `setting`/`settings` 用备份 JSON 恢复回 64**——这就是把两条渠道迁移的恢复 SQL 提前写进回滚脚本的原因！）。
+     c. 先确认所有新基座进程已停止（含仅启动过的 161 master 与任何 slave），再执行 `scripts/ext-cutover/stage1-vllmsr-rollback-{mysql,pg}.sql`，按 `channels_vllmsr_backup_20261230` 把 `vllm-sr` 渠道的 `type`/`setting`/`settings`/`base_url`/`models` 恢复回 `type=64` 并核对 postcheck；**确认所有目标渠道已恢复 `type=64` 后**，才可启动旧镜像并恢复流量，旧镜像启动后补做一次 `vllm-sr` 冒烟。
      d. 旧镜像启动（旧代码所需的旧表、旧列从未被删除或重命名，全部原样在位！）。
      e. **差额补账**：用备份快照对比窗口内真实充值/消费/预扣，在 `161` 跑只读对账脚本算出每个受影响钱包/订阅的净差额，生成人工复核清单后一次性补差（窗口仅几分钟且低峰，记录数少，可精确人工核对补平）。
      f. 恢复入口流量，观察 30 分钟确认正常，并写复盘文档归档。
