@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/ext/concurrency"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -1227,4 +1228,70 @@ func TestRegistrationCodeRequiredEndpoint(t *testing.T) {
 	var stored model.Option
 	require.NoError(t, env.db.First(&stored, "key = ?", registrationCodeRequiredOption).Error)
 	assert.Equal(t, "false", stored.Value)
+}
+
+func TestRegistrationCodeRequiredUpdateRequiresRootAuth(t *testing.T) {
+	env := setupTestEnv(t)
+	require.NoError(t, env.db.AutoMigrate(&model.Option{}, &model.UserSession{}, &model.AuditLog{}))
+	require.NoError(t, i18n.Init())
+	previousSecret := common.SessionSecret
+	common.SessionSecret = "codecenter-root-auth-test-secret"
+	t.Cleanup(func() { common.SessionSecret = previousSecret })
+
+	common.OptionMapRWMutex.Lock()
+	previousOptions := common.OptionMap
+	common.OptionMap = map[string]string{registrationCodeRequiredOption: "false"}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previousOptions
+		common.OptionMapRWMutex.Unlock()
+	})
+	require.NoError(t, env.db.Create(&model.Option{Key: registrationCodeRequiredOption, Value: "false"}).Error)
+
+	admin := createTestUser(t, env, "regadmin", 0)
+	require.NoError(t, env.db.Model(&model.User{}).Where("id = ?", admin.Id).Updates(map[string]any{
+		"role": common.RoleAdminUser, "auth_version": 1,
+	}).Error)
+	root := createTestUser(t, env, "regroot", 0)
+	require.NoError(t, env.db.Model(&model.User{}).Where("id = ?", root.Id).Updates(map[string]any{
+		"role": common.RoleRootUser, "auth_version": 1,
+	}).Error)
+	adminBundle, err := service.CreateLoginSession(admin.Id, "password", "127.0.0.1", "codecenter-test")
+	require.NoError(t, err)
+	rootBundle, err := service.CreateLoginSession(root.Id, "password", "127.0.0.1", "codecenter-test")
+	require.NoError(t, err)
+
+	router := gin.New()
+	RegisterAPIRoutes(router.Group("/api"))
+	request := func(method, target, token, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, bytes.NewBufferString(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	adminResp := request(http.MethodPut, "/api/code-center/registration-code-required", adminBundle.AccessToken, `{"registration_code_required":true}`)
+	assert.Equal(t, http.StatusForbidden, adminResp.Code)
+	assert.False(t, registrationCodeRequired())
+
+	rootResp := request(http.MethodPut, "/api/code-center/registration-code-required", rootBundle.AccessToken, `{"registration_code_required":true}`)
+	require.Equal(t, http.StatusOK, rootResp.Code, rootResp.Body.String())
+	payload := decodeResponse(t, rootResp)
+	require.Equal(t, true, payload["success"])
+	assert.True(t, registrationCodeRequired())
+	var stored model.Option
+	require.NoError(t, env.db.First(&stored, "key = ?", registrationCodeRequiredOption).Error)
+	assert.Equal(t, "true", stored.Value)
+
+	publicResp := request(http.MethodGet, "/api/registration-code/required", "", "")
+	require.Equal(t, http.StatusOK, publicResp.Code)
+	publicPayload := decodeResponse(t, publicResp)
+	data, ok := publicPayload["data"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, true, data["registration_code_required"])
 }

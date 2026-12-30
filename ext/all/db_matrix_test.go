@@ -130,8 +130,11 @@ func assertFreshMatrixBehavior(t *testing.T) {
 	require.NoError(t, model.DB.First(&quotaUserRow, quotaUser.Id).Error)
 	assert.Equal(t, 15, quotaUserRow.Quota)
 
-	// H8: chain downgrade only when the last subscription expires, resolving to
-	// the chain root from all expired transitions.
+	// H8: chain downgrade runs only when no active upgraded subscription
+	// remains, using the subscriptions due in this expiration round. A
+	// sequential second round that expires only B keeps g1 (matching the old
+	// line, which also reads only current active due rows); expiring A and B in
+	// the same round resolves to the chain root g0.
 	chainUser := &model.User{Username: "matrix-chain-" + suffix, Password: "x", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "g2", AffCode: "MC" + suffix}
 	require.NoError(t, model.DB.Create(chainUser).Error)
 	subA := &model.UserSubscription{UserId: chainUser.Id, Status: "active", EndTime: now - 10, PrevUserGroup: "g0", UpgradeGroup: "g1"}

@@ -16,12 +16,14 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/ext/billingguard"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/go-redis/redis/v8"
@@ -237,6 +239,200 @@ func waitBillingContractRefunds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	require.NoError(t, service.WaitBillingRefunds(ctx))
+}
+
+type billingContractAPIResponse struct {
+	Success bool   `json:"success"`
+	Message string `json:"message"`
+}
+
+func TestBillingContractT9RefundFailureCompensationGuardrail(t *testing.T) {
+	db := setupBillingContractDB(t, 8)
+	require.NoError(t, db.AutoMigrate(
+		&model.Log{},
+		&model.UserSession{},
+		&model.AuditLog{},
+		&billingguard.BillingCompensationTask{},
+	))
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	require.NoError(t, client.Ping(context.Background()).Err())
+	common.RedisEnabled = true
+	common.RDB = client
+	t.Cleanup(func() {
+		_ = client.Close()
+		common.RedisEnabled = false
+		common.RDB = nil
+	})
+	previousSecret := common.SessionSecret
+	common.SessionSecret = "billing-contract-t9-root-auth-test-secret"
+	t.Cleanup(func() { common.SessionSecret = previousSecret })
+
+	admin := newBillingContractUser(t, db, 100)
+	require.NoError(t, db.Model(&model.User{}).Where("id = ?", admin.Id).Update("role", common.RoleAdminUser).Error)
+	root := newBillingContractUser(t, db, 100)
+	require.NoError(t, db.Model(&model.User{}).Where("id = ?", root.Id).Update("role", common.RoleRootUser).Error)
+	adminBundle, err := service.CreateLoginSession(admin.Id, "password", "127.0.0.1", "billing-contract-t9")
+	require.NoError(t, err)
+	rootBundle, err := service.CreateLoginSession(root.Id, "password", "127.0.0.1", "billing-contract-t9")
+	require.NoError(t, err)
+
+	engine := gin.New()
+	billingguard.New().RegisterAPIRoutes(engine.Group("/api"))
+	request := func(method, target, token, body string) (*httptest.ResponseRecorder, billingContractAPIResponse) {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		var response billingContractAPIResponse
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+		return rec, response
+	}
+	loadTask := func(id int) billingguard.BillingCompensationTask {
+		var task billingguard.BillingCompensationTask
+		require.NoError(t, db.First(&task, id).Error)
+		return task
+	}
+
+	cases := []struct {
+		name                    string
+		preference              string
+		initialQuota            int
+		quotaAfterPreConsume    int
+		quotaAfterCompensation  int
+		useSubscription         bool
+		failOnSubscriptionModel bool
+	}{
+		{name: "wallet", preference: "wallet_only", initialQuota: 1000, quotaAfterPreConsume: 900, quotaAfterCompensation: 1000},
+		{name: "subscription", preference: "subscription_only", initialQuota: 0, quotaAfterPreConsume: 0, quotaAfterCompensation: 100, useSubscription: true, failOnSubscriptionModel: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			user := newBillingContractUser(t, db, tc.initialQuota)
+			key := billingContractKey("t9-" + tc.name + "-token")
+			token := newBillingContractToken(t, db, user.Id, key, 5_000, false)
+			var sub *model.UserSubscription
+			if tc.useSubscription {
+				_, sub = newBillingContractSubscription(t, db, user.Id, 1_000, 0, false, time.Hour)
+			}
+			_, err := model.GetUserCache(user.Id)
+			require.NoError(t, err)
+			_, err = model.GetTokenByKey(key, false)
+			require.NoError(t, err)
+
+			requestID := billingContractKey("t9-" + tc.name + "-req")
+			c := newBillingContractContext()
+			info := newBillingContractInfo(user.Id, token.Id, key, requestID, tc.preference, false)
+			require.Nil(t, service.PreConsumeBilling(c, 100, info))
+			require.NotNil(t, info.Billing)
+			require.True(t, info.Billing.NeedsRefund())
+			assert.Equal(t, tc.quotaAfterPreConsume, reloadBillingContractUser(t, db, user.Id).Quota)
+			if sub != nil {
+				assert.Equal(t, int64(100), reloadBillingContractSubscription(t, db, sub.Id).AmountUsed)
+			}
+
+			injectedErr := errors.New("injected refund sql failure")
+			callbackName := billingContractKey("fail-refund-update")
+			updates := db.Callback().Update()
+			require.NoError(t, updates.After("gorm:update").Before("gorm:commit_or_rollback_transaction").Register(callbackName, func(tx *gorm.DB) {
+				if tc.failOnSubscriptionModel {
+					if _, ok := tx.Statement.Model.(*model.UserSubscription); ok {
+						tx.AddError(injectedErr)
+					}
+					return
+				}
+				if _, ok := tx.Statement.Model.(*model.User); ok {
+					tx.AddError(injectedErr)
+				}
+			}))
+			info.Billing.Refund(c)
+			waitBillingContractRefunds(t)
+			require.NoError(t, updates.Remove(callbackName))
+
+			assert.False(t, info.Billing.NeedsRefund())
+			assert.Equal(t, tc.quotaAfterPreConsume, reloadBillingContractUser(t, db, user.Id).Quota)
+			if sub != nil {
+				assert.Equal(t, int64(100), reloadBillingContractSubscription(t, db, sub.Id).AmountUsed)
+				record := reloadBillingContractPreConsume(t, db, requestID)
+				assert.Equal(t, "consumed", record.Status)
+			}
+			var refundLogCount int64
+			require.NoError(t, db.Model(&model.Log{}).Where("request_id = ? AND type = ?", requestID, model.LogTypeRefund).Count(&refundLogCount).Error)
+			assert.Zero(t, refundLogCount)
+
+			require.NoError(t, db.Create(&model.Log{
+				UserId:    user.Id,
+				TokenId:   token.Id,
+				CreatedAt: common.GetTimestamp(),
+				Type:      model.LogTypeError,
+				Content:   "injected upstream failure after refund SQL failure",
+				ModelName: "billing-contract-model",
+				RequestId: requestID,
+				Other:     `{"error_code":"upstream_error","error_type":"upstream_error","status_code":502,"request_path":"/v1/chat/completions"}`,
+			}).Error)
+			var errorLogCount int64
+			require.NoError(t, db.Model(&model.Log{}).Where("request_id = ? AND type = ?", requestID, model.LogTypeError).Count(&errorLogCount).Error)
+			assert.Equal(t, int64(1), errorLogCount)
+
+			created, scanned, err := billingguard.AuditRecentFailedRequests(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, 1, created)
+			assert.GreaterOrEqual(t, scanned, 1)
+			var tasks []billingguard.BillingCompensationTask
+			require.NoError(t, db.Where("request_id = ?", requestID).Find(&tasks).Error)
+			require.Len(t, tasks, 1)
+			task := tasks[0]
+			assert.Equal(t, billingguard.CompensationStatusUnverifiedCandidate, task.Status)
+			assert.Zero(t, task.Amount)
+
+			created, _, err = billingguard.AuditRecentFailedRequests(context.Background())
+			require.NoError(t, err)
+			assert.Zero(t, created)
+			var taskCount int64
+			require.NoError(t, db.Model(&billingguard.BillingCompensationTask{}).Where("request_id = ?", requestID).Count(&taskCount).Error)
+			assert.Equal(t, int64(1), taskCount)
+
+			executePath := fmt.Sprintf("/api/ext/billingguard/compensation-tasks/%d/execute", task.Id)
+			adminExecute, _ := request(http.MethodPost, executePath, adminBundle.AccessToken, `{"notes":"admin execute"}`)
+			assert.Equal(t, http.StatusForbidden, adminExecute.Code)
+			assert.Equal(t, billingguard.CompensationStatusUnverifiedCandidate, loadTask(task.Id).Status)
+
+			confirmPath := fmt.Sprintf("/api/ext/billingguard/compensation-tasks/%d/confirm", task.Id)
+			confirmResp, confirmBody := request(http.MethodPost, confirmPath, rootBundle.AccessToken, `{"amount":100,"notes":"t9 confirmed"}`)
+			require.Equal(t, http.StatusOK, confirmResp.Code, confirmResp.Body.String())
+			require.True(t, confirmBody.Success, confirmBody.Message)
+			confirmed := loadTask(task.Id)
+			assert.Equal(t, billingguard.CompensationStatusConfirmed, confirmed.Status)
+			assert.Equal(t, 100, confirmed.Amount)
+
+			cached, err := model.GetUserCache(user.Id)
+			require.NoError(t, err)
+			assert.Equal(t, tc.quotaAfterPreConsume, cached.Quota)
+			cacheKey := fmt.Sprintf("user:%d", user.Id)
+			server.HSet(cacheKey, "QuotaGeneration", "t9-generation")
+			assert.Equal(t, fmt.Sprintf("%d", tc.quotaAfterPreConsume), server.HGet(cacheKey, "Quota"))
+
+			executeResp, executeBody := request(http.MethodPost, executePath, rootBundle.AccessToken, `{"notes":"t9 executed"}`)
+			require.Equal(t, http.StatusOK, executeResp.Code, executeResp.Body.String())
+			require.True(t, executeBody.Success, executeBody.Message)
+			executed := loadTask(task.Id)
+			assert.Equal(t, billingguard.CompensationStatusExecuted, executed.Status)
+			assert.Equal(t, root.Id, executed.ExecutedBy)
+			assert.Equal(t, tc.quotaAfterCompensation, reloadBillingContractUser(t, db, user.Id).Quota)
+			assert.Equal(t, fmt.Sprintf("%d", tc.quotaAfterCompensation), server.HGet(cacheKey, "Quota"))
+			assert.Equal(t, "t9-generation", server.HGet(cacheKey, "QuotaGeneration"))
+
+			repeatResp, repeatBody := request(http.MethodPost, executePath, rootBundle.AccessToken, `{"notes":"t9 repeat"}`)
+			require.Equal(t, http.StatusOK, repeatResp.Code, repeatResp.Body.String())
+			assert.False(t, repeatBody.Success)
+			assert.Equal(t, tc.quotaAfterCompensation, reloadBillingContractUser(t, db, user.Id).Quota)
+			assert.Equal(t, fmt.Sprintf("%d", tc.quotaAfterCompensation), server.HGet(cacheKey, "Quota"))
+			assert.Equal(t, billingguard.CompensationStatusExecuted, loadTask(task.Id).Status)
+		})
+	}
 }
 
 // TestRealRedisQuotaCacheMatchesDatabase exercises the live Redis quota

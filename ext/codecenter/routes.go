@@ -118,7 +118,7 @@ func registerCodeCenterRoutes(api *gin.RouterGroup) {
 		route.POST("/redemptions/batch/status", HandleBatchUpdateRedemptionStatus)
 		route.GET("/subscription-plans/ext", HandleListSubscriptionPlanExts)
 		route.PUT("/subscription-plans/:id/ext", HandleUpdateSubscriptionPlanExt)
-		route.PUT("/registration-code-required", HandleUpdateRegistrationCodeRequired)
+		route.PUT("/registration-code-required", middleware.RootAuth(), HandleUpdateRegistrationCodeRequired)
 	}
 }
 

@@ -77,7 +77,21 @@ func (*Module) RegisterAPIRoutes(api *gin.RouterGroup) {
 	admin := api.Group("/ext/legal")
 	admin.Use(middleware.AdminAuth())
 	admin.GET("/documents", handleGetDocuments)
-	admin.PUT("/documents", handleUpdateDocuments)
+	admin.PUT("/documents", middleware.RootAuth(), handleUpdateDocuments)
+}
+
+const internalLegalHintMarker = "后台配置时应作为"
+
+func publicLegalContent(content string) string {
+	lines := strings.Split(content, "\n")
+	filtered := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if strings.Contains(line, internalLegalHintMarker) {
+			continue
+		}
+		filtered = append(filtered, line)
+	}
+	return strings.TrimSpace(strings.Join(filtered, "\n"))
 }
 
 func handlePolicy(optionKey string) gin.HandlerFunc {
@@ -85,7 +99,7 @@ func handlePolicy(optionKey string) gin.HandlerFunc {
 		common.OptionMapRWMutex.RLock()
 		content := common.OptionMap[optionKey]
 		common.OptionMapRWMutex.RUnlock()
-		serveRevalidatedJSON(c, content)
+		serveRevalidatedJSON(c, publicLegalContent(content))
 	}
 }
 

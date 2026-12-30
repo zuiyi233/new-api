@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -62,6 +64,151 @@ func TestLegalPolicyRoutes(t *testing.T) {
 		router.ServeHTTP(w2, req2)
 		assert.Equal(t, http.StatusNotModified, w2.Code)
 	}
+}
+
+func TestLegalPublicContentFiltersInternalHints(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	preserveLegalOptionMap(t)
+	rawRefund := "  # Refund\n\nPublic line\n后台配置时应作为内部运营提示\nTail line  \n"
+	replaceLegalOptionMap(map[string]string{
+		RefundPolicyOption:         rawRefund,
+		UsagePolicyOption:          "后台配置时应作为",
+		ServiceSpecificTermsOption: " \n\t ",
+	})
+	router := gin.New()
+	New().RegisterAPIRoutes(router.Group("/api"))
+	fetchPolicy := func(path string) (string, string) {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusOK, w.Code)
+		var body publicContentResponse
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &body))
+		require.True(t, body.Success)
+		etag := w.Header().Get("ETag")
+		require.NotEmpty(t, etag)
+		return body.Data, etag
+	}
+
+	const wantRefund = "# Refund\n\nPublic line\nTail line"
+	refund, refundETag := fetchPolicy("/api/refund-policy")
+	assert.Equal(t, wantRefund, refund)
+	assert.Equal(t, common.ETagFor("public-content", wantRefund), refundETag)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/refund-policy", nil)
+	req.Header.Set("If-None-Match", refundETag)
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusNotModified, w.Code)
+
+	replaceLegalOptionMap(map[string]string{
+		RefundPolicyOption: "  # Refund\n\nPublic line\n后台配置时应作为另一条内部提示\nTail line  \n",
+	})
+	sameRefund, sameETag := fetchPolicy("/api/refund-policy")
+	assert.Equal(t, wantRefund, sameRefund)
+	assert.Equal(t, refundETag, sameETag)
+
+	replaceLegalOptionMap(map[string]string{
+		RefundPolicyOption:         "# Refund\n\nChanged public line",
+		UsagePolicyOption:          "后台配置时应作为",
+		ServiceSpecificTermsOption: " \n\t ",
+	})
+	changedRefund, changedETag := fetchPolicy("/api/refund-policy")
+	assert.Equal(t, "# Refund\n\nChanged public line", changedRefund)
+	assert.NotEqual(t, refundETag, changedETag)
+
+	usage, _ := fetchPolicy("/api/usage-policy")
+	assert.Equal(t, "", usage)
+	terms, _ := fetchPolicy("/api/service-specific-terms")
+	assert.Equal(t, "", terms)
+
+	enabledRecorder := httptest.NewRecorder()
+	router.ServeHTTP(enabledRecorder, httptest.NewRequest(http.MethodGet, "/api/ext/legal/enabled", nil))
+	require.Equal(t, http.StatusOK, enabledRecorder.Code)
+	var enabledBody struct {
+		Success bool            `json:"success"`
+		Data    map[string]bool `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(enabledRecorder.Body.Bytes(), &enabledBody))
+	require.True(t, enabledBody.Success)
+	assert.True(t, enabledBody.Data["usage_policy"])
+	assert.False(t, enabledBody.Data["service_specific_terms"])
+}
+
+func TestLegalAdminWriteRequiresRootAuth(t *testing.T) {
+	db := setupLegalTestDB(t)
+	preserveLegalOptionMap(t)
+	rawRefund := "# Refund\n\nPublic line\n后台配置时应作为内部运营提示\n"
+	replaceLegalOptionMap(map[string]string{
+		RefundPolicyOption:         rawRefund,
+		UsagePolicyOption:          "usage",
+		ServiceSpecificTermsOption: "terms",
+	})
+	require.NoError(t, i18n.Init())
+	previousSecret := common.SessionSecret
+	common.SessionSecret = "legal-root-auth-test-secret"
+	t.Cleanup(func() { common.SessionSecret = previousSecret })
+
+	createUser := func(username string, role int) model.User {
+		user := model.User{
+			Username:    username,
+			Password:    "password123",
+			Role:        role,
+			Status:      common.UserStatusEnabled,
+			Group:       "default",
+			AuthVersion: 1,
+			AffCode:     "AFF" + username,
+		}
+		require.NoError(t, db.Create(&user).Error)
+		return user
+	}
+	admin := createUser("legal-admin", common.RoleAdminUser)
+	root := createUser("legal-root", common.RoleRootUser)
+	adminBundle, err := service.CreateLoginSession(admin.Id, "password", "127.0.0.1", "legal-test")
+	require.NoError(t, err)
+	rootBundle, err := service.CreateLoginSession(root.Id, "password", "127.0.0.1", "legal-test")
+	require.NoError(t, err)
+
+	router := gin.New()
+	New().RegisterAPIRoutes(router.Group("/api"))
+	request := func(method, target, token, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	getResp := request(http.MethodGet, "/api/ext/legal/documents", adminBundle.AccessToken, "")
+	require.Equal(t, http.StatusOK, getResp.Code, getResp.Body.String())
+	var getBody struct {
+		Success bool              `json:"success"`
+		Data    map[string]string `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(getResp.Body.Bytes(), &getBody))
+	require.True(t, getBody.Success)
+	assert.Equal(t, rawRefund, getBody.Data["refund_policy"])
+
+	adminWrite := request(http.MethodPut, "/api/ext/legal/documents", adminBundle.AccessToken, `{"refund_policy":"admin change"}`)
+	assert.Equal(t, http.StatusForbidden, adminWrite.Code)
+	assert.Equal(t, rawRefund, readLegalDocuments().RefundPolicy)
+
+	rootWrite := request(http.MethodPut, "/api/ext/legal/documents", rootBundle.AccessToken, `{"refund_policy":"root updated"}`)
+	require.Equal(t, http.StatusOK, rootWrite.Code, rootWrite.Body.String())
+	var rootBody struct {
+		Success bool              `json:"success"`
+		Message string            `json:"message"`
+		Data    map[string]string `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(rootWrite.Body.Bytes(), &rootBody))
+	require.True(t, rootBody.Success, rootBody.Message)
+	assert.Equal(t, "root updated", rootBody.Data["refund_policy"])
+	assert.Equal(t, "root updated", readLegalDocuments().RefundPolicy)
+	var stored model.Option
+	require.NoError(t, db.First(&stored, "key = ?", RefundPolicyOption).Error)
+	assert.Equal(t, "root updated", stored.Value)
 }
 
 func TestLegalEnabledRoute(t *testing.T) {
@@ -316,7 +463,13 @@ func setupLegalTestDB(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SystemTask{}))
+	require.NoError(t, db.AutoMigrate(
+		&model.Option{},
+		&model.SystemTask{},
+		&model.User{},
+		&model.UserSession{},
+		&model.AuditLog{},
+	))
 
 	previousDB, previousLogDB := model.DB, model.LOG_DB
 	previousMainType, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()

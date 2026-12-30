@@ -49,12 +49,12 @@ func ResolveExpiredSubscriptionDowngrade(tx *gorm.DB, userId int, now int64, cur
 	return target, nil
 }
 
-// ResolveDowngradeTarget resolves the downgrade target group from the full set
-// of expired subscriptions for a user. An explicit downgrade_group (latest
-// end_time, then largest id) takes precedence; otherwise the prev -> upgrade
-// chain is walked back to its unique base group, and the base group is only
-// used when currentGroup sits on the unique terminal group. Any ambiguity
-// returns fallback.
+// ResolveDowngradeTarget resolves the downgrade target group from the provided
+// expired subscriptions for the current expiration round. An explicit
+// downgrade_group (latest end_time, then largest id) takes precedence;
+// otherwise the prev -> upgrade chain is walked back to its unique base group,
+// and the base group is only used when currentGroup sits on the unique terminal
+// group. Any ambiguity returns fallback.
 func ResolveDowngradeTarget(subs []model.UserSubscription, currentGroup, fallback string) string {
 	var latestExplicitGroup string
 	var latestEndTime int64
