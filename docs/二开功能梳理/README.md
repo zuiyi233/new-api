@@ -18,11 +18,12 @@
 
 ## 旧档案说明（00–24）
 
-`00`–`24` 是旧 selective absorb 时代的历史档案，**仅保留在本机作为旧功能行为参考，不纳入新分支 git 跟踪**（已由 `.gitignore` 忽略），不再作为开发约束。其中关于“禁止 merge 上游”“主力前端为 `web/default`”“`service/relayconvert` 为权威转换层”“本地无 zh-TW/npm”等描述均已过时；如与 25 系列或 `AGENTS.md` 冲突，以现行规范为准。
+`00`–`24` 是旧 selective absorb 时代的历史档案，除保留的 `06-上游同步溯源与二开边界.md`（其 §4 已加废止注记）外，**仅保留在本机作为旧功能行为参考，不纳入新分支 git 跟踪**（已由 `.gitignore` 忽略），不再作为开发约束。其中关于“禁止 merge 上游”“主力前端为 `web/default`”“`service/relayconvert` 为权威转换层”“本地无 zh-TW/npm”等描述均已过时；如与 25 系列或 `AGENTS.md` 冲突，以现行规范为准。
 
 ## 维护约定
 
 - 文档先行、事实核验：新台账必须给出可验证的文件路径/commit/命令证据。
+- 上游跟版与切换规则：按 [25 主文档](25-上游基座直跟与二开插件化重建方案-主文档.md) 与 [25f SOP](25f-Git直跟上游SOP-CI门禁与验证发布.md) 执行；旧 `06` 文档 §4 的禁止 merge / selective port 治理已废止，仅作历史档案。
 - 基线记录：新线基座 SHA 写入根目录 `ext/UPSTREAM_BASE`，每次 merge 上游后更新并记录跟版指标。
 - 计费规则不可绕：涉及计费/结算/退款/usage 的实现必须先完整阅读 `.agents/rules/billing.md` 与 `pkg/billingexpr/expr.md`。
 - 品牌保护：`new-api` / `QuantumNous` 名称、版权头、module 归属受项目政策绝对保护。

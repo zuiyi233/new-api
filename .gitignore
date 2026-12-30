@@ -54,6 +54,8 @@ __pycache__/
 *.pyc
 
 # Legacy selective-absorb archives stay local-only; not part of the new base.
+# Keep 06 tracked because its section 4 carries the deprecation notice for the old redline.
 docs/二开功能梳理/0*.md
+!docs/二开功能梳理/06-上游同步溯源与二开边界.md
 docs/二开功能梳理/1*.md
 docs/二开功能梳理/2[0-4]*.md
