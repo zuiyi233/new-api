@@ -17,8 +17,23 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
-import type { LegalDocumentResponse } from './types'
+import type {
+  LegalApiResponse,
+  LegalDocumentResponse,
+  LegalDocuments,
+  LegalDocumentsUpdate,
+  LegalEnabledStatus,
+} from './types'
+
+export const EMPTY_LEGAL_ENABLED_STATUS: LegalEnabledStatus = {
+  user_agreement: false,
+  privacy_policy: false,
+  refund_policy: false,
+  usage_policy: false,
+  service_specific_terms: false,
+}
 
 // These documents drop the client's global `Cache-Control: no-store` so the
 // browser can keep an ETag and the server can answer 304, matching the
@@ -43,4 +58,41 @@ export async function getServiceSpecificTerms(): Promise<LegalDocumentResponse> 
     { headers: { 'Cache-Control': null } }
   )
   return res.data
+}
+
+export async function getLegalEnabled(): Promise<LegalEnabledStatus> {
+  const res = await api.get<LegalApiResponse<LegalEnabledStatus>>(
+    '/api/ext/legal/enabled',
+    {
+      skipAuthRefresh: true,
+      skipErrorHandler: true,
+    }
+  )
+  const payload = requireServerSuccess(res.data)
+  return payload.data ?? EMPTY_LEGAL_ENABLED_STATUS
+}
+
+export async function getLegalDocuments(): Promise<LegalDocuments> {
+  const res = await api.get<LegalApiResponse<LegalDocuments>>(
+    '/api/ext/legal/documents'
+  )
+  const payload = requireServerSuccess(res.data)
+  if (!payload.data) {
+    throw new Error('Failed to load legal documents')
+  }
+  return payload.data
+}
+
+export async function updateLegalDocuments(
+  documents: LegalDocumentsUpdate
+): Promise<LegalDocuments> {
+  const res = await api.put<LegalApiResponse<LegalDocuments>>(
+    '/api/ext/legal/documents',
+    documents
+  )
+  const payload = requireServerSuccess(res.data)
+  if (!payload.data) {
+    throw new Error('Failed to save legal documents')
+  }
+  return payload.data
 }

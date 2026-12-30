@@ -151,7 +151,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
           },
           {
             title: t('Redemption Codes'),
-            url: '/redemption-codes',
+            url: '/code-center/redemptions', // LOCAL-HOOK: fe_sidebar
             icon: Ticket,
           },
           {

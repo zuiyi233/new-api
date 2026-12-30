@@ -48,6 +48,7 @@ import { LegalConsent } from '@/features/auth/components/legal-consent'
 import { OAuthProviders } from '@/features/auth/components/oauth-providers'
 import { registerFormSchema } from '@/features/auth/constants'
 import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
+import { RegistrationCodeField, useRegistrationCodeGate } from '@/features/local-ext/registration-code' // LOCAL-HOOK: fe_signup_registration_code
 import { useEmailVerification } from '@/features/auth/hooks/use-email-verification'
 import { useTurnstile } from '@/features/auth/hooks/use-turnstile'
 import {
@@ -104,6 +105,7 @@ export function SignUpForm({
     name: 'confirmPassword',
   })
 
+  const registrationCodeGate = useRegistrationCodeGate() // LOCAL-HOOK: fe_signup_registration_code
   const emailValue = form.watch('email')
   const registrationEnabled =
     status?.register_enabled ?? status?.data?.register_enabled ?? true
@@ -165,6 +167,11 @@ export function SignUpForm({
       return
     }
 
+    if (registrationCodeGate.required && !registrationCodeGate.code.trim()) { // LOCAL-HOOK: fe_signup_registration_code
+      toast.error(t('Registration code is required'))
+      return
+    }
+
     // Validate email verification if required
     if (emailVerificationRequired) {
       if (!data.email) {
@@ -187,6 +194,7 @@ export function SignUpForm({
         password: data.password,
         email: data.email || undefined,
         verification_code: verificationCode || undefined,
+        registration_code: registrationCodeGate.code.trim() || undefined, // LOCAL-HOOK: fe_signup_registration_code
         aff_code: getAffiliateCode(),
         turnstile: turnstileToken,
       })
@@ -414,6 +422,13 @@ export function SignUpForm({
         {...props}
       >
         {passwordFields}
+        {passwordRegisterEnabled ? ( // LOCAL-HOOK: fe_signup_registration_code
+          <RegistrationCodeField
+            required={registrationCodeGate.required}
+            value={registrationCodeGate.code}
+            onChange={registrationCodeGate.setCode}
+          />
+        ) : null}
         <LegalConsent
           status={status}
           checked={agreedToLegal}

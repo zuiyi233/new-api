@@ -33,6 +33,12 @@ export const redemptionSchema = z.object({
   concurrency_mode: z.string().default(''),
   concurrency_value: z.number().default(0),
   benefit_expires_at: z.number().default(0),
+  batch_no: z.string().default(''),
+  campaign_name: z.string().default(''),
+  channel: z.string().default(''),
+  source_platform: z.string().default(''),
+  external_order_no: z.string().default(''),
+  notes: z.string().default(''),
 })
 
 export type Redemption = z.infer<typeof redemptionSchema>
@@ -51,6 +57,11 @@ export interface GetRedemptionsParams {
   status?: string
   availability?: string
   benefit_type?: string
+  batch_no?: string
+  campaign_name?: string
+  channel?: string
+  source_platform?: string
+  external_order_no?: string
   created_by?: string
   created_from?: number
   created_to?: number

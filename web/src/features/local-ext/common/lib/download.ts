@@ -29,13 +29,19 @@ export function downloadTextAsFile(content: string, filename: string): void {
   URL.revokeObjectURL(url)
 }
 
+export function csvCell(value: unknown): string {
+  let text = String(value ?? '')
+  if (/^[=+\-@\t\r]/.test(text)) {
+    text = `'${text}`
+  }
+  return `"${text.replaceAll('"', '""')}"`
+}
+
 export function exportRowsToCSV<T extends object>(
   rows: T[],
   columns: { key: keyof T; label: string }[],
   filename: string
 ): void {
-  const csvCell = (value: unknown) =>
-    `"${String(value ?? '').replaceAll('"', '""')}"`
   const headerRow = columns.map((col) => csvCell(col.label)).join(',')
   const dataRows = rows.map((row) =>
     columns.map((col) => csvCell(row[col.key])).join(',')

@@ -45,7 +45,7 @@ import {
   CODE_IMPORT_TEMPLATES,
   type CodeImportTemplateKey,
 } from '../lib/code-import-template'
-import { downloadTextAsFile } from '../lib/download'
+import { csvCell, downloadTextAsFile } from '../lib/download'
 
 type CodeImportRowError = {
   row?: number
@@ -198,8 +198,6 @@ export function CodeCsvImportDrawer(props: CodeCsvImportDrawerProps) {
       toast.error(t('No CSV template configured'))
       return
     }
-    const csvCell = (value: unknown) =>
-      `"${String(value ?? '').replaceAll('"', '""')}"`
     const headerRow = template.columns.map((col) => csvCell(col)).join(',')
     const dataRows = template.rows.map((row) => {
       const record = row as Record<string, unknown>

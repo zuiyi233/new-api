@@ -39,6 +39,7 @@ import { Route as PricingIndexRouteImport } from './routes/pricing/index'
 import { Route as RankingsIndexRouteImport } from './routes/rankings/index'
 import { Route as SetupIndexRouteImport } from './routes/setup/index'
 import { Route as authUserResetRouteImport } from './routes/(auth)/user/reset'
+import { Route as AuthenticatedBillingGuardIndexRouteImport } from './routes/_authenticated/billing-guard/index'
 import { Route as AuthenticatedChannelsIndexRouteImport } from './routes/_authenticated/channels/index'
 import { Route as AuthenticatedChatLogsIndexRouteImport } from './routes/_authenticated/chat-logs/index'
 import { Route as AuthenticatedChatChatIdRouteImport } from './routes/_authenticated/chat/$chatId'
@@ -239,6 +240,12 @@ const authUserResetRoute = authUserResetRouteImport.update({
   path: '/user/reset',
   getParentRoute: () => authRouteRoute,
 } as any)
+const AuthenticatedBillingGuardIndexRoute =
+  AuthenticatedBillingGuardIndexRouteImport.update({
+    id: '/billing-guard/',
+    path: '/billing-guard/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedChannelsIndexRoute =
   AuthenticatedChannelsIndexRouteImport.update({
     id: '/channels/',
@@ -573,6 +580,7 @@ export interface FileRoutesByFullPath {
   '/models/$section': typeof AuthenticatedModelsSectionRoute
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
+  '/billing-guard/': typeof AuthenticatedBillingGuardIndexRoute
   '/channels/': typeof AuthenticatedChannelsIndexRoute
   '/chat-logs/': typeof AuthenticatedChatLogsIndexRoute
   '/code-center/': typeof AuthenticatedCodeCenterIndexRoute
@@ -652,6 +660,7 @@ export interface FileRoutesByTo {
   '/models/$section': typeof AuthenticatedModelsSectionRoute
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
+  '/billing-guard': typeof AuthenticatedBillingGuardIndexRoute
   '/channels': typeof AuthenticatedChannelsIndexRoute
   '/chat-logs': typeof AuthenticatedChatLogsIndexRoute
   '/code-center': typeof AuthenticatedCodeCenterIndexRoute
@@ -735,6 +744,7 @@ export interface FileRoutesById {
   '/_authenticated/models/$section': typeof AuthenticatedModelsSectionRoute
   '/_authenticated/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/_authenticated/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
+  '/_authenticated/billing-guard/': typeof AuthenticatedBillingGuardIndexRoute
   '/_authenticated/channels/': typeof AuthenticatedChannelsIndexRoute
   '/_authenticated/chat-logs/': typeof AuthenticatedChatLogsIndexRoute
   '/_authenticated/code-center/': typeof AuthenticatedCodeCenterIndexRoute
@@ -817,6 +827,7 @@ export interface FileRouteTypes {
     | '/models/$section'
     | '/usage-logs/$section'
     | '/usage-logs/audit'
+    | '/billing-guard/'
     | '/channels/'
     | '/chat-logs/'
     | '/code-center/'
@@ -896,6 +907,7 @@ export interface FileRouteTypes {
     | '/models/$section'
     | '/usage-logs/$section'
     | '/usage-logs/audit'
+    | '/billing-guard'
     | '/channels'
     | '/chat-logs'
     | '/code-center'
@@ -978,6 +990,7 @@ export interface FileRouteTypes {
     | '/_authenticated/models/$section'
     | '/_authenticated/usage-logs/$section'
     | '/_authenticated/usage-logs/audit'
+    | '/_authenticated/billing-guard/'
     | '/_authenticated/channels/'
     | '/_authenticated/chat-logs/'
     | '/_authenticated/code-center/'
@@ -1255,6 +1268,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/user/reset'
       preLoaderRoute: typeof authUserResetRouteImport
       parentRoute: typeof authRouteRoute
+    }
+    '/_authenticated/billing-guard/': {
+      id: '/_authenticated/billing-guard/'
+      path: '/billing-guard'
+      fullPath: '/billing-guard/'
+      preLoaderRoute: typeof AuthenticatedBillingGuardIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/channels/': {
       id: '/_authenticated/channels/'
@@ -1711,6 +1731,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedModelsSectionRoute: typeof AuthenticatedModelsSectionRoute
   AuthenticatedUsageLogsSectionRoute: typeof AuthenticatedUsageLogsSectionRoute
   AuthenticatedUsageLogsAuditRoute: typeof AuthenticatedUsageLogsAuditRoute
+  AuthenticatedBillingGuardIndexRoute: typeof AuthenticatedBillingGuardIndexRoute
   AuthenticatedChannelsIndexRoute: typeof AuthenticatedChannelsIndexRoute
   AuthenticatedChatLogsIndexRoute: typeof AuthenticatedChatLogsIndexRoute
   AuthenticatedCodeCenterIndexRoute: typeof AuthenticatedCodeCenterIndexRoute
@@ -1753,6 +1774,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedModelsSectionRoute: AuthenticatedModelsSectionRoute,
   AuthenticatedUsageLogsSectionRoute: AuthenticatedUsageLogsSectionRoute,
   AuthenticatedUsageLogsAuditRoute: AuthenticatedUsageLogsAuditRoute,
+  AuthenticatedBillingGuardIndexRoute: AuthenticatedBillingGuardIndexRoute,
   AuthenticatedChannelsIndexRoute: AuthenticatedChannelsIndexRoute,
   AuthenticatedChatLogsIndexRoute: AuthenticatedChatLogsIndexRoute,
   AuthenticatedCodeCenterIndexRoute: AuthenticatedCodeCenterIndexRoute,

@@ -35,6 +35,7 @@ export const orderClaimAdminSearchSchema = z.object({
   page: z.number().optional().catch(1),
   pageSize: z.number().optional().catch(10),
   filter: z.string().optional().catch(''),
+  claim_status: z.array(z.enum(ORDER_CLAIM_STATUS_VALUES)).optional().catch([]),
   claimId: z.number().optional().catch(undefined),
   autoOpen: z
     .union([z.boolean(), z.string(), z.number()])

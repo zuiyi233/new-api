@@ -24,6 +24,10 @@ import {
   redemptionQuotaForSubmit,
   resolveRedemptionDetailResult,
 } from '../redemption-detail'
+import {
+  transformFormDataToPayload,
+  transformRedemptionToFormDefaults,
+} from '../redemption-form'
 
 function makeRedemption(id: number, quota: number): Redemption {
   return {
@@ -41,6 +45,12 @@ function makeRedemption(id: number, quota: number): Redemption {
     concurrency_mode: '',
     concurrency_value: 0,
     benefit_expires_at: 0,
+    batch_no: '',
+    campaign_name: '',
+    channel: '',
+    source_platform: '',
+    external_order_no: '',
+    notes: '',
   }
 }
 
@@ -238,5 +248,34 @@ describe('redemptionQuotaForSubmit', () => {
         rowId: undefined,
       })
     ).toBe(3000000)
+  })
+})
+
+
+describe('redemption metadata form roundtrip', () => {
+  test('preserves the six operational metadata fields', () => {
+    const redemption: Redemption = {
+      ...makeRedemption(9, 100),
+      batch_no: 'BATCH-9',
+      campaign_name: 'Campaign 9',
+      channel: 'wechat',
+      source_platform: 'taobao',
+      external_order_no: 'ORDER-9',
+      notes: 'metadata note',
+    }
+    const form = transformRedemptionToFormDefaults(redemption)
+    expect(form.batch_no).toBe('BATCH-9')
+    expect(form.campaign_name).toBe('Campaign 9')
+    expect(form.channel).toBe('wechat')
+    expect(form.source_platform).toBe('taobao')
+    expect(form.external_order_no).toBe('ORDER-9')
+    expect(form.notes).toBe('metadata note')
+    const payload = transformFormDataToPayload(form)
+    expect(payload.batch_no).toBe('BATCH-9')
+    expect(payload.campaign_name).toBe('Campaign 9')
+    expect(payload.channel).toBe('wechat')
+    expect(payload.source_platform).toBe('taobao')
+    expect(payload.external_order_no).toBe('ORDER-9')
+    expect(payload.notes).toBe('metadata note')
   })
 })

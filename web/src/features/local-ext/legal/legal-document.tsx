@@ -59,6 +59,16 @@ function isLikelyHtml(value: string) {
   return /<\/?[a-z][\s\S]*>/i.test(value)
 }
 
+const INTERNAL_LEGAL_HINT_MARKER = '后台配置时应作为'
+
+function stripInternalLegalHints(content: string) {
+  return content
+    .split('\n')
+    .filter((line) => !line.includes(INTERNAL_LEGAL_HINT_MARKER))
+    .join('\n')
+    .trim()
+}
+
 type LegalSection = {
   id: string
   title: string
@@ -207,9 +217,11 @@ export function LegalDocument({
   })
 
   const rawContent = data?.data?.trim() ?? ''
-  const hasContent = rawContent.length > 0
-  const isUrl = hasContent && isValidUrl(rawContent)
-  const isHtml = hasContent && !isUrl && isLikelyHtml(rawContent)
+  const isUrl = rawContent.length > 0 && isValidUrl(rawContent)
+  const isHtml = rawContent.length > 0 && !isUrl && isLikelyHtml(rawContent)
+  const content =
+    isUrl || isHtml ? rawContent : stripInternalLegalHints(rawContent)
+  const hasContent = content.length > 0
   const success = data?.success ?? false
   const tone = getDocumentTone(queryKey)
 
@@ -292,7 +304,7 @@ export function LegalDocument({
     return (
       <PublicLayout>
         <FormattedLegalDocument
-          content={rawContent}
+          content={content}
           fallbackTitle={title}
           queryKey={queryKey}
         />

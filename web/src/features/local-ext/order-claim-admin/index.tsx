@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import { CheckCircle2, Eye } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -36,6 +36,7 @@ import { createServerError } from '@/lib/server-error-message'
 
 import { getAllClaims } from './api'
 import { ReviewClaimDialog } from './components/review-claim-dialog'
+import { ORDER_CLAIM_STATUS_VALUES } from './constants'
 import type { GetOrderClaimsAdminParams, OrderClaimAdmin } from './types'
 
 function getClaimStatusVariant(status?: string): StatusVariant {
@@ -190,6 +191,8 @@ export function OrderClaimAdmin() {
   const {
     globalFilter,
     onGlobalFilterChange,
+    columnFilters,
+    onColumnFiltersChange,
     pagination,
     onPaginationChange,
     ensurePageInRange,
@@ -197,6 +200,9 @@ export function OrderClaimAdmin() {
   } = useLocalTableUrlState({
     pagination: { defaultPage: 1, defaultPageSize: isMobile ? 10 : 20 },
     globalFilter: { enabled: true, key: 'filter' },
+    columnFilters: [
+      { columnId: 'claim_status', searchKey: 'claim_status', type: 'array' },
+    ],
   })
 
   const searchRecord = search as Record<string, unknown>
@@ -231,6 +237,7 @@ export function OrderClaimAdmin() {
       pagination.pageIndex + 1,
       pagination.pageSize,
       globalFilter,
+      columnFilters,
     ],
     queryFn: async () => {
       const params: GetOrderClaimsAdminParams = {
@@ -240,6 +247,16 @@ export function OrderClaimAdmin() {
       const keyword = globalFilter?.trim()
       if (keyword) {
         params.keyword = keyword
+      }
+      for (const filter of columnFilters) {
+        if (filter.id !== 'claim_status' || filter.value == null) continue
+        const values = Array.isArray(filter.value)
+          ? filter.value
+          : [filter.value]
+        const status = values.map((value) => String(value)).find(Boolean)
+        if (status) {
+          params.claim_status = status
+        }
       }
       const result = await getAllClaims(params)
       if (!result.success) {
@@ -286,6 +303,14 @@ export function OrderClaimAdmin() {
   }
 
   const columns = useOrderClaimsAdminColumns(openReview, onCopyCode)
+  const claimStatusOptions = useMemo(
+    () =>
+      ORDER_CLAIM_STATUS_VALUES.map((value) => ({
+        label: t(getClaimStatusLabelKey(value)),
+        value,
+      })),
+    [t]
+  )
 
   const { table } = useDataTable({
     data: tableData,
@@ -295,7 +320,8 @@ export function OrderClaimAdmin() {
     pagination,
     onPaginationChange,
     onGlobalFilterChange,
-    columnFilters: [],
+    columnFilters,
+    onColumnFiltersChange,
     manualPagination: true,
     manualFiltering: true,
     totalCount: data?.total ?? 0,
@@ -319,6 +345,14 @@ export function OrderClaimAdmin() {
           toolbarProps={{
             searchPlaceholder: t('Filter claims...'),
             searchDebounceMs: 500,
+            filters: [
+              {
+                columnId: 'claim_status',
+                title: t('Status'),
+                options: claimStatusOptions,
+                singleSelect: true,
+              },
+            ],
           }}
         />
       </SectionPageLayout.Content>

@@ -38,7 +38,7 @@ import { copyToClipboard } from '@/lib/copy-to-clipboard'
 import { formatTimestampToDate } from '@/lib/format'
 import { createServerError } from '@/lib/server-error-message'
 
-import { downloadTextAsFile } from '../lib/download'
+import { csvCell, downloadTextAsFile } from '../lib/download'
 
 type BatchSummary = {
   batch_no: string
@@ -147,7 +147,7 @@ export function CodeBatchSummaryDialog(props: BatchSummaryDialogProps) {
             if (key === 'latest_created_at' && item[key]) {
               value = formatTimestampToDate(item[key])
             }
-            return `"${String(value).replaceAll('"', '""')}"`
+            return csvCell(value)
           })
           .join(',')
       ),

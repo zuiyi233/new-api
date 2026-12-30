@@ -442,6 +442,10 @@ export function OIDCHubClientsSection() {
           </Button>
         </div>
 
+        <div className='rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300'>
+          {t('OIDC audit events are written to server logs only and are not persisted in the audit log table.')}
+        </div>
+
         {isLoading && (
           <div className='text-muted-foreground py-8 text-center text-sm'>
             {t('Loading...')}

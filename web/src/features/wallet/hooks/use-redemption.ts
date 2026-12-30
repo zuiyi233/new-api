@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQueryClient } from '@tanstack/react-query'
 import i18next from 'i18next'
 import { useState, useCallback } from 'react'
 import { toast } from 'sonner'
@@ -23,8 +24,7 @@ import { toast } from 'sonner'
 import { getSelf } from '@/lib/api'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
-
-import { redeemTopupCode } from '../api'
+import { buildRedeemResultDisplay, invalidateWalletRedeemQueries, redeemUnifiedCode } from '@/features/local-ext/wallet-redeem' // LOCAL-HOOK: fe_wallet_redeem
 
 // ============================================================================
 // Redemption Hook
@@ -32,6 +32,7 @@ import { redeemTopupCode } from '../api'
 
 export function useRedemption() {
   const [redeeming, setRedeeming] = useState(false)
+  const queryClient = useQueryClient() // LOCAL-HOOK: fe_wallet_redeem
 
   const redeemCode = useCallback(async (code: string): Promise<boolean> => {
     if (!code || code.trim() === '') {
@@ -41,15 +42,15 @@ export function useRedemption() {
 
     try {
       setRedeeming(true)
-      const response = await redeemTopupCode({ key: code })
+      const response = await redeemUnifiedCode(code) // LOCAL-HOOK: fe_wallet_redeem
 
-      if (response.success && response.data) {
-        const quotaAdded = response.data
+      if (response.success && response.data) { // LOCAL-HOOK: fe_wallet_redeem
+        const display = buildRedeemResultDisplay(response.data, i18next.t, formatQuota)
         toast.success(
-          i18next.t('Redemption successful! Added: {{quota}}', {
-            quota: formatQuota(quotaAdded),
-          })
+          display.title,
+          display.description ? { description: display.description } : undefined
         )
+        invalidateWalletRedeemQueries(queryClient) // LOCAL-HOOK: fe_wallet_redeem
         await getSelf()
         return true
       }
@@ -62,7 +63,7 @@ export function useRedemption() {
     } finally {
       setRedeeming(false)
     }
-  }, [])
+  }, [queryClient]) // LOCAL-HOOK: fe_wallet_redeem
 
   return {
     redeeming,

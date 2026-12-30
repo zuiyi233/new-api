@@ -16,6 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
+import { useMemo } from 'react'
+
+import { useStatus } from '@/hooks/use-status'
+
+import { EMPTY_LEGAL_ENABLED_STATUS, getLegalEnabled } from './api'
+import type { LegalEnabledStatus } from './types'
+
 export interface LegalDocumentLink {
   key: string
   href: string
@@ -27,7 +35,9 @@ interface LegalStatus {
   [key: string]: unknown
 }
 
-const LEGAL_DOCUMENTS = [
+export const LEGAL_ENABLED_QUERY_KEY = ['ext-legal-enabled'] as const
+
+const STATUS_LEGAL_DOCUMENTS = [
   {
     key: 'user-agreement',
     href: '/user-agreement',
@@ -40,37 +50,71 @@ const LEGAL_DOCUMENTS = [
     labelKey: 'Privacy Policy',
     statusKey: 'privacy_policy_enabled',
   },
+] as const
+
+const LOCAL_LEGAL_DOCUMENTS = [
   {
     key: 'refund-policy',
     href: '/refund-policy',
     labelKey: 'Recharge, Balance and Refund Rules',
-    statusKey: 'refund_policy_enabled',
+    enabledKey: 'refund_policy',
   },
   {
     key: 'usage-policy',
     href: '/usage-policy',
     labelKey: 'API Usage and Content Safety Policy',
-    statusKey: 'usage_policy_enabled',
+    enabledKey: 'usage_policy',
   },
   {
     key: 'service-specific-terms',
     href: '/service-specific-terms',
     labelKey: 'Model and Upstream Service Notices',
-    statusKey: 'service_specific_terms_enabled',
+    enabledKey: 'service_specific_terms',
   },
 ] as const
 
 export function getEnabledLegalDocuments(
-  status?: LegalStatus | null
+  status?: LegalStatus | null,
+  enabled?: Partial<LegalEnabledStatus> | null
 ): LegalDocumentLink[] {
-  if (!status) return []
-  return LEGAL_DOCUMENTS.filter((document) => {
-    const enabled =
-      status[document.statusKey] ?? status.data?.[document.statusKey]
-    return enabled === true
-  }).map((document) => ({
-    key: document.key,
-    href: document.href,
-    labelKey: document.labelKey,
-  }))
+  return [
+    ...STATUS_LEGAL_DOCUMENTS.filter((document) => {
+      const value =
+        status?.[document.statusKey] ?? status?.data?.[document.statusKey]
+      return value === true
+    }).map((document) => ({
+      key: document.key,
+      href: document.href,
+      labelKey: document.labelKey,
+    })),
+    ...LOCAL_LEGAL_DOCUMENTS.filter(
+      (document) => enabled?.[document.enabledKey] === true
+    ).map((document) => ({
+      key: document.key,
+      href: document.href,
+      labelKey: document.labelKey,
+    })),
+  ]
+}
+
+export function useEnabledLegalDocuments(): LegalDocumentLink[] {
+  const { status } = useStatus()
+  const enabledQuery = useQuery({
+    queryKey: LEGAL_ENABLED_QUERY_KEY,
+    queryFn: async () => {
+      try {
+        return await getLegalEnabled()
+      } catch {
+        return EMPTY_LEGAL_ENABLED_STATUS
+      }
+    },
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+    meta: { errorToast: false },
+  })
+
+  return useMemo(
+    () => getEnabledLegalDocuments(status, enabledQuery.data),
+    [status, enabledQuery.data]
+  )
 }

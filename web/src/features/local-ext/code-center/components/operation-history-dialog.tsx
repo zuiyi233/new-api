@@ -34,7 +34,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { downloadTextAsFile } from '@/features/local-ext/common/lib/download'
+import { csvCell, downloadTextAsFile } from '@/features/local-ext/common/lib/download'
 import { formatTimestampToDate } from '@/lib/format'
 import { createServerError } from '@/lib/server-error-message'
 
@@ -264,8 +264,6 @@ export function OperationHistoryDialog(props: OperationHistoryDialogProps) {
       'created_at',
       'notes',
     ]
-    const csvCell = (value: unknown) =>
-      `"${String(value ?? '').replaceAll('"', '""')}"`
     const rows = logs.map((item) => {
       const resultKey = getResultKey(item)
       return [

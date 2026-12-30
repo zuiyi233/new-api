@@ -17,8 +17,27 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 export { LegalDocument } from './legal-document'
+export { LegalFooterLinks, LocalLegalExtraLinks } from './legal-footer-links'
 export { RefundPolicy } from './refund-policy'
 export { UsagePolicy } from './usage-policy'
 export { ServiceSpecificTerms } from './service-specific-terms'
-export { getEnabledLegalDocuments, type LegalDocumentLink } from './links'
-export type { LegalDocumentResponse } from './types'
+export {
+  getEnabledLegalDocuments,
+  LEGAL_ENABLED_QUERY_KEY,
+  useEnabledLegalDocuments,
+  type LegalDocumentLink,
+} from './links'
+export {
+  getLegalDocuments,
+  getLegalEnabled,
+  getRefundPolicy,
+  getServiceSpecificTerms,
+  getUsagePolicy,
+  updateLegalDocuments,
+} from './api'
+export type {
+  LegalDocumentResponse,
+  LegalDocuments,
+  LegalDocumentsUpdate,
+  LegalEnabledStatus,
+} from './types'

@@ -70,19 +70,7 @@ export async function reviewClaim(
   id: number,
   payload: ReviewClaimPayload
 ): Promise<ApiResponse<OrderClaimReviewResult>> {
-  // Backend OrderClaimReviewInput currently declares no json tags; send both
-  // snake_case (API contract) and camelCase aliases so values are decoded.
-  const body = {
-    ...payload,
-    reviewNote: payload.review_note,
-    grantType: payload.grant_type,
-    planId: payload.plan_id,
-    expiresAt: payload.expires_at,
-    maxUses: payload.max_uses,
-    grantName: payload.grant_name,
-    grantNote: payload.grant_note,
-  }
-  const res = await api.post(`/api/order-claim/admin/${id}/review`, body)
+  const res = await api.post(`/api/order-claim/admin/${id}/review`, payload)
   return res.data
 }
 

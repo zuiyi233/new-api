@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 
 import { HtmlContent } from '@/components/html-content'
 import { useStatus } from '@/hooks/use-status'
+import { LocalLegalExtraLinks } from '@/features/local-ext/legal/legal-footer-links' // LOCAL-HOOK: fe_footer_legal
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { cn } from '@/lib/utils'
 
@@ -240,6 +241,7 @@ export function Footer(props: FooterProps) {
             />
             <div className='border-border/60 text-muted-foreground/45 flex w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t pt-4 text-xs sm:w-auto sm:justify-end sm:border-t-0 sm:border-l sm:pt-0 sm:pl-5'>
               <LegalLinks />
+              <LocalLegalExtraLinks /> {/* LOCAL-HOOK: fe_footer_legal */}
               <ProjectAttribution currentYear={currentYear} inline />
             </div>
           </div>
@@ -301,6 +303,7 @@ export function Footer(props: FooterProps) {
               {props.copyright ?? t('footer.defaultCopyright')}
             </span>
             <LegalLinks leadingSeparator />
+            <LocalLegalExtraLinks leadingSeparator /> {/* LOCAL-HOOK: fe_footer_legal */}
           </div>
           <ProjectAttribution currentYear={currentYear} />
         </div>

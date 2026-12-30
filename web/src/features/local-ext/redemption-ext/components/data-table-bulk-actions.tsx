@@ -53,6 +53,16 @@ const EXPORT_COLUMNS: { key: keyof Redemption; label: string }[] = [
   { key: 'expired_time', label: 'expired_time' },
   { key: 'redeemed_time', label: 'redeemed_time' },
   { key: 'used_user_id', label: 'used_user_id' },
+  { key: 'benefit_type', label: 'benefit_type' },
+  { key: 'concurrency_mode', label: 'concurrency_mode' },
+  { key: 'concurrency_value', label: 'concurrency_value' },
+  { key: 'benefit_expires_at', label: 'benefit_expires_at' },
+  { key: 'batch_no', label: 'batch_no' },
+  { key: 'campaign_name', label: 'campaign_name' },
+  { key: 'channel', label: 'channel' },
+  { key: 'source_platform', label: 'source_platform' },
+  { key: 'external_order_no', label: 'external_order_no' },
+  { key: 'notes', label: 'notes' },
 ]
 
 type DataTableBulkActionsProps = {

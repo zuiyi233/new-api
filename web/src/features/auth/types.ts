@@ -41,6 +41,7 @@ export interface RegisterPayload {
   password: string
   email?: string
   verification_code?: string
+  registration_code?: string // LOCAL-HOOK: fe_signup_registration_code
   aff_code?: string
   turnstile?: string
 }

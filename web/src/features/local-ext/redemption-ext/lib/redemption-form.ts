@@ -201,11 +201,11 @@ export function transformRedemptionToFormDefaults(
         ? new Date(redemption.benefit_expires_at * 1000)
         : undefined,
     key: redemption.key || '',
-    batch_no: '',
-    campaign_name: '',
-    channel: '',
-    source_platform: '',
-    external_order_no: '',
-    notes: '',
+    batch_no: redemption.batch_no || '',
+    campaign_name: redemption.campaign_name || '',
+    channel: redemption.channel || '',
+    source_platform: redemption.source_platform || '',
+    external_order_no: redemption.external_order_no || '',
+    notes: redemption.notes || '',
   }
 }

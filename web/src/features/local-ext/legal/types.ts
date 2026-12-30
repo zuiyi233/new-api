@@ -21,3 +21,30 @@ export type LegalDocumentResponse = {
   message?: string
   data?: string
 }
+
+export type LegalEnabledStatus = {
+  user_agreement: boolean
+  privacy_policy: boolean
+  refund_policy: boolean
+  usage_policy: boolean
+  service_specific_terms: boolean
+}
+
+export type LegalDocuments = {
+  user_agreement: string
+  privacy_policy: string
+  refund_policy: string
+  usage_policy: string
+  service_specific_terms: string
+}
+
+export type LegalDocumentsUpdate = Pick<
+  LegalDocuments,
+  'refund_policy' | 'usage_policy' | 'service_specific_terms'
+>
+
+export type LegalApiResponse<T> = {
+  success: boolean
+  message?: string
+  data?: T
+}
