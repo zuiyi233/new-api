@@ -42,7 +42,10 @@ Keep replies to what the task needs; leave out unrequested asides and suggestion
 ### 5. 生产构建与发布（2027-01-01 切换后现行口径）
 
 - **构建与发布脚本分离、禁止盲跑旧脚本**：生产镜像必须从 `main` 的干净 `git archive` 构建（`web/` + Bun 1.4.4 + Go 1.26.12 digest-pinned Dockerfile，见 `scripts/ext-cutover/README-CUTOVER.md`）。`N:\new-api-main` 目录若处于旧分支（如 `absorb/rc52-full-20261128`），是**旧版代码**，严禁直接对它跑 `docker build` 发版。
-- **常规小步更新走 `newapi-5node-rollout` 技能的 `newapi_rollout.py`**（`161-verify` 灰度 → 分发 → `161 master` 先更新完成迁移 → `162/31/25g/tokyo` 逐台滚动 → 每台核对镜像 ID、healthy、版本、`BATCH_UPDATE_ENABLED=false`）。
+- **常规小步更新走 `newapi-5node-rollout` 技能的 `newapi_rollout.py`**（`161-verify` 灰度 → 分发 → `161 master` 先更新完成迁移 → `162/31/25g/tokyo` 逐台滚动 → 每台核对镜像 ID、healthy、版本、`BATCH_UPDATE_ENABLED=false`）。生产变更须用户批准后显式加 `--approve-prod`；`--dry-run` 为纯只读预检（不构建、不改文件）。
+  - 默认 `--builder local`：本机 Bun + Go 交叉编译（不依赖本机 Docker Desktop），再到 `161` Docker 用 digest-pinned 运行时打包并导出 tar 分发；`--builder docker` 才走本机 BuildKit 完整 Dockerfile。
+  - 代码回滚仅限切回新基线镜像（如 `--stage deploy --no-distribute --tag new-api-local:ext-rc53-06d1b71de.2`），严禁指回旧线 `new-api-local:deploy` / `rollback-pre-ext-20261231`（rc.52 账务不兼容）或用切换前 DB 备份覆盖现网。
+  - 仅改系统设置/渠道/任务插件等 DB 配置走管理后台或 API 即可（`service/node_sync.go` 每 3 秒跨节点同步），无需构建镜像或重启容器。
   - 为什么顺序是 **master 先、slave 后**：上游 `model.InitDB` AutoMigrate 与 `ext.Migrate` **仅 `NODE_TYPE != slave`（master）执行**；先更新 161 master 可独占完成 schema 迁移，后起的 slave 不跑迁移。东京 Nginx `tokyo_api_failover_http` 对非 backup 的 5 个上游有 `proxy_next_upstream` 故障转移，`max_fails=0` 节点在摘除重启时短暂断连会由其余节点接管，实现常规更新**免全站 503 停机**（仅涉及破坏性 DDL 或特殊账务变更时才走全量窗口）。
 - **保持生产配置不变**：五节点 env 的 `BATCH_UPDATE_ENABLED=false`、`SHUTDOWN_TIMEOUT_SECONDS=120` 与 compose 的 `stop_grace_period: 4m` 保持不变，日常只改目标服务的 `image:` 行；162 的 `nNODE_NAME=162n'`（含尾部单引号）必须原样保留，全步骤 sudo；不要主动启动不存在的 `caddy162`。
 - **公网验收入口**：现役域名为 `https://api.mwapi.bond`、`https://mwapi.bond`、`https://www.mwapi.bond`、`https://big-tokyo.mwapi.bond`（经 Cloudflare 访问时脚本/UA 可能被 CF 1010 拦截，验收 curl 需带常规浏览器 User-Agent，并以 Tokyo 本机 `--resolve` 结果为准）；旧 `miaowu.bond` 整族已退役不作验收；`ins.mwapi.bond` 走独立图片前端非 new-api。
