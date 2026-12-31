@@ -2,9 +2,9 @@
 
 Keep replies to what the task needs; leave out unrequested asides and suggestions.
 
-## LOCAL-ADAPT — 本 fork 的上游直跟与二开分层架构（自 2026-12-31 切回 `main` 起生效）
+## LOCAL-ADAPT — 本 fork 的上游直跟与二开分层架构（2027-01-01 已正式切回 `main` 新基座）
 
-本仓库是 QuantumNous/new-api 的直跟定制 fork。自 2026-12-31 起废止旧的 selective absorb（选择性吸收）模式；切换前旧线规则不变，合回 `main` 后本块立即适用。
+本仓库是 QuantumNous/new-api 的直跟定制 fork。旧线 selective absorb（选择性吸收）模式已废止；**生产五节点已于 2027-01-01 完成新基座（`06d1b71de` / rc.53）切换并运行新架构**。当前 `main` 即生产同源基座。
 现行治理方案见 `docs/二开功能梳理/25-上游基座直跟与二开插件化重建方案-主文档.md` 与 `25f` SOP。
 
 ### 1. 上游同步方式（默认 merge，禁止 selective absorb 与 `-s ours`）
@@ -38,6 +38,15 @@ Keep replies to what the task needs; leave out unrequested asides and suggestion
 
 - `relaykit/`、`pluginkit/`、`tokenkit/` 与上游保持 100% 一致，禁止为本地二开修改这三个子模块（CI 零 diff 校验）。
 - 账务引擎 100% 使用上游 `service.BillingSession` + `model` 结算/预扣接口（`quota_settlement` / `quota_reserve`），禁止在本地另起平行预扣/结算表体系。任何账务规则差异按 `docs/二开功能梳理/25b` 的白名单微钩子或外围幂等补偿任务实现。
+
+### 5. 生产构建与发布（2027-01-01 切换后现行口径）
+
+- **构建与发布脚本分离、禁止盲跑旧脚本**：生产镜像必须从 `main` 的干净 `git archive` 构建（`web/` + Bun 1.4.4 + Go 1.26.12 digest-pinned Dockerfile，见 `scripts/ext-cutover/README-CUTOVER.md`）。`N:\new-api-main` 目录若处于旧分支（如 `absorb/rc52-full-20261128`），是**旧版代码**，严禁直接对它跑 `docker build` 发版。
+- **常规小步更新走 `newapi-5node-rollout` 技能的 `newapi_rollout.py`**（`161-verify` 灰度 → 分发 → `161 master` 先更新完成迁移 → `162/31/25g/tokyo` 逐台滚动 → 每台核对镜像 ID、healthy、版本、`BATCH_UPDATE_ENABLED=false`）。
+  - 为什么顺序是 **master 先、slave 后**：上游 `model.InitDB` AutoMigrate 与 `ext.Migrate` **仅 `NODE_TYPE != slave`（master）执行**；先更新 161 master 可独占完成 schema 迁移，后起的 slave 不跑迁移。东京 Nginx `tokyo_api_failover_http` 对非 backup 的 5 个上游有 `proxy_next_upstream` 故障转移，`max_fails=0` 节点在摘除重启时短暂断连会由其余节点接管，实现常规更新**免全站 503 停机**（仅涉及破坏性 DDL 或特殊账务变更时才走全量窗口）。
+- **保持生产配置不变**：五节点 env 的 `BATCH_UPDATE_ENABLED=false`、`SHUTDOWN_TIMEOUT_SECONDS=120` 与 compose 的 `stop_grace_period: 4m` 保持不变，日常只改目标服务的 `image:` 行；162 的 `nNODE_NAME=162n'`（含尾部单引号）必须原样保留，全步骤 sudo；不要主动启动不存在的 `caddy162`。
+- **公网验收入口**：现役域名为 `https://api.mwapi.bond`、`https://mwapi.bond`、`https://www.mwapi.bond`、`https://big-tokyo.mwapi.bond`（经 Cloudflare 访问时脚本/UA 可能被 CF 1010 拦截，验收 curl 需带常规浏览器 User-Agent，并以 Tokyo 本机 `--resolve` 结果为准）；旧 `miaowu.bond` 整族已退役不作验收；`ins.mwapi.bond` 走独立图片前端非 new-api。
+- **推送纪律**：日常代码与文档推送到 fork 远端 `zuiyi`（`github.com/zuiyi233/new-api`）；严禁向 `upstream`（`QuantumNous/new-api`，已设 `pushurl=no-push`）推送。推送 tag 到 `zuiyi` 会触发上游 `release.yml` / `docker-build.yml`（`tags: ['*']`）自动构建发布，非明确要发 GitHub Release 时**不要向远端推送 tag**。
 
 ## Overview
 

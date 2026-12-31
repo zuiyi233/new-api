@@ -31,5 +31,8 @@ jobs:
       - name: Check local boundary
         run: python3 scripts/check_local_boundary.py --base "$(cat ext/UPSTREAM_BASE)"
 
+      - name: Self-test cutover helper script
+        run: python3 scripts/ext-cutover/build_and_stage_cutover.py --self-test
+
       - name: Check independent modules are unchanged
         run: git diff --exit-code "$(cat ext/UPSTREAM_BASE)" HEAD -- relaykit pluginkit tokenkit
